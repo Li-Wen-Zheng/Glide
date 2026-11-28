@@ -2,6 +2,7 @@
   "name": "ayreader",
   "version": "0.1.0",
   "description": "本地图书阅读器 · 划词 AI 解释 · 生词本与复习",
+  "author": "AYreader",
   "main": "./out/main/index.js",
   "license": "MIT",
   "private": true,

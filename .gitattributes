@@ -1,0 +1,13 @@
+# 统一换行符，避免 Windows 上 CRLF 与 LF 反复横跳造成整文件 diff
+* text=auto eol=lf
+
+# 二进制文件不做换行转换
+*.ico binary
+*.png binary
+*.db binary
+*.epub binary
+*.pdf binary
+*.woff2 binary
+
+# 锁文件保持原样
+package-lock.json text eol=lf
