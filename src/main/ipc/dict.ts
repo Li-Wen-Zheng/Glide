@@ -8,6 +8,7 @@ import {
   readAudio,
   readStylesheet
 } from '../services/dict'
+import { lookupOnline } from '../services/online-dict'
 
 export function registerDictIpc(): void {
   ipcMain.handle('dict:get-info', () => getDictInfo())
@@ -32,6 +33,8 @@ export function registerDictIpc(): void {
   })
 
   ipcMain.handle('dict:lookup', (_e, word: string) => lookupDict(word))
+  // 联网查词只接受一个词；失败也返回结构化结果，让面板自己显示原因
+  ipcMain.handle('dict:lookup-online', (_e, word: string) => lookupOnline(word))
   ipcMain.handle('dict:audio', (_e, soundKey: string) => readAudio(soundKey))
   ipcMain.handle('dict:get-stylesheet', () => readStylesheet())
 }

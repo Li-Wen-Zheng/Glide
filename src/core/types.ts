@@ -24,16 +24,28 @@ export interface AppApi {
     save(bookId: string, cfi: string | null, fraction: number): Promise<void>
   }
   settings: {
-    getReaderStyle(): Promise<ReaderStyle>
-    saveReaderStyle(style: ReaderStyle): Promise<void>
+    /**
+     * 传 bookId 时优先返回这本书自己的排版；没记录则回落到全局默认。
+     * 不传 bookId 返回全局（= 最近一次使用的排版，作为新书默认）。
+     */
+    getReaderStyle(bookId?: string | null): Promise<ReaderStyle>
+    /** 写这本书的排版；同时把全局默认更新成这一份，供新书继承 */
+    saveReaderStyle(style: ReaderStyle, bookId?: string | null): Promise<void>
     getInteraction(): Promise<InteractionSettings>
     saveInteraction(settings: InteractionSettings): Promise<InteractionSettings>
+    getOnlineDict(): Promise<boolean>
+    saveOnlineDict(enabled: boolean): Promise<boolean>
+    /** 全书页数缓存：key 对不上（换了排版/窗口大小）就当没有 */
+    getPageMap(bookId: string): Promise<BookPageMap | null>
+    savePageMap(bookId: string, map: BookPageMap): Promise<void>
   }
   dict: {
     getInfo(): Promise<DictInfo>
     /** sourceDir 为空时用默认路径；成功后词典已复制进数据目录 */
     install(sourceDir?: string): Promise<DictInfo>
     lookup(word: string): Promise<DictLookupResult>
+    /** 联网查词：只把被查的那一个词发出去，不带书的内容 */
+    lookupOnline(word: string): Promise<OnlineDictResult>
     /** 取发音音频（data URL），没有音频时返回 null */
     audio(soundKey: string): Promise<string | null>
     /** 词典自带的样式表（oalecd8e.css），用于在面板里原样排版词条 */
@@ -113,11 +125,17 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark'
 /** 排版方式：分页（左右翻）或滚动（上下连续） */
 export type ReaderFlow = 'paginated' | 'scrolled'
 
+/** 正文字体：只用系统自带字体，不打包字体文件 */
+export type ReaderFont = 'serif' | 'sans' | 'kai' | 'fangsong' | 'system'
+
 export interface ReaderStyle {
   /** 正文字号，px */
   fontSize: number
   /** 行高倍数 */
   lineHeight: number
+  /** 段间距，em。0 表示不覆盖书籍自带的段距 */
+  paragraphSpacing: number
+  fontFamily: ReaderFont
   theme: ReaderTheme
   justify: boolean
   flow: ReaderFlow
@@ -126,6 +144,8 @@ export interface ReaderStyle {
 export const DEFAULT_READER_STYLE: ReaderStyle = {
   fontSize: 18,
   lineHeight: 1.7,
+  paragraphSpacing: 0.6,
+  fontFamily: 'serif',
   theme: 'light',
   justify: true,
   flow: 'paginated'
@@ -267,15 +287,19 @@ export interface ReviewStats {
 
 // ---------------------------------------------------------------- 划词交互 / 词典
 
-/** 按住哪个键把选区从"词"扩成"整段" */
-export type ParagraphModifier = 'Shift' | 'Alt' | 'Control'
+/**
+ * 按住哪个键把选区从"词"扩成"整句"。
+ * 旧版本这个键选的是整段；取消整段后语义改成整句，字段名一起改，
+ * 读取时兼容旧键 paragraphModifier（见 ipc/index.ts 的 sanitizeInteraction）。
+ */
+export type SelectionModifier = 'Shift' | 'Alt' | 'Control'
 
 export interface InteractionSettings {
-  paragraphModifier: ParagraphModifier
+  sentenceModifier: SelectionModifier
 }
 
 export const DEFAULT_INTERACTION: InteractionSettings = {
-  paragraphModifier: 'Shift'
+  sentenceModifier: 'Shift'
 }
 
 export interface DictInfo {
@@ -306,5 +330,38 @@ export interface DictProgress {
   percent: number
 }
 
-/** 划词的单位：单词 / 一句话 / 整段 */
-export type SelectionUnit = 'word' | 'sentence' | 'paragraph'
+/** 全书页数表：只对得上的 key（书 + 排版 + 视口）才用 */
+export interface BookPageMap {
+  key: string
+  /** 每章正文页数，下标与 spine 一致 */
+  perSection: number[]
+  total: number
+}
+
+/** 划词的单位：单词 / 一句话 / 用户自己拖出来的选区 */
+export type SelectionUnit = 'word' | 'sentence' | 'selection'
+
+// ---------------------------------------------------------------- 在线查词典
+
+export interface OnlineDictSense {
+  partOfSpeech: string
+  definitions: Array<{ definition: string; example?: string }>
+}
+
+export interface OnlineDictEntry {
+  word: string
+  phonetic: string | null
+  /** 远程音频地址（https），有就交给 <audio> 直接播 */
+  audio: string | null
+  senses: OnlineDictSense[]
+}
+
+export interface OnlineDictResult {
+  word: string
+  entries: OnlineDictEntry[]
+  /** 数据来源，界面上必须显示（CC BY-SA 要求署名） */
+  source: string
+  sourceUrl: string
+  /** 失败原因（没收录 / 网络不通 / 服务异常）；成功时为 null */
+  error: string | null
+}

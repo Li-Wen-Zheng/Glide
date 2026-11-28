@@ -5,7 +5,7 @@ import type {
   DictInfo,
   DictProgress,
   InteractionSettings,
-  ParagraphModifier
+  SelectionModifier
 } from '@core/types'
 import { DEFAULT_INTERACTION } from '@core/types'
 
@@ -15,7 +15,7 @@ interface SettingsDialogProps {
   onSaved?: (config: AiConfig) => void
 }
 
-const MODIFIERS: Array<{ key: ParagraphModifier; label: string }> = [
+const MODIFIERS: Array<{ key: SelectionModifier; label: string }> = [
   { key: 'Shift', label: 'Shift' },
   { key: 'Alt', label: 'Alt' },
   { key: 'Control', label: 'Ctrl' }
@@ -40,6 +40,7 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   const [result, setResult] = useState<AiTestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  const [onlineDict, setOnlineDict] = useState(true)
   const [dictInfo, setDictInfo] = useState<DictInfo | null>(null)
   const [dictProgress, setDictProgress] = useState<DictProgress | null>(null)
   const [installing, setInstalling] = useState(false)
@@ -48,11 +49,12 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   useEffect(() => {
     void (async () => {
       try {
-        const [config, dir, interactionSettings, dict] = await Promise.all([
+        const [config, dir, interactionSettings, dict, online] = await Promise.all([
           window.api.ai.getConfig(),
           window.api.app.getDataDir(),
           window.api.settings.getInteraction(),
-          window.api.dict.getInfo()
+          window.api.dict.getInfo(),
+          window.api.settings.getOnlineDict()
         ])
         setBaseUrl(config.baseUrl)
         setModel(config.model)
@@ -61,6 +63,7 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
         setDataDir(dir)
         setInteraction(interactionSettings)
         setDictInfo(dict)
+        setOnlineDict(online)
       } catch (e) {
         setError(String(e))
       } finally {
@@ -70,14 +73,25 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   }, [])
 
   /** 修饰键即选即存：这是"手感"设置，不该还要点保存 */
-  const changeModifier = async (modifier: ParagraphModifier): Promise<void> => {
-    const next = { ...interaction, paragraphModifier: modifier }
+  const changeModifier = async (modifier: SelectionModifier): Promise<void> => {
+    const next = { ...interaction, sentenceModifier: modifier }
     setInteraction(next)
     try {
       const saved = await window.api.settings.saveInteraction(next)
       setInteraction(saved)
     } catch {
       // 保存失败就保留本地状态，下次打开会重新读
+    }
+  }
+
+  /** 联网查词开关同样即点即存 */
+  const changeOnlineDict = async (enabled: boolean): Promise<void> => {
+    setOnlineDict(enabled)
+    try {
+      const saved = await window.api.settings.saveOnlineDict(enabled)
+      setOnlineDict(saved)
+    } catch {
+      // 同上，失败保留本地状态
     }
   }
 
@@ -207,12 +221,12 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
             <div className="settings-section">
               <h3 className="settings-section__title">划词交互</h3>
               <div className="field">
-                <span className="field__label">选中整段的修饰键</span>
+                <span className="field__label">选中整句的修饰键</span>
                 <div className="settings-modifiers">
                   {MODIFIERS.map((item) => (
                     <button
                       key={item.key}
-                      className={`btn btn--small${interaction.paragraphModifier === item.key ? ' is-active' : ''}`}
+                      className={`btn btn--small${interaction.sentenceModifier === item.key ? ' is-active' : ''}`}
                       onClick={() => void changeModifier(item.key)}
                     >
                       {item.label}
@@ -220,7 +234,23 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
                   ))}
                 </div>
                 <span className="field__hint">
-                  按住它再把鼠标移到书上，选中的是整段；不按就是单个词。改完立即生效。
+                  按住它把鼠标移到书上，选中的是一整句；不按就是单个词。
+                  <br />
+                  按住它点左键 = 直接把这一句发给 AI（不经过菜单）。
+                </span>
+              </div>
+
+              <div className="field field--row">
+                <input
+                  type="checkbox"
+                  checked={onlineDict}
+                  onChange={(e) => void changeOnlineDict(e.target.checked)}
+                />
+                <span>
+                  联网查词
+                  <span className="field__hint field__hint--inline">
+                    （本地词典查不到时，用 Wiktionary 再查一次；只把这一个词发出去，不发书里的内容）
+                  </span>
                 </span>
               </div>
             </div>

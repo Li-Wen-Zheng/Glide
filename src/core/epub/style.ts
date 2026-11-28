@@ -4,7 +4,7 @@
  * 放在 core/ 的理由：这是"读起来舒不舒服"的全部定义，将来 iOS 必须逐字一致。
  * 纯字符串拼接，不碰 DOM，不碰 electron。
  */
-import type { ReaderStyle } from '../types'
+import type { ReaderFont, ReaderStyle } from '../types'
 
 interface Palette {
   background: string
@@ -19,13 +19,49 @@ const PALETTES: Record<ReaderStyle['theme'], Palette> = {
   dark: { background: '#15181c', foreground: '#d8d4ca', muted: '#8b8b86', link: '#7fb2ff' }
 }
 
-/** 中文优先的衬线字体栈：思源宋体 → 系统宋体 → 通用 serif */
-const FONT_STACK =
-  '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, "Times New Roman", serif'
+/**
+ * 字体只用系统自带的，不打包字体文件（中文字体动辄十几 MB，装进安装包不划算）。
+ * 每个栈都把中文名字体排在前面、英文衬线/无衬线兜底，中英混排才不会一半宋体一半 Times。
+ */
+const FONT_STACKS: Record<ReaderFont, string> = {
+  // 宋体：默认，最接近纸书
+  serif:
+    '"Source Han Serif SC", "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, "Times New Roman", serif',
+  // 黑体/雅黑：字形干净，长时间看屏幕更清晰
+  sans:
+    '"Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Segoe UI", "Helvetica Neue", Arial, sans-serif',
+  // 楷体：接近手写，适合慢读
+  kai: 'KaiTi, "Kaiti SC", STKaiti, "AR PL UKai CN", serif',
+  // 仿宋：笔画细，适合小字号
+  fangsong: 'FangSong, "FangSong_GB2312", STFangsong, "Songti SC", SimSun, serif',
+  // 跟随系统：不指定具体字体，交给操作系统决定
+  system: 'system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
+}
 
 export function buildReaderCss(style: ReaderStyle): string {
   const p = PALETTES[style.theme]
+  const fontStack = FONT_STACKS[style.fontFamily] ?? FONT_STACKS.serif
   const align = style.justify ? 'justify' : 'start'
+  // 段距按"两段之间的净间距"理解，所以上下各给一半；0 表示不覆盖书籍自带段距
+  const spacing = Math.max(0, Math.min(2, style.paragraphSpacing))
+  const paragraphSpacingCss =
+    spacing > 0
+      ? `
+    /*
+     * 必须 !important：大量 EPUB 用 .calibre { margin: 0 } 之类压掉了段落间距，
+     * 不加就会被"锁死"（字号那次踩过同样的坑，见 docs D13）。
+     */
+    p, li, blockquote, dd {
+      margin-block-start: ${(spacing / 2).toFixed(2)}em !important;
+      margin-block-end: ${(spacing / 2).toFixed(2)}em !important;
+    }
+    /* 段首不留白，否则每页第一段会凭空往下掉一截 */
+    p:first-child, li:first-child, blockquote:first-child, dd:first-child {
+      margin-block-start: 0 !important;
+    }
+  `
+      : ''
+
   return `
     @namespace epub "http://www.idpf.org/2007/ops";
 
@@ -44,7 +80,7 @@ export function buildReaderCss(style: ReaderStyle): string {
       font-size: 1rem !important;
       background: ${p.background};
       color: ${p.foreground};
-      font-family: ${FONT_STACK};
+      font-family: ${fontStack};
       /* 书里往往自己写了 margin，这里压掉左右自带边距，避免双份留白 */
       padding-inline: 0 !important;
     }
@@ -68,6 +104,8 @@ export function buildReaderCss(style: ReaderStyle): string {
     [align="right"] { text-align: right; }
     [align="center"] { text-align: center; }
     [align="justify"] { text-align: justify; }
+
+    ${paragraphSpacingCss}
 
     a, a:visited { color: ${p.link}; }
     figcaption { color: ${p.muted}; font-size: .9em; }
@@ -94,16 +132,21 @@ export function buildReaderCss(style: ReaderStyle): string {
       color: inherit;
     }
 
-    /* 鼠标悬停时"被选中"的那个词 */
+    /* 悬停时"被选中"的那个词 */
     ::highlight(ayreader-hover) {
       background-color: rgba(232, 179, 74, 0.42);
       color: inherit;
     }
 
-    /* 按住 Shift 悬停时整段的底色：更淡，提示范围而不是抢视线 */
-    ::highlight(ayreader-hover-block) {
+    /* 按住修饰键（默认 Shift）悬停时整句的底色：更淡，提示范围而不是抢视线 */
+    ::highlight(ayreader-hover-range) {
       background-color: rgba(232, 179, 74, 0.16);
       color: inherit;
+    }
+
+    /* 拖选出来的 native 选区：用同色系标出，和悬停色区分开 */
+    ::selection {
+      background-color: rgba(120, 160, 240, 0.35);
     }
   `
 }

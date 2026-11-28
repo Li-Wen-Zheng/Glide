@@ -6,7 +6,7 @@
  * 否则老用户的库不会被更新（他们的 user_version 已经越过了那一版）。
  */
 
-export const SCHEMA_VERSION = 3
+export const SCHEMA_VERSION = 4
 
 /** v1：书、进度、设置 */
 const V1 = `
@@ -112,8 +112,18 @@ export interface Migration {
   sql: string
 }
 
+/** v4：每本书各自的排版 */
+const V4 = `
+CREATE TABLE IF NOT EXISTS book_styles (
+  book_id    TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
+  style      TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
-  { version: 3, sql: V3 }
+  { version: 3, sql: V3 },
+  { version: 4, sql: V4 }
 ]

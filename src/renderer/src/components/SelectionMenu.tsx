@@ -20,7 +20,7 @@ interface SelectionMenuProps {
 const UNIT_LABEL: Record<SelectionUnit, string> = {
   word: '单词',
   sentence: '句子',
-  paragraph: '整段'
+  selection: '选区'
 }
 
 /**
@@ -74,8 +74,7 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
       </button>
       <button className="sel-menu__item" onClick={props.onAskAi}>
         问 AI{unit === 'word' ? '（此处意思）' : ''}
-      </button>
-      <button className="sel-menu__item" onClick={props.onCollect}>
+      </button>      <button className="sel-menu__item" onClick={props.onCollect}>
         加入生词本
       </button>
       <button className="sel-menu__item" onClick={props.onCopy}>

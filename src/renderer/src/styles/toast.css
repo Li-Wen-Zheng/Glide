@@ -1,0 +1,44 @@
+/* 轻提示：浮在阅读区底部居中，比页脚高一点，不挡住翻页按钮 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 62px;
+  transform: translateX(-50%);
+  max-width: min(560px, 80vw);
+  padding: 9px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #f7f7f5;
+  background: rgba(28, 32, 38, 0.94);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  z-index: 40;
+  text-align: center;
+  word-break: break-word;
+  animation: toast-in 140ms ease-out;
+}
+
+.toast--ok {
+  background: rgba(22, 92, 61, 0.95);
+}
+
+.toast--bad {
+  background: rgba(140, 40, 36, 0.95);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+}

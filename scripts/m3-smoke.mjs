@@ -83,13 +83,6 @@ const CLICK_PARAGRAPH = `(() => {
   return { ok: true }
 })()`
 
-const ASK_AI = `(() => {
-  const item = Array.from(document.querySelectorAll('.sel-menu__item')).find(b => b.textContent.includes('问 AI'))
-  if (!item) return false
-  item.click()
-  return true
-})()`
-
 try {
   await send('Page.enable')
   await send('Runtime.enable')
@@ -129,10 +122,8 @@ try {
   await evaluate(`document.querySelector('foliate-view').goToFraction(0.3)`)
   await sleep(2200)
 
-  // ---- 1. Ctrl+点击 → 收藏 ----
+  // ---- 1. Shift+点击 → 直接问 AI → 收藏 ----
   await evaluate(CLICK_PARAGRAPH)
-  await evaluate(waitFor(`document.querySelector('.sel-menu')`, 8000))
-  await evaluate(ASK_AI)
   await evaluate(waitFor(`document.querySelector('.ai-panel')`, 8000))
   const answerDone = await evaluate(`
     new Promise((resolve) => {

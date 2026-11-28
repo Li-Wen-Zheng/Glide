@@ -10,14 +10,24 @@ export { makeBook } from 'foliate-js'
 
 export interface RelocateDetail {
   cfi?: string
+  /** 全书进度（0..1） */
   fraction?: number
+  /** 当前章节在 spine 里的下标 */
   index?: number
   tocItem?: { label?: string; href?: string } | null
+  /** 由 SectionProgress 给出：章节序号与本章内进度 */
+  section?: { current: number; total: number }
+  location?: { current: number; next: number; total: number }
+  pageItem?: { label?: string } | null
 }
 
 export interface FoliateRenderer extends HTMLElement {
   setStyles?: (css: string) => void
   render?: () => void
+  /** 翻页模式下当前是本章第几页（1 起） */
+  readonly page?: number
+  /** 本章总列数，含首尾两个虚拟页，正文页数是 pages - 2 */
+  readonly pages?: number
 }
 
 /** <foliate-view> 的可用方法（只列出本项目用到的） */

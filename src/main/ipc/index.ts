@@ -1,10 +1,19 @@
 import { app, ipcMain } from 'electron'
 import { readFileSync, unlinkSync } from 'node:fs'
-import type { BookMeta, CoverBytes, InteractionSettings, ParagraphModifier, ReaderStyle } from '@core/types'
+import type {
+  BookMeta,
+  BookPageMap,
+  CoverBytes,
+  InteractionSettings,
+  ReaderFont,
+  ReaderStyle,
+  SelectionModifier
+} from '@core/types'
 import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import * as booksRepo from '../db/repositories/books'
 import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
+import * as bookStylesRepo from '../db/repositories/bookStyles'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
 import { registerVocabIpc } from './vocab'
@@ -12,19 +21,24 @@ import { registerDictIpc } from './dict'
 
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
+const ONLINE_DICT_KEY = 'online_dict'
+/** 全书页数缓存的 key 前缀；一本书只留一份，换排版/窗口尺寸会被覆盖 */
+const PAGE_MAP_PREFIX = 'page_map:'
 
-const MODIFIERS: ParagraphModifier[] = ['Shift', 'Alt', 'Control']
+const MODIFIERS: SelectionModifier[] = ['Shift', 'Alt', 'Control']
+const FONTS: ReaderFont[] = ['serif', 'sans', 'kai', 'fangsong', 'system']
 
-/** 只接受白名单里的修饰键，坏数据回落到默认值 */
+/** 旧版本把修饰键存在 paragraphModifier 里；迁移到 sentenceModifier 时读旧键兜底 */
 function sanitizeInteraction(input: unknown): InteractionSettings {
-  const raw = (input ?? {}) as Partial<InteractionSettings>
-  const modifier = MODIFIERS.includes(raw.paragraphModifier as ParagraphModifier)
-    ? (raw.paragraphModifier as ParagraphModifier)
-    : DEFAULT_INTERACTION.paragraphModifier
-  return { paragraphModifier: modifier }
+  const raw = (input ?? {}) as Partial<InteractionSettings> & { paragraphModifier?: unknown }
+  const candidate = raw.sentenceModifier ?? raw.paragraphModifier
+  const modifier = MODIFIERS.includes(candidate as SelectionModifier)
+    ? (candidate as SelectionModifier)
+    : DEFAULT_INTERACTION.sentenceModifier
+  return { sentenceModifier: modifier }
 }
 
-/** 只接受合理范围内的字号/行高，防止坏数据把界面搞崩 */
+/** 只接受合理范围内的字号/行高/段距，防止坏数据把界面搞崩 */
 function sanitizeStyle(input: unknown): ReaderStyle {
   const raw = (input ?? {}) as Partial<ReaderStyle>
   const clamp = (v: unknown, min: number, max: number, fallback: number): number => {
@@ -34,9 +48,24 @@ function sanitizeStyle(input: unknown): ReaderStyle {
   return {
     fontSize: clamp(raw.fontSize, 12, 32, DEFAULT_READER_STYLE.fontSize),
     lineHeight: clamp(raw.lineHeight, 1.2, 2.4, DEFAULT_READER_STYLE.lineHeight),
+    paragraphSpacing: clamp(raw.paragraphSpacing, 0, 2, DEFAULT_READER_STYLE.paragraphSpacing),
+    fontFamily: FONTS.includes(raw.fontFamily as ReaderFont)
+      ? (raw.fontFamily as ReaderFont)
+      : DEFAULT_READER_STYLE.fontFamily,
     theme: raw.theme === 'sepia' || raw.theme === 'dark' ? raw.theme : 'light',
     justify: raw.justify !== false,
     flow: raw.flow === 'scrolled' ? 'scrolled' : 'paginated'
+  }
+}
+
+/** 全局排版 = 最近一次使用的排版，新书第一次打开时继承它 */
+function readGlobalStyle(): ReaderStyle {
+  const raw = settingsRepo.readSetting(READER_STYLE_KEY)
+  if (!raw) return DEFAULT_READER_STYLE
+  try {
+    return sanitizeStyle(JSON.parse(raw))
+  } catch {
+    return DEFAULT_READER_STYLE
   }
 }
 
@@ -77,6 +106,8 @@ export function registerIpc(): void {
 
   ipcMain.handle('books:remove', (_e, id: string) => {
     const files = booksRepo.deleteBook(id)
+    // 书没了，页数缓存也跟着清掉，别在 settings 里留孤儿
+    settingsRepo.deleteSetting(PAGE_MAP_PREFIX + id)
     for (const file of [files.file, files.cover]) {
       if (!file) continue
       try {
@@ -94,19 +125,30 @@ export function registerIpc(): void {
     progressRepo.saveProgress(bookId, cfi, safeFraction)
   })
 
-  ipcMain.handle('settings:get-reader-style', () => {
-    const raw = settingsRepo.readSetting(READER_STYLE_KEY)
-    if (!raw) return DEFAULT_READER_STYLE
-    try {
-      return sanitizeStyle(JSON.parse(raw))
-    } catch {
-      return DEFAULT_READER_STYLE
+  ipcMain.handle('settings:get-reader-style', (_e, bookId?: string | null) => {
+    if (bookId) {
+      const stored = bookStylesRepo.readBookStyle(bookId)
+      if (stored) {
+        try {
+          return sanitizeStyle(JSON.parse(stored))
+        } catch {
+          // 书里的样式坏了就回落到全局，不要让阅读器起不来
+        }
+      }
     }
+    return readGlobalStyle()
   })
 
-  ipcMain.handle('settings:save-reader-style', (_e, style: ReaderStyle) => {
-    settingsRepo.writeSetting(READER_STYLE_KEY, JSON.stringify(sanitizeStyle(style)))
-  })
+  ipcMain.handle(
+    'settings:save-reader-style',
+    (_e, style: ReaderStyle, bookId?: string | null) => {
+      const clean = sanitizeStyle(style)
+      const json = JSON.stringify(clean)
+      if (bookId) bookStylesRepo.writeBookStyle(bookId, json)
+      // 全局永远是"最近一次使用"：新书第一次打开就继承这套排版
+      settingsRepo.writeSetting(READER_STYLE_KEY, json)
+    }
+  )
 
   ipcMain.handle('settings:get-interaction', () => {
     const raw = settingsRepo.readSetting(INTERACTION_KEY)
@@ -122,6 +164,36 @@ export function registerIpc(): void {
     const clean = sanitizeInteraction(input)
     settingsRepo.writeSetting(INTERACTION_KEY, JSON.stringify(clean))
     return clean
+  })
+
+  ipcMain.handle('settings:get-online-dict', () => {
+    // 默认开启：在线查词是"本地查不到时的兜底"，关掉会让查词显得残缺
+    const raw = settingsRepo.readSetting(ONLINE_DICT_KEY)
+    return raw === null ? true : raw === '1'
+  })
+
+  ipcMain.handle('settings:save-online-dict', (_e, enabled: boolean) => {
+    const value = enabled !== false
+    settingsRepo.writeSetting(ONLINE_DICT_KEY, value ? '1' : '0')
+    return value
+  })
+
+  ipcMain.handle('settings:get-page-map', (_e, bookId: string) => {
+    if (!bookId) return null
+    const raw = settingsRepo.readSetting(PAGE_MAP_PREFIX + bookId)
+    if (!raw) return null
+    try {
+      const parsed = JSON.parse(raw) as BookPageMap
+      if (!Array.isArray(parsed?.perSection) || typeof parsed.total !== 'number') return null
+      return parsed
+    } catch {
+      return null
+    }
+  })
+
+  ipcMain.handle('settings:save-page-map', (_e, bookId: string, map: BookPageMap) => {
+    if (!bookId || !Array.isArray(map?.perSection)) return
+    settingsRepo.writeSetting(PAGE_MAP_PREFIX + bookId, JSON.stringify({ ...map, savedAt: Date.now() }))
   })
 
   registerAiIpc()

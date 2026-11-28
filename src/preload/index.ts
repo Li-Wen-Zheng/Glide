@@ -24,10 +24,15 @@ const api: AppApi = {
     save: (bookId, cfi, fraction) => ipcRenderer.invoke('progress:save', bookId, cfi, fraction)
   },
   settings: {
-    getReaderStyle: () => ipcRenderer.invoke('settings:get-reader-style'),
-    saveReaderStyle: (style) => ipcRenderer.invoke('settings:save-reader-style', style),
+    getReaderStyle: (bookId) => ipcRenderer.invoke('settings:get-reader-style', bookId ?? null),
+    saveReaderStyle: (style, bookId) =>
+      ipcRenderer.invoke('settings:save-reader-style', style, bookId ?? null),
     getInteraction: () => ipcRenderer.invoke('settings:get-interaction'),
-    saveInteraction: (settings) => ipcRenderer.invoke('settings:save-interaction', settings)
+    saveInteraction: (settings) => ipcRenderer.invoke('settings:save-interaction', settings),
+    getOnlineDict: () => ipcRenderer.invoke('settings:get-online-dict'),
+    saveOnlineDict: (enabled) => ipcRenderer.invoke('settings:save-online-dict', enabled),
+    getPageMap: (bookId) => ipcRenderer.invoke('settings:get-page-map', bookId),
+    savePageMap: (bookId, map) => ipcRenderer.invoke('settings:save-page-map', bookId, map)
   },
   ai: {
     getConfig: () => ipcRenderer.invoke('ai:get-config'),
@@ -62,6 +67,7 @@ const api: AppApi = {
     getInfo: () => ipcRenderer.invoke('dict:get-info'),
     install: (sourceDir) => ipcRenderer.invoke('dict:install', sourceDir),
     lookup: (word) => ipcRenderer.invoke('dict:lookup', word),
+    lookupOnline: (word) => ipcRenderer.invoke('dict:lookup-online', word),
     audio: (soundKey) => ipcRenderer.invoke('dict:audio', soundKey),
     getStylesheet: () => ipcRenderer.invoke('dict:get-stylesheet'),
     onProgress: (listener) => {

@@ -83,13 +83,19 @@ const waitFor = (expr, timeout = 20000) => `
 `
 
 /**
- * 在书页第一段的中点按住 Shift 点击（= 选整段），弹出划词菜单。
- * 用整段而不是单词：这条链路验证的是"整句精读"模板。
+ * 在书页第一段的中点按住 Shift 点击。
+ * 新交互里 Shift+左键 = 直接把这一句发给 AI（不经过菜单），
+ * 这条链路验证的正是"整句精读"模板。
  */
 const CLICK_PARAGRAPH = `(() => {
   const view = document.querySelector('foliate-view')
   const doc = view.renderer.getContents()[0]?.doc
-  const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => (el.innerText || '').trim().length > 20)
+  // 挑一段**多句**的段落：单句段落里"整句"就等于整段，验不出"取同一句"这件事
+  const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => {
+    const t = (el.innerText || '').trim()
+    if (t.length <= 20) return false
+    return (t.match(/[.!?。！？]/g) || []).length >= 2
+  })
   if (!p) return { ok: false }
   const rect = p.getBoundingClientRect()
   const x = rect.left + Math.max(10, rect.width * 0.5)
@@ -101,15 +107,7 @@ const CLICK_PARAGRAPH = `(() => {
   }))
   fire('mousedown')
   fire('click')
-  return { ok: true, paragraphLen: paragraph.length }
-})()`
-
-/** 点菜单里的「问 AI」 */
-const ASK_AI = `(() => {
-  const item = Array.from(document.querySelectorAll('.sel-menu__item')).find(b => b.textContent.includes('问 AI'))
-  if (!item) return false
-  item.click()
-  return true
+  return { ok: true, paragraphLen: paragraph.length, paragraph }
 })()`
 
 try {
@@ -185,20 +183,24 @@ try {
   await sleep(2000)
   record('打开书籍并跳到正文', true, { title })
 
-  // ---- 3. Shift+点击取整段 → 菜单 → 问 AI ----
+  // ---- 3. Shift+点击 = 直接问 AI（不经过菜单）----
   const clicked = await evaluate(CLICK_PARAGRAPH)
-  record('Shift+点击已触发', clicked.ok === true, clicked)
-  const menuOpen = await evaluate(waitFor(`document.querySelector('.sel-menu')`, 8000))
-  const unitLabel = await evaluate(`document.querySelector('.sel-menu__unit')?.textContent ?? ''`)
-  record('菜单显示选中的是整段', menuOpen === 'ok' && unitLabel === '整段', { unitLabel })
-
-  await evaluate(ASK_AI)
-  record('AI 面板出现', (await evaluate(waitFor(`document.querySelector('.ai-panel')`, 8000))) === 'ok')
-  const selection = await evaluate(`document.querySelector('.ai-panel__selection')?.textContent ?? ''`)
-  record('选中内容是一整段', selection.length >= (clicked.paragraphLen ?? 0) * 0.9, {
-    chars: selection.length,
-    paragraphLen: clicked.paragraphLen
+  record('Shift+点击已触发', clicked.ok === true, { ok: clicked.ok, paragraphLen: clicked.paragraphLen })
+  const menuInstead = await evaluate(`Boolean(document.querySelector('.sel-menu'))`)
+  const aiOpenDirect = await evaluate(waitFor(`document.querySelector('.ai-panel')`, 10000))
+  record('Shift+点击直接打开 AI 面板（没有菜单）', menuInstead === false && aiOpenDirect === 'ok', {
+    menuInstead,
+    aiOpenDirect
   })
+  const selection = await evaluate(`document.querySelector('.ai-panel__selection')?.textContent ?? ''`)
+  // 现在发出去的是"整句"而不是整段：必须是段落的一段子串，且比整段短
+  record(
+    '直接发给 AI 的是段落里的那一句',
+    selection.length > 10 &&
+      clicked.paragraph.includes(selection) &&
+      selection.length < clicked.paragraphLen,
+    { chars: selection.length, paragraphLen: clicked.paragraphLen, head: selection.slice(0, 60) }
+  )
   await shot('ai-2-thinking.png')
 
   // ---- 4. 等流式结束 ----
@@ -238,10 +240,8 @@ try {
   // ---- 5. 缓存命中 ----
   await evaluate(`Array.from(document.querySelectorAll('.ai-panel__header .btn')).find(b => b.textContent.includes('关闭')).click()`)
   await sleep(600)
-  // 同样的坐标 + Shift 再点一次，确保还是同一段
+  // 同样的坐标 + Shift 再点一次，确保还是同一句
   await evaluate(CLICK_PARAGRAPH)
-  await evaluate(waitFor(`document.querySelector('.sel-menu')`, 8000))
-  await evaluate(ASK_AI)
   await evaluate(waitFor(`document.querySelector('.ai-markdown')`, 10000))
   await sleep(800)
   const cacheMeta = await evaluate(`document.querySelector('.ai-panel__meta')?.textContent ?? ''`)

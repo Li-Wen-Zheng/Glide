@@ -95,6 +95,21 @@ const waitFor = (expression, timeout = 20000) => `
   })
 `
 
+/** 等一个**异步**条件成立（比如要 await IPC 才能读到的设置值） */
+const waitValue = (expression, timeout = 15000) => `
+  new Promise((resolve) => {
+    const t0 = Date.now()
+    const tick = async () => {
+      let value = null
+      try { value = await (${expression}) } catch (e) { value = null }
+      if (value) return resolve('ok')
+      if (Date.now() - t0 > ${timeout}) return resolve('timeout')
+      setTimeout(tick, 200)
+    }
+    tick()
+  })
+`
+
 try {
   await send('Page.enable')
   await send('Runtime.enable')
@@ -242,6 +257,19 @@ try {
   }
   await screenshot('smoke-3-reader-page1.png')
 
+  // 3b. 全书页码：后台逐章量完才准，这里等它算出来
+  const pagesWait = await evaluate(
+    waitFor(`/\\d+\\s*\\/\\s*\\d+\\s*页/.test(document.querySelector('.reader__pages')?.textContent ?? '')`, 45000)
+  )
+  const pagesText = await evaluate(`document.querySelector('.reader__pages')?.textContent ?? ''`)
+  const pagesMatch = pagesText.match(/(\d+)\s*\/\s*(\d+)/)
+  record(
+    '右下角显示全书页码',
+    pagesWait === 'ok' && !!pagesMatch && Number(pagesMatch[2]) >= Number(pagesMatch[1]),
+    { pagesText }
+  )
+  const totalBefore = pagesMatch ? Number(pagesMatch[2]) : 0
+
   // 4. 翻页（走键盘事件，验证真实交互路径）
   const before = await evaluate(`document.querySelector('.reader__percent').textContent`)
   for (let i = 0; i < 4; i++) {
@@ -279,18 +307,73 @@ try {
   await evaluate(
     `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '夜间').click()`
   )
-  await sleep(900)
+  // 排版是"每本书一套"、写库还有 250ms 节流：等它真的落库，别用固定 sleep
+  const bookStyleExpr = `window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})`
+  const themeSaved = await evaluate(waitValue(`(${bookStyleExpr}).then(s => s.theme === 'dark')`, 15000))
+  await sleep(300)
   const themeApplied = await evaluate(`document.querySelector('.reader').dataset.theme`)
-  const savedStyle = await evaluate(`window.api.settings.getReaderStyle()`)
-  record('主题切换并持久化', themeApplied === 'dark' && savedStyle.theme === 'dark', {
+  const savedStyle = await evaluate(bookStyleExpr)
+  const globalStyle = await evaluate(`window.api.settings.getReaderStyle()`)
+  record('主题切换并持久化（这本书）', themeSaved === 'ok' && themeApplied === 'dark' && savedStyle.theme === 'dark', {
     themeApplied,
-    savedStyle
+    theme: savedStyle.theme,
+    fontSize: savedStyle.fontSize
   })
+  record(
+    '排版按书写入，同时成为新书默认',
+    globalStyle.theme === savedStyle.theme && globalStyle.fontSize === savedStyle.fontSize,
+    { global: globalStyle, book: savedStyle }
+  )
   await screenshot('smoke-6-reader-dark.png')
   await evaluate(
     `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '白纸').click()`
   )
   await sleep(400)
+
+  // 6b. 字体 / 段距：改完要写进这本书，页码也要跟着重算
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '楷体').click()`
+  )
+  await sleep(500)
+  const bumpSpacing = await evaluate(`(() => {
+    const row = Array.from(document.querySelectorAll('.panel--right .setting'))
+      .find(el => el.querySelector('.setting__label')?.textContent === '段距')
+    const buttons = row ? Array.from(row.querySelectorAll('.btn')) : []
+    buttons[buttons.length - 1]?.click()
+    buttons[buttons.length - 1]?.click()
+    return buttons.length
+  })()`)
+  const fontSaved = await evaluate(
+    waitValue(
+      `(${bookStyleExpr}).then(s => s.fontFamily === 'kai' && s.paragraphSpacing > ${savedStyle.paragraphSpacing})`,
+      15000
+    )
+  )
+  const styleAfterFont = await evaluate(bookStyleExpr)
+  record(
+    '字体与段距写入这本书',
+    fontSaved === 'ok' && bumpSpacing === 2 && styleAfterFont.fontFamily === 'kai',
+    { fontFamily: styleAfterFont.fontFamily, spacing: styleAfterFont.paragraphSpacing, bumpSpacing }
+  )
+
+  // 页数必须随排版重算：等一个新的总页数出现（首测/重测都可能要几秒）
+  const pagesGrew = await evaluate(
+    waitFor(
+      `(() => {
+        const m = (document.querySelector('.reader__pages')?.textContent ?? '').match(/\\/\\s*(\\d+)/)
+        return m && (${totalBefore} === 0 || Number(m[1]) !== ${totalBefore})
+      })()`,
+      45000
+    )
+  )
+  const pagesAfterFont = await evaluate(`document.querySelector('.reader__pages')?.textContent ?? ''`)
+  const totalAfter = Number(pagesAfterFont.match(/\/\s*(\d+)/)?.[1] ?? 0)
+  record('改字体/段距后总页数重新计算', pagesGrew === 'ok' && totalAfter > 0 && totalAfter >= totalBefore, {
+    before: totalBefore,
+    after: totalAfter,
+    text: pagesAfterFont
+  })
+  await screenshot('smoke-6b-typography.png')
 
   // 7. 翻页 / 滚动模式切换（M1 验收里「能滚动」那条）
   await evaluate(
@@ -298,12 +381,22 @@ try {
   )
   await sleep(1000)
   const flowAttr = await evaluate(`document.querySelector('foliate-view').renderer.getAttribute('flow')`)
+  const pagesInScroll = await evaluate(`Boolean(document.querySelector('.reader__pages'))`)
+  const percentInScroll = await evaluate(`document.querySelector('.reader__percent')?.textContent ?? ''`)
   record('切换到滚动模式生效', flowAttr === 'scrolled', { flowAttr })
+  record('滚动模式隐藏页码但保留百分比', pagesInScroll === false && percentInScroll.endsWith('%'), {
+    pagesInScroll,
+    percentInScroll
+  })
   await screenshot('smoke-7b-scrolled.png')
   await evaluate(
     `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '翻页').click()`
   )
   await sleep(700)
+  record(
+    '切回翻页模式页码回来',
+    (await evaluate(waitFor(`document.querySelector('.reader__pages')`, 8000))) === 'ok'
+  )
 
   // 7. 进度落库
   const saved = await evaluate(`(async () => {
@@ -333,6 +426,27 @@ try {
     expected: beforeReload
   })
   await screenshot('smoke-7-reader-restored.png')
+
+  // 8b. 重开后排版与页码都该恢复（每本书自己那一套）
+  const restoredStyle = await evaluate(
+    `window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})`
+  )
+  record(
+    '重开后字体/段距按这本书恢复',
+    restoredStyle.fontFamily === styleAfterFont.fontFamily &&
+      restoredStyle.paragraphSpacing === styleAfterFont.paragraphSpacing,
+    {
+      fontFamily: restoredStyle.fontFamily,
+      spacing: restoredStyle.paragraphSpacing,
+      expected: { fontFamily: styleAfterFont.fontFamily, spacing: styleAfterFont.paragraphSpacing }
+    }
+  )
+  const pagesBack = await evaluate(
+    waitFor(`/\\d+\\s*\\/\\s*\\d+\\s*页/.test(document.querySelector('.reader__pages')?.textContent ?? '')`, 45000)
+  )
+  record('重开后页码仍然在', pagesBack === 'ok', {
+    text: await evaluate(`document.querySelector('.reader__pages')?.textContent ?? ''`)
+  })
 
   ws.close()
 } catch (error) {

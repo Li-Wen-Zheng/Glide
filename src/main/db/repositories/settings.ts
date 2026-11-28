@@ -15,3 +15,8 @@ export function writeSetting(key: string, value: string): void {
     )
     .run(key, value, Date.now())
 }
+
+/** 删掉一个键（书被删除时清它的页数缓存） */
+export function deleteSetting(key: string): void {
+  getDb().prepare('DELETE FROM settings WHERE key = ?').run(key)
+}
