@@ -15,12 +15,15 @@
 // 注意：脚本会真的往书库里导入一本样书，建议在测试用的数据目录上跑。
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const CDP_PORT = Number(process.env.CDP_PORT ?? 9222)
 const BOOK = process.env.SMOKE_BOOK ?? join(ROOT, 'test-books', 'ayreader-sample.epub')
+const BOOK_NAME = basename(BOOK)
+/** 样书是我们自己造的，可以断言到具体标题；换成真书时只做通用断言 */
+const usingSampleBook = BOOK_NAME === 'ayreader-sample.epub'
 const OUT_DIR = join(ROOT, '.tmp')
 mkdirSync(OUT_DIR, { recursive: true })
 
@@ -108,7 +111,7 @@ try {
     const bin = atob(b64)
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-    const file = new File([bytes], 'ayreader-sample.epub', { type: 'application/epub+zip' })
+    const file = new File([bytes], ${JSON.stringify(BOOK_NAME)}, { type: 'application/epub+zip' })
     const dt = new DataTransfer()
     dt.items.add(file)
     const target = document.querySelector('.library')
@@ -135,11 +138,20 @@ try {
       coverImg: !!document.querySelector('img.book-cover')
     }
   })()`)
-  record(
-    '元数据回填（标题/作者来自 EPUB 而非文件名）',
-    libState.title === 'The Quiet Harbor' && libState.author === 'Lin Yu',
-    libState
-  )
+  if (usingSampleBook) {
+    record(
+      '元数据回填（标题/作者来自 EPUB 而非文件名）',
+      libState.title === 'The Quiet Harbor' && libState.author === 'Lin Yu',
+      libState
+    )
+  } else {
+    // 真书的标题/作者不可预知，只验证"确实解析出来了，不是文件名占位"
+    record(
+      '元数据已解析（非文件名占位）',
+      !!libState.title && !libState.title.toLowerCase().endsWith('.epub') && !!libState.author,
+      libState
+    )
+  }
   record(
     '封面已解析并渲染',
     libState.hasCover === true && libState.coverImg === true,
@@ -148,7 +160,16 @@ try {
   await screenshot('smoke-2-library-with-book.png')
 
   // 3. 打开阅读器
-  await evaluate(`document.querySelector('.book-card__open').click()`)
+  //    按标题定位卡片：书库里可能有多本书，第一张不一定是刚导入的
+  const bookTitle = libState.title
+  const clickBook = `(() => {
+    const cards = Array.from(document.querySelectorAll('.book-card'))
+    const target = cards.find(c => c.querySelector('.book-card__title')?.textContent === ${JSON.stringify(bookTitle)})
+      ?? cards[0]
+    target?.querySelector('.book-card__open').click()
+    return !!target
+  })()`
+  await evaluate(clickBook)
   const opened = await evaluate(
     waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
   )
@@ -250,7 +271,7 @@ try {
   await sleep(2500)
   const reloaded = await evaluate(waitFor(`document.querySelector('.book-card')`, 15000))
   record('重载后书库仍在（数据在库里而非内存）', reloaded === 'ok', reloaded)
-  await evaluate(`document.querySelector('.book-card__open').click()`)
+  await evaluate(clickBook)
   const reopened = await evaluate(
     waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
   )

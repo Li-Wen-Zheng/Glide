@@ -63,6 +63,8 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
   const [error, setError] = useState<string | null>(null)
   const [showToc, setShowToc] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  /** 上一次已经应用到书页的样式，用来区分"首次挂载"和"用户真的改了设置" */
+  const appliedStyleRef = useRef<ReaderStyle | null>(null)
 
   /** 书页在 iframe 里，键盘事件不会冒泡到窗口，需要同时挂到窗口和每个书页文档上 */
   const onKeydown = useCallback((event: Event) => {
@@ -170,10 +172,20 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
   useEffect(() => {
     const view = viewRef.current
     if (!view || !ready) return
-    // flow 切换会让 paginator 自己重排，先设属性再注入样式
-    view.renderer.setAttribute('flow', style.flow)
-    view.renderer.setStyles?.(buildReaderCss(style))
-    view.renderer.render?.() // 字号变了必须重新排版，否则还是旧行宽
+    const previous = appliedStyleRef.current
+    appliedStyleRef.current = style
+
+    try {
+      // flow 切换会让 paginator 自己重排，先设属性再注入样式
+      view.renderer.setAttribute('flow', style.flow)
+      view.renderer.setStyles?.(buildReaderCss(style))
+      // 首次挂载时不要额外重排：init() 已经排好版，此时再排会和书页加载抢时序
+      // （foliate-js 在文档 body 还没解析完时被重排会抛 TypeError）
+      if (previous) view.renderer.render?.()
+    } catch (e) {
+      console.warn('重新排版失败', e)
+    }
+
     void window.api.settings.saveReaderStyle(style)
   }, [style, ready])
 
