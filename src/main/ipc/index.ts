@@ -7,6 +7,7 @@ import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
+import { registerVocabIpc } from './vocab'
 
 const READER_STYLE_KEY = 'reader_style'
 
@@ -95,4 +96,5 @@ export function registerIpc(): void {
   })
 
   registerAiIpc()
+  registerVocabIpc()
 }

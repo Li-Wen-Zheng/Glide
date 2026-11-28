@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { extractOriginalAndTranslation, toPlainText } from '@core/vocab/extract'
 
 type Phase = 'preparing' | 'reasoning' | 'streaming' | 'done' | 'error'
+type CollectState = 'idle' | 'saving' | 'saved' | 'duplicate' | 'error'
 
 interface AiPanelProps {
   bookId: string | null
@@ -34,6 +36,7 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
   const [meta, setMeta] = useState<Meta>({})
   const [nonce, setNonce] = useState(0)
   const [copied, setCopied] = useState(false)
+  const [collect, setCollect] = useState<CollectState>('idle')
   const requestIdRef = useRef<string | null>(null)
 
   useEffect(() => {
@@ -46,6 +49,7 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     setReasoningChars(0)
     setMeta({})
     setCopied(false)
+    setCollect('idle')
 
     const run = async (): Promise<void> => {
       try {
@@ -126,6 +130,29 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     }
   }
 
+  /** 收藏到生词本：句子当词条，翻译当释义，整篇解释作为笔记 */
+  const collectWord = async (): Promise<void> => {
+    if (!content || collect === 'saving') return
+    setCollect('saving')
+    try {
+      const { translation } = extractOriginalAndTranslation(content)
+      const result = await window.api.vocab.add({
+        term: text,
+        // 优先用答案里的"翻译"那一句；解析不到才退回纯文本摘要
+        definition: translation ?? toPlainText(content).slice(0, 300),
+        sentence: text,
+        bookId,
+        bookTitle,
+        cfi,
+        note: content,
+        source: 'ai'
+      })
+      setCollect(result.duplicate ? 'duplicate' : 'saved')
+    } catch {
+      setCollect('error')
+    }
+  }
+
   const busy = phase === 'preparing' || phase === 'reasoning' || phase === 'streaming'
 
   return (
@@ -203,6 +230,22 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
               重新生成
             </button>
           )}
+          <button
+            className={`btn btn--small${collect === 'saved' ? ' is-active' : ''}`}
+            onClick={() => void collectWord()}
+            disabled={!content || busy || collect === 'saving' || collect === 'saved'}
+            title="收藏到生词本，之后可以按 FSRS 复习"
+          >
+            {collect === 'saving'
+              ? '收藏中…'
+              : collect === 'saved'
+                ? '已收藏'
+                : collect === 'duplicate'
+                  ? '已在生词本'
+                  : collect === 'error'
+                    ? '收藏失败'
+                    : '收藏'}
+          </button>
           <button className="btn btn--small" onClick={() => void copy()} disabled={!content}>
             {copied ? '已复制' : '复制'}
           </button>

@@ -7,6 +7,8 @@ import '../styles/library.css'
 
 interface LibraryProps {
   onOpen: (book: Book) => void
+  onOpenVocab: () => void
+  onOpenReview: () => void
 }
 
 function BookCover({ book }: { book: Book }): React.JSX.Element {
@@ -41,13 +43,14 @@ function BookCover({ book }: { book: Book }): React.JSX.Element {
   )
 }
 
-export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
+export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryProps): React.JSX.Element {
   const [books, setBooks] = useState<Book[]>([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [version, setVersion] = useState('')
   const [showSettings, setShowSettings] = useState(false)
+  const [reviewStats, setReviewStats] = useState<{ total: number; dueToday: number } | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const refresh = useCallback(async () => {
@@ -58,6 +61,11 @@ export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
   useEffect(() => {
     refresh().catch((e: unknown) => setMessage(`读取书库失败：${String(e)}`))
     window.api.app.getVersion().then(setVersion).catch(() => setVersion(''))
+    // 入口上带个待复习数字，用户才知道该去复习了
+    window.api.review
+      .stats()
+      .then((s) => setReviewStats({ total: s.total, dueToday: s.dueToday }))
+      .catch(() => setReviewStats(null))
   }, [refresh])
 
   /**
@@ -153,6 +161,12 @@ export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
           <p className="library__subtitle">本地图书 · 划词 AI 解释 · 生词复习</p>
         </div>
         <div className="library__header-actions">
+          <button className="btn" onClick={onOpenVocab}>
+            生词本{reviewStats?.total ? ` ${reviewStats.total}` : ''}
+          </button>
+          <button className="btn" onClick={onOpenReview}>
+            复习{reviewStats?.dueToday ? ` ${reviewStats.dueToday}` : ''}
+          </button>
           <button className="btn" onClick={() => setShowSettings(true)}>
             设置
           </button>

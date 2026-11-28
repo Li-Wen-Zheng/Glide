@@ -13,6 +13,8 @@ import '../styles/ai.css'
 
 interface ReaderProps {
   bookId: string
+  /** 从生词本"去原文"进来时指定位置，优先于保存的进度 */
+  initialCfi?: string
   onBack: () => void
 }
 
@@ -62,7 +64,7 @@ function TocList({
   )
 }
 
-export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Element {
+export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<FoliateViewElement | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -222,7 +224,8 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
         setToc(view.book.toc ?? [])
 
         // init 内部会处理「有进度就跳过去，没有就从正文开头」，比手写 goTo 可靠
-        const lastLocation = progress?.cfi ?? undefined
+        // 从生词本跳进来时用指定 CFI，覆盖上次阅读位置
+        const lastLocation = initialCfi ?? progress?.cfi ?? undefined
         try {
           await view.init({ lastLocation, showTextStart: true })
         } catch {
@@ -246,7 +249,7 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
       viewRef.current?.remove()
       viewRef.current = null
     }
-  }, [bookId, onKeydown, onBlockClick])
+  }, [bookId, initialCfi, onKeydown, onBlockClick])
 
   // ---- 样式与排版方式热更新：改字号/行距/主题/翻页方式都不需要重开书 ----
   useEffect(() => {

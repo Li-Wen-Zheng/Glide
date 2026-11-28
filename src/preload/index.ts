@@ -43,6 +43,18 @@ const api: AppApi = {
         ipcRenderer.removeListener('ai:event', handler)
       }
     }
+  },
+  vocab: {
+    add: (input) => ipcRenderer.invoke('vocab:add', input),
+    list: (query) => ipcRenderer.invoke('vocab:list', query),
+    update: (id, patch) => ipcRenderer.invoke('vocab:update', id, patch),
+    remove: (id) => ipcRenderer.invoke('vocab:remove', id),
+    exportCsv: (targetPath) => ipcRenderer.invoke('vocab:export-csv', targetPath)
+  },
+  review: {
+    due: (limit) => ipcRenderer.invoke('review:due', limit),
+    grade: (wordId, rating) => ipcRenderer.invoke('review:grade', wordId, rating),
+    stats: () => ipcRenderer.invoke('review:stats')
   }
 }
 

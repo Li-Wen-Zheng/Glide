@@ -6,7 +6,7 @@
  * 否则老用户的库不会被更新（他们的 user_version 已经越过了那一版）。
  */
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 /** v1：书、进度、设置 */
 const V1 = `
@@ -59,6 +59,54 @@ CREATE TABLE IF NOT EXISTS ai_requests (
 CREATE INDEX IF NOT EXISTS idx_ai_book ON ai_requests(book_id, cfi);
 `
 
+/** v3：生词本与复习（FSRS） */
+const V3 = `
+CREATE TABLE IF NOT EXISTS vocab_words (
+  id             TEXT PRIMARY KEY,
+  term           TEXT NOT NULL,
+  term_hash      TEXT NOT NULL UNIQUE,
+  definition     TEXT,
+  sentence       TEXT,
+  context_before TEXT,
+  context_after  TEXT,
+  book_id        TEXT,
+  book_title     TEXT,
+  cfi            TEXT,
+  source         TEXT NOT NULL DEFAULT 'ai',
+  note           TEXT,
+  created_at     INTEGER NOT NULL,
+  updated_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vocab_created ON vocab_words(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_vocab_book ON vocab_words(book_id);
+
+-- 与 ts-fsrs 的 Card 一一对应，字段名保持库风格
+CREATE TABLE IF NOT EXISTS vocab_reviews (
+  word_id         TEXT PRIMARY KEY REFERENCES vocab_words(id) ON DELETE CASCADE,
+  due_at          INTEGER NOT NULL,
+  stability       REAL NOT NULL DEFAULT 0,
+  difficulty      REAL NOT NULL DEFAULT 0,
+  scheduled_days  INTEGER NOT NULL DEFAULT 0,
+  learning_steps  INTEGER NOT NULL DEFAULT 0,
+  reps            INTEGER NOT NULL DEFAULT 0,
+  lapses          INTEGER NOT NULL DEFAULT 0,
+  state           INTEGER NOT NULL DEFAULT 0,
+  last_review_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_review_due ON vocab_reviews(due_at);
+
+-- 复习流水，只增不改，用来算"今天复习了几次"
+CREATE TABLE IF NOT EXISTS review_logs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  word_id     TEXT NOT NULL,
+  rating      INTEGER NOT NULL,
+  state       INTEGER NOT NULL,
+  due_at      INTEGER NOT NULL,
+  reviewed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_logs_time ON review_logs(reviewed_at);
+`
+
 export interface Migration {
   version: number
   sql: string
@@ -66,5 +114,6 @@ export interface Migration {
 
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
-  { version: 2, sql: V2 }
+  { version: 2, sql: V2 },
+  { version: 3, sql: V3 }
 ]
