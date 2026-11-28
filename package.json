@@ -16,11 +16,14 @@
     "build": "npm run typecheck && electron-vite build",
     "build:dir": "npm run build && electron-builder --win --dir",
     "build:win": "npm run build && electron-builder --win",
-    "smoke": "node scripts/e2e-smoke.mjs"
+    "smoke": "node scripts/e2e-smoke.mjs",
+    "smoke:ai": "node scripts/ai-smoke.mjs"
   },
   "dependencies": {
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

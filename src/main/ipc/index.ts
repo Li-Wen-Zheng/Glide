@@ -6,6 +6,7 @@ import * as booksRepo from '../db/repositories/books'
 import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
+import { registerAiIpc } from './ai'
 
 const READER_STYLE_KEY = 'reader_style'
 
@@ -92,4 +93,6 @@ export function registerIpc(): void {
   ipcMain.handle('settings:save-reader-style', (_e, style: ReaderStyle) => {
     settingsRepo.writeSetting(READER_STYLE_KEY, JSON.stringify(sanitizeStyle(style)))
   })
+
+  registerAiIpc()
 }

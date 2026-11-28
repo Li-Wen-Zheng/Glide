@@ -27,6 +27,16 @@ export interface AppApi {
     getReaderStyle(): Promise<ReaderStyle>
     saveReaderStyle(style: ReaderStyle): Promise<void>
   }
+  ai: {
+    /** 永远不返回 Key 本身，只返回"有没有配" */
+    getConfig(): Promise<AiConfig>
+    saveConfig(input: AiConfigInput): Promise<AiConfig>
+    test(): Promise<AiTestResult>
+    explain(req: ExplainRequest): Promise<AiExplainStart>
+    cancel(requestId: string): Promise<void>
+    /** 订阅流式事件，返回取消订阅的函数 */
+    onEvent(listener: (requestId: string, event: AiStreamEvent) => void): () => void
+  }
 }
 
 export interface Book {
@@ -93,4 +103,66 @@ export const DEFAULT_READER_STYLE: ReaderStyle = {
   theme: 'light',
   justify: true,
   flow: 'paginated'
+}
+
+// ---------------------------------------------------------------- AI
+
+/** 读给界面的配置：Key 只暴露"有没有"，绝不返回明文 */
+export interface AiConfig {
+  baseUrl: string
+  model: string
+  hasKey: boolean
+  /** true = 允许模型思考（更慢、更贵，但有时更准）；默认 false */
+  thinking: boolean
+}
+
+/** 保存配置时可以向 apiKey 传新值；留空表示"保持原 Key 不变" */
+export interface AiConfigInput {
+  baseUrl: string
+  model: string
+  apiKey?: string
+  thinking: boolean
+}
+
+export interface AiTestResult {
+  ok: boolean
+  message: string
+}
+
+/** 一次划词解释请求 */
+export interface ExplainRequest {
+  bookId: string | null
+  cfi: string | null
+  /** Ctrl+点击选中的那段原文 */
+  text: string
+  contextBefore?: string
+  contextAfter?: string
+  bookTitle?: string
+}
+
+export interface AiExplainStart {
+  /** 命中缓存时为空字符串 */
+  requestId: string
+  fromCache: boolean
+  cachedText?: string
+  model: string
+}
+
+export type AiStreamEvent =
+  | { type: 'reasoning'; delta: string }
+  | { type: 'content'; delta: string }
+  | {
+      type: 'done'
+      aborted?: boolean
+      latencyMs?: number
+      inputTokens?: number
+      outputTokens?: number
+    }
+  | { type: 'error'; message: string }
+
+export const DEFAULT_AI_CONFIG: AiConfig = {
+  baseUrl: 'https://api.deepseek.com',
+  model: 'deepseek-flash',
+  hasKey: false,
+  thinking: false
 }

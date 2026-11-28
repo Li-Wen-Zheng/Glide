@@ -1,0 +1,420 @@
+/* ---------------- AI 解释面板 ---------------- */
+.ai-panel {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  bottom: 8px;
+  width: 430px;
+  max-width: calc(100% - 20px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+  z-index: 6;
+}
+
+.ai-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+}
+
+.ai-panel__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ai-panel__model {
+  font-size: 11px;
+  color: var(--ink-faint);
+  background: var(--paper-sunken);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.ai-panel__header .btn {
+  margin-left: auto;
+}
+
+.ai-panel__selection {
+  flex: 0 0 auto;
+  margin: 10px 12px 0;
+  padding: 8px 10px;
+  max-height: 96px;
+  overflow-y: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  user-select: text;
+}
+
+.ai-panel__body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px 14px 16px;
+  /* 书里的长链接、长英文单词不要撑破面板 */
+  overflow-wrap: anywhere;
+}
+
+.ai-panel__footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+
+.ai-panel__meta {
+  font-size: 11px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-panel__actions {
+  display: flex;
+  gap: 6px;
+}
+
+/* ---------------- 等待与错误状态 ---------------- */
+.ai-thinking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 2px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.ai-thinking__dots {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.ai-thinking__dots i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: ai-blink 1.2s infinite ease-in-out;
+}
+
+.ai-thinking__dots i:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.ai-thinking__dots i:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+@keyframes ai-blink {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.ai-error {
+  padding: 12px 2px;
+}
+
+.ai-error__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #b42318;
+  margin-bottom: 6px;
+}
+
+.ai-error__message {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  user-select: text;
+}
+
+.ai-error__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* ---------------- 流式答案的 Markdown 排版 ---------------- */
+.ai-markdown {
+  font-size: 13px;
+  line-height: 1.72;
+  color: var(--ink);
+  user-select: text;
+}
+
+.ai-markdown > *:first-child {
+  margin-top: 4px;
+}
+
+.ai-markdown p {
+  margin: 0 0 8px;
+}
+
+.ai-markdown strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.ai-markdown h2 {
+  font-size: 14px;
+  font-weight: 650;
+  margin: 16px 0 8px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+}
+
+.ai-markdown h3 {
+  font-size: 13px;
+  font-weight: 650;
+  margin: 12px 0 6px;
+}
+
+.ai-markdown blockquote {
+  margin: 6px 0 10px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--accent-soft);
+  border-radius: 0 6px 6px 0;
+  color: #6a3820;
+}
+
+.ai-markdown blockquote p {
+  margin: 0;
+}
+
+.ai-markdown blockquote + p {
+  margin-top: 10px;
+}
+
+.ai-markdown ul,
+.ai-markdown ol {
+  margin: 4px 0 10px;
+  padding-left: 18px;
+}
+
+.ai-markdown li {
+  margin: 3px 0;
+}
+
+.ai-markdown li > ul,
+.ai-markdown li > ol {
+  margin: 3px 0 4px;
+  padding-left: 16px;
+}
+
+.ai-markdown code {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 12px;
+  background: var(--paper-sunken);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+
+.ai-markdown pre {
+  background: var(--paper-sunken);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-x: auto;
+}
+
+.ai-markdown pre code {
+  background: none;
+  padding: 0;
+}
+
+.ai-markdown table {
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 6px 0 10px;
+  display: block;
+  overflow-x: auto;
+}
+
+.ai-markdown th,
+.ai-markdown td {
+  border: 1px solid var(--line);
+  padding: 4px 8px;
+  text-align: left;
+}
+
+.ai-caret {
+  display: inline-block;
+  width: 6px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: ai-caret-blink 1s steps(1) infinite;
+}
+
+@keyframes ai-caret-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ---------------- 设置弹窗 ---------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 20, 30, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 20;
+}
+
+.modal {
+  width: 560px;
+  max-width: calc(100% - 40px);
+  max-height: calc(100% - 60px);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgba(15, 20, 30, 0.28);
+  overflow: hidden;
+}
+
+.modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal__header h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.modal__body {
+  padding: 14px 16px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.field--row {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.field__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.field__input {
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  outline: none;
+  user-select: text;
+}
+
+.field__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(180, 83, 42, 0.12);
+}
+
+.field__hint {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  line-height: 1.5;
+}
+
+.field__hint--inline {
+  display: inline;
+}
+
+.field__hint code,
+.modal__footer-note code {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  background: var(--paper-sunken);
+  border-radius: 3px;
+  padding: 1px 4px;
+  user-select: text;
+}
+
+.badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.notice {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  user-select: text;
+}
+
+.notice--ok {
+  background: #eaf6ee;
+  color: #1c6b3a;
+}
+
+.notice--bad {
+  background: #fdecea;
+  color: #b42318;
+}
+
+.modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modal__footer-note {
+  font-size: 11px;
+  color: var(--ink-faint);
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  user-select: text;
+}

@@ -22,9 +22,39 @@ const EXT_MIME: Record<string, string> = {
   gif: 'image/gif'
 }
 
-function normalizeFormat(fileName: string): string {
-  const ext = extname(fileName).replace('.', '').toLowerCase()
-  return SUPPORTED.has(ext) ? ext : 'epub'
+/** EPUB/CBZ 本质是 zip，头四个字节必然是 PK\x03\x04 */
+function looksLikeZip(bytes: Uint8Array): boolean {
+  return bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04
+}
+
+function looksLikePdf(bytes: Uint8Array): boolean {
+  return (
+    bytes.length > 4 &&
+    bytes[0] === 0x25 && // %
+    bytes[1] === 0x50 && // P
+    bytes[2] === 0x44 && // D
+    bytes[3] === 0x46 // F
+  )
+}
+
+/**
+ * 校验扩展名与文件头。
+ *
+ * 这一步不能省：不校验的话，任何文件（比如一张封面图）都能变成"书"，
+ * 直到用户点开时才报 "File type not supported"——错误离现场太远，根本查不出来。
+ */
+function assertSupported(fileName: string, bytes: Uint8Array): string {
+  const format = extname(fileName).replace('.', '').toLowerCase()
+  if (!SUPPORTED.has(format)) {
+    throw new Error(`不支持的文件类型「${format || '无扩展名'}」，仅支持 EPUB / PDF / MOBI / AZW3 / FB2 / CBZ / TXT`)
+  }
+  if ((format === 'epub' || format === 'cbz') && !looksLikeZip(bytes)) {
+    throw new Error('这个文件不是有效的 EPUB（文件头不是 zip，可能已损坏或受 DRM 保护）')
+  }
+  if (format === 'pdf' && !looksLikePdf(bytes)) {
+    throw new Error('这个文件不是有效的 PDF（文件头不匹配）')
+  }
+  return format
 }
 
 /**
@@ -36,6 +66,8 @@ function normalizeFormat(fileName: string): string {
  *   3. 标题先用文件名占位，元数据等渲染层用 foliate-js 解析后回填。
  */
 export function importBook(fileName: string, bytes: Uint8Array): ImportResult {
+  const format = assertSupported(fileName, bytes)
+
   const hash = createHash('sha1').update(bytes).digest('hex')
   const existing = booksRepo.findIdByHash(hash)
   if (existing) {
@@ -43,7 +75,6 @@ export function importBook(fileName: string, bytes: Uint8Array): ImportResult {
     return { bookId: existing, duplicate: true, title: book?.title ?? '' }
   }
 
-  const format = normalizeFormat(fileName)
   const absolute = join(booksDir(), `${hash}.${format}`)
   writeFileSync(absolute, bytes)
 

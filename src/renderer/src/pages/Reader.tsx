@@ -4,11 +4,22 @@ import type { ReaderStyle, ReaderTheme } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
 import { createFoliateView, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
+import AiPanel from '../components/AiPanel'
+import SettingsDialog from '../components/SettingsDialog'
 import '../styles/reader.css'
+import '../styles/ai.css'
 
 interface ReaderProps {
   bookId: string
   onBack: () => void
+}
+
+/** Ctrl+点击选中的那一段 */
+interface AiTarget {
+  text: string
+  cfi: string | null
+  before: string
+  after: string
 }
 
 const THEMES: Array<{ key: ReaderTheme; label: string }> = [
@@ -63,6 +74,9 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
   const [error, setError] = useState<string | null>(null)
   const [showToc, setShowToc] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  const [showAiSettings, setShowAiSettings] = useState(false)
+  const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
+  const highlightedRef = useRef<HTMLElement | null>(null)
   /** 上一次已经应用到书页的样式，用来区分"首次挂载"和"用户真的改了设置" */
   const appliedStyleRef = useRef<ReaderStyle | null>(null)
 
@@ -71,6 +85,56 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
     const key = (event as KeyboardEvent).key
     if (key === 'ArrowLeft') void viewRef.current?.goLeft()
     else if (key === 'ArrowRight') void viewRef.current?.goRight()
+  }, [])
+
+  /**
+   * Ctrl + 左键点击：把被点中那一段整段送给 AI。
+   *
+   * 用捕获阶段注册，必须抢在 foliate-js 自己的链接处理之前，
+   * 否则点在书里的超链接上会被它先当作"打开外链"。
+   */
+  const onBlockClick = useCallback((event: Event, doc: Document, index: number) => {
+    const mouse = event as MouseEvent
+    if (!mouse.ctrlKey || mouse.button !== 0) return
+
+    const target = mouse.target as Element | null
+    // 注意：这里不能用 instanceof HTMLElement 判断。
+    // 被点的元素属于书页 iframe 自己的 window，跨 realm 的 instanceof 永远为 false。
+    const block = target?.closest('p, li, blockquote, dd, figcaption, h1, h2, h3, h4, h5, h6') as
+      | HTMLElement
+      | null
+    if (!block) return
+
+    const text = (block.innerText || '').replace(/\s+/g, ' ').trim()
+    if (!text) return
+
+    mouse.preventDefault()
+    mouse.stopPropagation()
+
+    // 高亮这一段，让用户确认自己选的是哪段
+    if (highlightedRef.current) {
+      highlightedRef.current.style.removeProperty('outline')
+      highlightedRef.current.style.removeProperty('outline-offset')
+    }
+    block.style.outline = '2px solid rgba(180, 83, 42, 0.55)'
+    block.style.outlineOffset = '2px'
+    highlightedRef.current = block
+
+    let cfi: string | null = null
+    try {
+      const range = doc.createRange()
+      range.selectNodeContents(block)
+      cfi = viewRef.current?.getCFI(index, range) ?? null
+    } catch {
+      cfi = null
+    }
+
+    const before = (block.previousElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(-160)
+    const after = (block.nextElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 160)
+
+    setAiTarget({ text: text.slice(0, 3000), cfi, before, after })
+    setShowToc(false)
+    setShowSettings(false)
   }, [])
 
   // ---- 打开书、恢复进度 ----
@@ -134,8 +198,13 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
         })
 
         view.addEventListener('load', (event: Event) => {
-          const detail = (event as CustomEvent<{ doc?: Document }>).detail
-          detail?.doc?.addEventListener('keydown', onKeydown)
+          const detail = (event as CustomEvent<{ doc?: Document; index?: number }>).detail
+          const doc = detail?.doc
+          if (!doc) return
+          const index = detail?.index ?? 0
+          doc.addEventListener('keydown', onKeydown)
+          // capture 阶段注册：必须抢在 foliate 的链接处理器之前接管 Ctrl+点击
+          doc.addEventListener('click', (e) => onBlockClick(e, doc, index), true)
         })
 
         setTitle(textOf(view.book.metadata?.title))
@@ -166,7 +235,7 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
       viewRef.current?.remove()
       viewRef.current = null
     }
-  }, [bookId, onKeydown])
+  }, [bookId, onKeydown, onBlockClick])
 
   // ---- 样式与排版方式热更新：改字号/行距/主题/翻页方式都不需要重开书 ----
   useEffect(() => {
@@ -209,6 +278,15 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
     else void viewRef.current?.goRight()
   }
 
+  const closeAi = (): void => {
+    setAiTarget(null)
+    if (highlightedRef.current) {
+      highlightedRef.current.style.removeProperty('outline')
+      highlightedRef.current.style.removeProperty('outline-offset')
+      highlightedRef.current = null
+    }
+  }
+
   const percent = Math.round(fraction * 100)
 
   return (
@@ -220,6 +298,7 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
         <span className="reader__title" title={title}>
           {title || '未命名'}
         </span>
+        <span className="reader__hint">Ctrl + 点击段落 → AI 解释</span>
         <div className="reader__actions">
           <button
             className={`btn btn--ghost${showToc ? ' is-active' : ''}`}
@@ -382,7 +461,22 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
             </div>
           </aside>
         )}
+
+        {aiTarget && (
+          <AiPanel
+            bookId={bookId}
+            cfi={aiTarget.cfi}
+            text={aiTarget.text}
+            contextBefore={aiTarget.before}
+            contextAfter={aiTarget.after}
+            bookTitle={title}
+            onClose={closeAi}
+            onOpenSettings={() => setShowAiSettings(true)}
+          />
+        )}
       </div>
+
+      {showAiSettings && <SettingsDialog onClose={() => setShowAiSettings(false)} />}
 
       <footer className="reader__foot">
         <button className="btn btn--ghost btn--small" onClick={() => step(-1)}>

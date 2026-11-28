@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite'
 import { dbFile } from '../paths'
-import { SCHEMA_SQL, SCHEMA_VERSION } from './schema'
+import { MIGRATIONS } from './schema'
 
 /**
  * 数据库连接（单例）。
@@ -23,12 +23,26 @@ export function getDb(): DatabaseSync {
   return db
 }
 
+/**
+ * 按版本逐条补迁移。
+ * 已经升级过的库只会执行版本号更大的那几条，不会重跑老 SQL。
+ */
 function migrate(handle: DatabaseSync): void {
   const row = handle.prepare('PRAGMA user_version').get() as { user_version: number } | undefined
   const current = row?.user_version ?? 0
-  if (current >= SCHEMA_VERSION) return
-  handle.exec(SCHEMA_SQL)
-  handle.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`)
+
+  for (const migration of MIGRATIONS) {
+    if (current >= migration.version) continue
+    handle.exec('BEGIN')
+    try {
+      handle.exec(migration.sql)
+      handle.exec(`PRAGMA user_version = ${migration.version}`)
+      handle.exec('COMMIT')
+    } catch (error) {
+      handle.exec('ROLLBACK')
+      throw error
+    }
+  }
 }
 
 export function closeDb(): void {

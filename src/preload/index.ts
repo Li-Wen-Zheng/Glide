@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AppApi } from '../core/types'
+import type { AiStreamEvent, AppApi } from '../core/types'
 
 /**
  * 预加载层只做白名单转发，不写业务逻辑。
@@ -26,6 +26,23 @@ const api: AppApi = {
   settings: {
     getReaderStyle: () => ipcRenderer.invoke('settings:get-reader-style'),
     saveReaderStyle: (style) => ipcRenderer.invoke('settings:save-reader-style', style)
+  },
+  ai: {
+    getConfig: () => ipcRenderer.invoke('ai:get-config'),
+    saveConfig: (input) => ipcRenderer.invoke('ai:save-config', input),
+    test: () => ipcRenderer.invoke('ai:test'),
+    explain: (req) => ipcRenderer.invoke('ai:explain', req),
+    cancel: (requestId) => ipcRenderer.invoke('ai:cancel', requestId),
+    onEvent: (listener) => {
+      // 只转发流式事件，不把 ipcRenderer 暴露给渲染进程
+      const handler = (_event: unknown, requestId: string, payload: AiStreamEvent): void => {
+        listener(requestId, payload)
+      }
+      ipcRenderer.on('ai:event', handler)
+      return () => {
+        ipcRenderer.removeListener('ai:event', handler)
+      }
+    }
   }
 }
 

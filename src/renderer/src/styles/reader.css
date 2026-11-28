@@ -53,6 +53,13 @@
   text-overflow: ellipsis;
 }
 
+.reader__hint {
+  font-size: 11px;
+  color: var(--reader-soft);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
 .reader__actions {
   display: flex;
   gap: 4px;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Book } from '@core/types'
 import { bytesToBlob, makeBook, textOf } from '../lib/foliate'
 import { normalizeMeta } from '@core/epub/metadata'
+import SettingsDialog from '../components/SettingsDialog'
 import '../styles/library.css'
 
 interface LibraryProps {
@@ -46,6 +47,7 @@ export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [version, setVersion] = useState('')
+  const [showSettings, setShowSettings] = useState(false)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const refresh = useCallback(async () => {
@@ -150,13 +152,18 @@ export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
           <h1 className="library__title">AYreader</h1>
           <p className="library__subtitle">本地图书 · 划词 AI 解释 · 生词复习</p>
         </div>
-        <button
-          className="btn btn--primary"
-          disabled={busy}
-          onClick={() => fileInputRef.current?.click()}
-        >
-          {busy ? '导入中…' : '导入图书'}
-        </button>
+        <div className="library__header-actions">
+          <button className="btn" onClick={() => setShowSettings(true)}>
+            设置
+          </button>
+          <button
+            className="btn btn--primary"
+            disabled={busy}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            {busy ? '导入中…' : '导入图书'}
+          </button>
+        </div>
         <input
           ref={fileInputRef}
           type="file"
@@ -209,6 +216,8 @@ export default function Library({ onOpen }: LibraryProps): React.JSX.Element {
         <span>{books.length} 本</span>
         <span>v{version}</span>
       </footer>
+
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
     </div>
   )
 }

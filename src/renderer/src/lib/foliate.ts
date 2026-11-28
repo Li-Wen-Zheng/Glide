@@ -31,6 +31,8 @@ export interface FoliateViewElement extends HTMLElement {
   goToFraction(fraction: number): Promise<void>
   next(): Promise<void>
   prev(): Promise<void>
+  /** 把某个 section 内的 Range 转成 EPUB CFI，用于精确回跳 */
+  getCFI(index: number, range?: Range): string
   book: FoliateBook
   renderer: FoliateRenderer
 }
