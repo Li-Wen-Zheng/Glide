@@ -1,0 +1,283 @@
+// AYreader 端到端冒烟测试：通过 Chrome DevTools Protocol 驱动真实运行的应用，
+// 走完「拖入 EPUB → 导入 → 元数据回填 → 打开阅读 → 翻页 → 目录 → 排版 → 进度落库 → 重开恢复」。
+//
+// 为什么要有这个脚本：这些行为只能在真实 Electron 里验证，类型检查和打包都测不出来。
+// 每次改阅读器、导入流程或进度逻辑，跑一遍比手点可靠。
+//
+// 用法：
+//   1) 先启动应用，并打开远程调试端口：
+//        npm run dev -- -- --remote-debugging-port=9222
+//        （打包版则：AYreader.exe --remote-debugging-port=9223）
+//   2) 再跑：
+//        npm run smoke                       # 默认连 9222
+//        $env:CDP_PORT=9223; npm run smoke   # 连打包版
+//
+// 注意：脚本会真的往书库里导入一本样书，建议在测试用的数据目录上跑。
+
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
+const CDP_PORT = Number(process.env.CDP_PORT ?? 9222)
+const BOOK = process.env.SMOKE_BOOK ?? join(ROOT, 'test-books', 'ayreader-sample.epub')
+const OUT_DIR = join(ROOT, '.tmp')
+mkdirSync(OUT_DIR, { recursive: true })
+
+const steps = []
+const record = (name, ok, detail) => {
+  steps.push({ name, ok, detail })
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ' :: ' + JSON.stringify(detail)}`)
+}
+
+const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json()
+const page = targets.find((t) => t.type === 'page')
+if (!page) throw new Error('没有找到可调试的页面，确认应用已带 --remote-debugging-port 启动')
+
+const ws = new WebSocket(page.webSocketDebuggerUrl)
+await new Promise((resolve, reject) => {
+  ws.addEventListener('open', resolve, { once: true })
+  ws.addEventListener('error', reject, { once: true })
+})
+
+let seq = 0
+const pending = new Map()
+ws.addEventListener('message', (event) => {
+  const msg = JSON.parse(event.data)
+  if (msg.id && pending.has(msg.id)) {
+    const { resolve, reject } = pending.get(msg.id)
+    pending.delete(msg.id)
+    msg.error ? reject(new Error(JSON.stringify(msg.error))) : resolve(msg.result)
+  }
+})
+
+const send = (method, params = {}) =>
+  new Promise((resolve, reject) => {
+    const id = ++seq
+    pending.set(id, { resolve, reject })
+    ws.send(JSON.stringify({ id, method, params }))
+  })
+
+async function evaluate(expression) {
+  const res = await send('Runtime.evaluate', {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+    userGesture: true
+  })
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description ?? res.exceptionDetails.text)
+  }
+  return res.result.value
+}
+
+async function screenshot(name) {
+  const shot = await send('Page.captureScreenshot', { format: 'png' })
+  writeFileSync(join(OUT_DIR, name), Buffer.from(shot.data, 'base64'))
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+const waitFor = (expression, timeout = 20000) => `
+  new Promise((resolve) => {
+    const t0 = Date.now()
+    const tick = () => {
+      let ok = false
+      try { ok = !!(${expression}) } catch (e) { ok = false }
+      if (ok) return resolve('ok')
+      if (Date.now() - t0 > ${timeout}) return resolve('timeout')
+      setTimeout(tick, 200)
+    }
+    tick()
+  })
+`
+
+try {
+  await send('Page.enable')
+  await send('Runtime.enable')
+
+  // 0. 书库初始状态
+  const empty = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  record('书库页渲染', empty === 'ok', empty)
+  await screenshot('smoke-1-library-empty.png')
+
+  // 1. 模拟拖入文件（走真实的 drop 处理链路，而不是直接调 IPC）
+  const b64 = readFileSync(BOOK).toString('base64')
+  const dropped = await evaluate(`(() => {
+    const b64 = ${JSON.stringify(b64)}
+    const bin = atob(b64)
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const file = new File([bytes], 'ayreader-sample.epub', { type: 'application/epub+zip' })
+    const dt = new DataTransfer()
+    dt.items.add(file)
+    const target = document.querySelector('.library')
+    target.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }))
+    return 'dispatched'
+  })()`)
+  record('拖入文件', dropped === 'dispatched', dropped)
+
+  // 2. 等卡片出现（导入 + foliate 解析元数据 + 回填都在这段里完成）
+  const card = await evaluate(waitFor(`document.querySelector('.book-card')`, 25000))
+  record('导入后出现书卡', card === 'ok', card)
+
+  const libState = await evaluate(`(async () => {
+    const books = await window.api.books.list()
+    const first = books[0] ?? null
+    return {
+      count: books.length,
+      title: first?.title ?? null,
+      author: first?.author ?? null,
+      hasCover: first?.hasCover ?? false,
+      id: first?.id ?? null,
+      cardTitle: document.querySelector('.book-card__title')?.textContent ?? null,
+      coverImg: !!document.querySelector('img.book-cover')
+    }
+  })()`)
+  record(
+    '元数据回填（标题/作者来自 EPUB 而非文件名）',
+    libState.title === 'The Quiet Harbor' && libState.author === 'Lin Yu',
+    libState
+  )
+  record(
+    '封面已解析并渲染',
+    libState.hasCover === true && libState.coverImg === true,
+    { hasCover: libState.hasCover, coverImg: libState.coverImg }
+  )
+  await screenshot('smoke-2-library-with-book.png')
+
+  // 3. 打开阅读器
+  await evaluate(`document.querySelector('.book-card__open').click()`)
+  const opened = await evaluate(
+    waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
+  )
+  record('打开阅读器', opened === 'ok', opened)
+
+  const readState = await evaluate(`(() => {
+    const host = document.querySelector('.reader__host')
+    const view = host?.querySelector('foliate-view')
+    return {
+      title: document.querySelector('.reader__title')?.textContent ?? null,
+      percent: document.querySelector('.reader__percent')?.textContent ?? null,
+      viewHeight: view?.getBoundingClientRect().height ?? 0,
+      viewWidth: view?.getBoundingClientRect().width ?? 0
+    }
+  })()`)
+  record('阅读器渲染出可见页面区域', readState.viewHeight > 200 && readState.viewWidth > 300, readState)
+  // 新书第一次打开必须从头开始；显示 40%+ 说明进度计算或恢复逻辑有问题
+  record('新书首次打开从开头开始', Number.parseInt(readState.percent ?? '999', 10) <= 6, {
+    percent: readState.percent
+  })
+  await screenshot('smoke-3-reader-page1.png')
+
+  // 4. 翻页（走键盘事件，验证真实交互路径）
+  const before = await evaluate(`document.querySelector('.reader__percent').textContent`)
+  for (let i = 0; i < 4; i++) {
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`)
+    await sleep(450)
+  }
+  await sleep(900)
+  const after = await evaluate(`document.querySelector('.reader__percent').textContent`)
+  record('翻页改变进度', before !== after, { before, after })
+  await screenshot('smoke-4-reader-paged.png')
+
+  // 5. 目录面板
+  await evaluate(
+    `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.includes('目录')).click()`
+  )
+  const tocOpen = await evaluate(waitFor(`document.querySelector('.panel--left .toc__item')`, 6000))
+  const tocItems = await evaluate(
+    `Array.from(document.querySelectorAll('.panel--left .toc__item')).map(e => e.textContent)`
+  )
+  record('目录面板列出章节', tocOpen === 'ok' && tocItems.length >= 3, tocItems)
+  await screenshot('smoke-5-toc.png')
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--left .btn')).find(b => b.textContent.includes('关闭')).click()`
+  )
+
+  // 6. 排版面板：改字号与主题，验证实时生效并持久化
+  await evaluate(
+    `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.includes('排版')).click()`
+  )
+  const settingsOpen = await evaluate(waitFor(`document.querySelector('.panel--right .setting')`, 6000))
+  record('排版面板打开', settingsOpen === 'ok', settingsOpen)
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === 'A+').click()`
+  )
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '夜间').click()`
+  )
+  await sleep(900)
+  const themeApplied = await evaluate(`document.querySelector('.reader').dataset.theme`)
+  const savedStyle = await evaluate(`window.api.settings.getReaderStyle()`)
+  record('主题切换并持久化', themeApplied === 'dark' && savedStyle.theme === 'dark', {
+    themeApplied,
+    savedStyle
+  })
+  await screenshot('smoke-6-reader-dark.png')
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '白纸').click()`
+  )
+  await sleep(400)
+
+  // 7. 翻页 / 滚动模式切换（M1 验收里「能滚动」那条）
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '滚动').click()`
+  )
+  await sleep(1000)
+  const flowAttr = await evaluate(`document.querySelector('foliate-view').renderer.getAttribute('flow')`)
+  record('切换到滚动模式生效', flowAttr === 'scrolled', { flowAttr })
+  await screenshot('smoke-7b-scrolled.png')
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '翻页').click()`
+  )
+  await sleep(700)
+
+  // 7. 进度落库
+  const saved = await evaluate(`(async () => {
+    const books = await window.api.books.list()
+    const p = await window.api.progress.get(books[0].id)
+    return { fraction: p?.fraction ?? null, cfi: p?.cfi ?? null, bookPercent: books[0].percent }
+  })()`)
+  record('阅读进度写入数据库', typeof saved.cfi === 'string' && saved.fraction > 0, saved)
+
+  // 8. 重开应用页面，验证进度恢复
+  //    改字号/主题会触发重排并改变当前页位置，所以基准值必须在重载前一刻取
+  await sleep(1200)
+  const beforeReload = await evaluate(`document.querySelector('.reader__percent').textContent`)
+  await send('Page.reload')
+  await sleep(2500)
+  const reloaded = await evaluate(waitFor(`document.querySelector('.book-card')`, 15000))
+  record('重载后书库仍在（数据在库里而非内存）', reloaded === 'ok', reloaded)
+  await evaluate(`document.querySelector('.book-card__open').click()`)
+  const reopened = await evaluate(
+    waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
+  )
+  await sleep(1200)
+  const restoredPercent = await evaluate(`document.querySelector('.reader__percent').textContent`)
+  record('重开后回到原位置', reopened === 'ok' && restoredPercent === beforeReload, {
+    reopened,
+    restoredPercent,
+    expected: beforeReload
+  })
+  await screenshot('smoke-7-reader-restored.png')
+
+  ws.close()
+} catch (error) {
+  record('执行异常', false, String(error))
+  try {
+    await screenshot('smoke-error.png')
+  } catch {
+    // 截图失败不该掩盖原始错误
+  }
+  ws.close()
+}
+
+const failed = steps.filter((s) => !s.ok)
+writeFileSync(
+  join(OUT_DIR, 'smoke-result.json'),
+  JSON.stringify({ steps, failed: failed.length, at: new Date().toISOString() }, null, 2)
+)
+console.log(`\n==== ${steps.length - failed.length}/${steps.length} passed ====`)
+process.exit(failed.length ? 1 : 0)

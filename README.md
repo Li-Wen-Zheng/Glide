@@ -34,7 +34,7 @@
 | UI | React 19 + TypeScript + Vite | MIT | 生态最大、组件库最多 |
 | EPUB 渲染 | foliate-js | MIT | 格式最全、选区与 CFI 定位现成 |
 | PDF 渲染 | pdf.js | Apache-2.0 | Mozilla 出品，文本层可选 |
-| 本地存储 | SQLite（better-sqlite3） | MIT | 单文件、可备份、全文检索 |
+| 本地存储 | SQLite（Electron 内置 `node:sqlite`） | MIT | 单文件、可备份；实施时未用 better-sqlite3，理由见 [11](docs/11-实现决策记录.md) |
 | 词典 | ECDICT | MIT | 离线英汉，数十万词条 |
 | 复习算法 | ts-fsrs | MIT | FSRS，与 Anki 同源 |
 | AI 接入 | OpenAI 兼容协议 | — | 接一家等于接全部 |
@@ -53,7 +53,8 @@
 | [06 AI 接入与提示词模板](docs/06-AI接入与提示词模板.md) | 协议、流式、成本公式、**10 套可直接用的回答模板** |
 | [07 路线图-成本-风险](docs/07-路线图-成本-风险.md) | M0–M4 里程碑、时间区间、费用清单、风险登记册 |
 | [08 参考资料](docs/08-参考资料.md) | 全部链接，按主题分组 |
-| [10 开发环境与命令手册](docs/10-开发环境与命令手册.md) | **动手开工后先看这篇**：五个命令、四个本机专属的坑、M0 验收结果 |
+| [10 开发环境与命令手册](docs/10-开发环境与命令手册.md) | **动手开工后先看这篇**：命令清单、四个本机专属的坑、M0/M1 验收结果 |
+| [11 实现决策记录](docs/11-实现决策记录.md) | 代码为什么长成这样：每条技术选择的理由、代价与回退路径 |
 | [research/github-projects.csv](research/github-projects.csv) | 可排序的项目清单，按「可否商用」自己筛 |
 
 ---

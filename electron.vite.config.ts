@@ -3,7 +3,7 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
 // 三份构建配置：主进程 / 预加载 / 渲染进程。
-// core/ 是平台无关层，主进程与渲染进程都可以引用（用 @core 别名）。
+// core/ 是平台无关层，三层都可以引用（用 @core 别名）。
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -23,10 +23,13 @@ export default defineConfig({
   },
   renderer: {
     resolve: {
-      alias: {
-        '@core': resolve('src/core'),
-        '@renderer': resolve('src/renderer/src')
-      }
+      // foliate-js 用别名指向 vendor 里的入口，这样代码里是 import 'foliate-js'，
+      // 而不是一串 ../../ 相对路径；升级/替换渲染内核只改这一行。
+      alias: [
+        { find: /^foliate-js$/, replacement: resolve('vendor/foliate-js/view.js') },
+        { find: '@core', replacement: resolve('src/core') },
+        { find: '@renderer', replacement: resolve('src/renderer/src') }
+      ]
     },
     plugins: [react()]
   }

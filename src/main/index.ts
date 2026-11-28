@@ -1,5 +1,8 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'node:path'
+import { closeDb, getDb } from './db/connection'
+import { ensureDataDirs } from './paths'
+import { registerIpc } from './ipc'
 
 // 单实例锁：避免用户双击两次出现两个窗口、两份数据库连接。
 const gotLock = app.requestSingleInstanceLock()
@@ -56,7 +59,9 @@ app.whenReady().then(() => {
   // Windows 通知/任务栏分组需要一个稳定的 AppUserModelId
   app.setAppUserModelId('com.ayreader.app')
 
-  ipcMain.handle('app:get-version', () => app.getVersion())
+  ensureDataDirs()
+  getDb() // 提前建库，避免第一本书导入时才暴露路径问题
+  registerIpc()
 
   createWindow()
 
@@ -75,4 +80,8 @@ app.on('second-instance', () => {
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('will-quit', () => {
+  closeDb()
 })

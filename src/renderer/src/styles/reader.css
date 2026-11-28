@@ -1,0 +1,265 @@
+.reader {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--reader-bg, #ffffff);
+  color: var(--reader-ink, #1f2328);
+  --reader-bg: #ffffff;
+  --reader-ink: #1f2328;
+  --reader-line: #e5e7eb;
+  --reader-soft: #6b7280;
+  --reader-panel-bg: #ffffff;
+  --reader-panel-ink: #1f2328;
+  --reader-panel-hover: #f6f7f9;
+}
+
+.reader[data-theme='sepia'] {
+  --reader-bg: #f6ecd9;
+  --reader-ink: #43382b;
+  --reader-line: #e2d4bb;
+  --reader-soft: #8a7a63;
+  --reader-panel-bg: #fbf4e6;
+  --reader-panel-ink: #43382b;
+  --reader-panel-hover: #f0e4cf;
+}
+
+.reader[data-theme='dark'] {
+  --reader-bg: #15181c;
+  --reader-ink: #d8d4ca;
+  --reader-line: #2a2f36;
+  --reader-soft: #8b8b86;
+  --reader-panel-bg: #1b1f24;
+  --reader-panel-ink: #d8d4ca;
+  --reader-panel-hover: #232830;
+}
+
+.reader__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 46px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--reader-line);
+  background: var(--reader-bg);
+  flex: 0 0 auto;
+}
+
+.reader__title {
+  flex: 1;
+  font-size: 13px;
+  color: var(--reader-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader__actions {
+  display: flex;
+  gap: 4px;
+}
+
+.reader__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.reader__host {
+  position: absolute;
+  inset: 0;
+}
+
+/* foliate-js 的视图组件要显式撑满，否则它按 0 高度排版 */
+.reader__host foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.reader__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--reader-soft);
+  background: var(--reader-bg);
+}
+
+.reader__overlay--error {
+  color: #b42318;
+}
+
+.reader__error-detail {
+  max-width: 520px;
+  font-size: 12px;
+  color: var(--reader-soft);
+  text-align: center;
+  word-break: break-all;
+}
+
+.reader__foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 42px;
+  padding: 0 14px;
+  border-top: 1px solid var(--reader-line);
+  background: var(--reader-bg);
+}
+
+.reader__slider {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.reader__percent {
+  font-size: 11px;
+  color: var(--reader-soft);
+  min-width: 34px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 浮动面板（目录 / 排版） ---- */
+.panel {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  background: var(--reader-panel-bg, #fff);
+  color: var(--reader-panel-ink, #1f2328);
+  border: 1px solid var(--reader-line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-panel);
+  overflow: hidden;
+  z-index: 5;
+}
+
+.panel--left {
+  left: 12px;
+}
+
+.panel--right {
+  right: 12px;
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--reader-line);
+}
+
+.panel__body {
+  flex: 1;
+  overflow-y: auto;
+  /* 目录层级缩进容易撑出横向滚动条，那东西在阅读器里非常碍眼 */
+  overflow-x: hidden;
+  padding: 8px 10px;
+}
+
+.panel__empty {
+  font-size: 12px;
+  color: var(--reader-soft);
+  padding: 12px 4px;
+}
+
+/* 面板里的按钮跟随阅读主题，否则夜间模式下是一块刺眼的白 */
+.panel .btn {
+  background: transparent;
+  color: var(--reader-panel-ink, #1f2328);
+  border-color: var(--reader-line);
+}
+
+.panel .btn:hover:not(:disabled) {
+  background: var(--reader-panel-hover, #f6f7f9);
+}
+
+.panel .btn.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: transparent;
+}
+
+.toc__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.toc__item {
+  all: unset;
+  display: block;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  color: var(--reader-panel-ink, #1f2328);
+  white-space: normal;
+  word-break: break-word;
+}
+
+.toc__item:hover {
+  background: var(--reader-panel-hover, #f6f7f9);
+}
+
+.toc__item--static {
+  color: var(--reader-soft);
+  font-weight: 600;
+  cursor: default;
+}
+
+.toc__item--static:hover {
+  background: none;
+}
+
+/* ---- 排版设置项 ---- */
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--reader-line);
+}
+
+.setting:last-child {
+  border-bottom: 0;
+}
+
+.setting__label {
+  font-size: 12.5px;
+  color: var(--reader-panel-ink, #1f2328);
+}
+
+.setting__control {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.setting__control--wrap {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.setting__value {
+  font-size: 12px;
+  color: var(--reader-soft);
+  min-width: 46px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
