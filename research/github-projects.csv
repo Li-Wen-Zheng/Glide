@@ -1,0 +1,32 @@
+序号,名称,类型,仓库或包名,星标,授权,主要语言,最近提交(UTC),可否商用,定位与价值,备注
+1,Readest,应用,readest/readest,26731,AGPL-3.0,TypeScript,2026-11-27,否,功能最全的多端阅读器,产品形态参考；Tauri v2 + Next.js 16；AGPL 有网络传染性，闭源商用不可复制代码
+2,Koodo Reader,应用,koodo-reader/koodo-reader,29003,AGPL-3.0,JavaScript,2026-11-27,否,功能地图最接近目标的闭源禁区,Electron，AI 翻译/词典/生词同步 Anki
+3,KOReader,应用,koreader/koreader,31362,AGPL-3.0,Lua,2026-11-27,否,电纸书阅读交互参考,插件生态可借鉴思路
+4,calibre,应用,kovidgoyal/calibre,26542,GPL-3.0,Python,未采集,否,格式转换的外部工具,命令行调用需注意分发边界
+5,Foliate,应用,johnfactotum/foliate,8901,GPL-3.0,JavaScript,未采集,否,foliate-js 的上层应用,交互细节值得看
+6,foliate-js,库,johnfactotum/foliate-js,1162,MIT,JavaScript,2026-05-01,是,核心 EPUB 渲染引擎,EPUB/MOBI/KF8/FB2/CBZ/PDF；无 release，作者声明 API 不稳定
+7,Thorium Reader,应用,edrlab/thorium-reader,2966,BSD-3-Clause,TypeScript,2026-11-26,是,桌面阅读器完整工程参考,Electron + Readium Desktop，无障碍做得好
+8,Readium Desktop,库,edrlab/readium-desktop,-,BSD-3-Clause,TypeScript,2026-11-26,是,EPUB 解析与导航工具集,该 GitHub 仓库已重定向到 edrlab/thorium-reader；工具集仍以 npm 包发布
+9,Readium Swift Toolkit,库,readium/swift-toolkit,586,BSD-3-Clause,Swift,2026-11-26,是,iOS 原生渲染方案,iOS 二期可选
+10,Readium Kotlin Toolkit,库,readium/kotlin-toolkit,404,BSD-3-Clause,Kotlin,2026-10-16,是,Android 原生方案,本项目暂不需要
+11,Anx Reader,应用,Anxcye/anx-reader,9309,MIT,Dart,2026-10-17,是,可 fork 的一套代码多端基线,Flutter；含 windows/ios/android/macos/linux/web 目录
+12,Quill Reader,应用,yicheng47/quill,41,MIT,TypeScript,2026-11-26,是,最佳架构参考（Electron+React+foliate-js+Rust）,已在 Mac/Windows/iPhone 发布；docs/features 有 lookup-explain、vocab、persist-explanations 设计稿
+13,ReadAny,应用,codedogQBY/ReadAny,3019,GPL-3.0,TypeScript,2026-11-19,否,语义搜索 / RAG 问答参考,GitHub API 显示 Other，LICENSE 原文为 GPL-3.0
+14,Alexandria,应用,btpf/Alexandria,2721,GPL-3.0,TypeScript,2025-12-30,否,Tauri + epub.js 的最小实现参考,
+15,LightRead 轻阅,应用,yzfly/LightRead,155,AGPL-3.0,TypeScript,2026-11-26,否,中文全格式阅读器功能参考,
+16,read-aware,应用,ahpxex/read-aware,525,AGPL-3.0,TypeScript,2026-11-22,否,跨书阅读记忆 + agent 理念,
+17,Lexiflux,应用,andgineer/lexiflux,4,无 LICENSE 文件,Python,2026-11-07,否,划词解释 + 句子上下文构建流程参考,无授权文件视为保留所有权利，只能读不能抄
+18,LexiKeep,应用,Pnut-You/LexiKeep,3,MIT,TypeScript,2026-08-25,是,生词本 + SRS 的小体量参考,
+19,WordEcho,应用,WordEcho/WordEcho,2,未标注,JavaScript,2025-03-22,待确认,开源版 LingQ 的产品思路,NOASSERTION，需人工确认 LICENSE
+20,vocabdeck.koplugin,插件,yupmoon/vocabdeck.koplugin,8,GPL-3.0,Lua,2026-08-31,否,阅读中收词 + AI 补充 + 间隔复习的流程灵感,
+21,foliate-kmp,库,asadullah012/foliate-kmp,1,MIT,Kotlin,2026-09-22,是,证明 foliate-js 可在移动端 WebView 中桥接,KMP 封装，Android/iOS
+22,Kavita,服务端,Kareadita/Kavita,12194,GPL-3.0,C#,未采集,否,自建书库服务端，本项目不做,
+23,olib-mobile,应用,shiyi-0x7f/olib-mobile,1582,未标注,Dart,2026-11-27,待确认,声明为 AI 辅助生成的阅读器前端,NOASSERTION
+24,epub.js,库,epubjs (npm),未采集,BSD-2-Clause,JavaScript,未采集,是,备选 EPUB 渲染引擎,比 foliate-js 老，更稳定但格式支持少
+25,pdf.js,库,pdfjs-dist (npm 6.5.438),未采集,Apache-2.0,JavaScript,未采集,是,PDF 渲染与文本层,Mozilla 出品
+26,ts-fsrs,库,ts-fsrs (npm 6.0.1),未采集,MIT,TypeScript,未采集,是,FSRS 间隔重复调度算法,Anki 同源算法族
+27,ECDICT,数据,skywind3000/ECDICT,8684,MIT,Python/CSV,2026-11-02,是,离线英汉词典数据,可打包进安装包
+28,wink-lemmatizer,库,wink-lemmatizer (npm 3.0.4),未采集,MIT,JavaScript,未采集,是,英文词形还原,查词前把 books→book
+29,better-sqlite3,库,better-sqlite3 (npm 13.2.0),未采集,MIT,TypeScript/C++,未采集,是,本地数据库,Electron 主进程内同步 API
+30,Electron,框架,electron (npm 45.5.0),未采集,MIT,TypeScript/C++,未采集,是,Windows 桌面外壳,Chromium + Node
+31,Tauri,框架,@tauri-apps/cli (npm 2.12.6),未采集,MIT OR Apache-2.0,Rust,未采集,是,备选桌面外壳,体积小但需要 Rust 工具链

@@ -1,0 +1,13 @@
+node_modules/
+out/
+dist/
+release/
+.vite/
+.tmp/
+*.log
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
