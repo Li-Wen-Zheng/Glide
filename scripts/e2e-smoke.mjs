@@ -99,12 +99,30 @@ try {
   await send('Page.enable')
   await send('Runtime.enable')
 
-  // 0. 书库初始状态
-  const empty = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
-  record('书库页渲染', empty === 'ok', empty)
+  // 0. 先回到干净的书库页（上一轮可能停在阅读器里）
+  await send('Page.reload')
+  await sleep(3000)
+  const atLibrary = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  record('书库页渲染', atLibrary === 'ok', atLibrary)
   await screenshot('smoke-1-library-empty.png')
 
   // 1. 模拟拖入文件（走真实的 drop 处理链路，而不是直接调 IPC）
+  //    先清掉同名样书：否则第二次运行会命中上次的进度，"首次打开从开头"必然失败
+  if (usingSampleBook) {
+    const removed = await evaluate(`(async () => {
+      const books = await window.api.books.list()
+      const stale = books.filter(b => b.title === 'The Quiet Harbor')
+      for (const b of stale) await window.api.books.remove(b.id)
+      return stale.length
+    })()`)
+    if (removed > 0) {
+      await send('Page.reload')
+      await sleep(2500)
+      await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+    }
+    record('清理上次的样书记录', true, { removed })
+  }
+
   const b64 = readFileSync(BOOK).toString('base64')
   const dropped = await evaluate(`(() => {
     const b64 = ${JSON.stringify(b64)}
@@ -125,17 +143,37 @@ try {
   const card = await evaluate(waitFor(`document.querySelector('.book-card')`, 25000))
   record('导入后出现书卡', card === 'ok', card)
 
+  // 书卡出现 ≠ 元数据就绪：标题/作者是随后由 foliate 解析回填的，必须等它落库
+  const settled = await evaluate(`
+    new Promise((resolve) => {
+      const t0 = Date.now()
+      const tick = async () => {
+        const books = await window.api.books.list()
+        const newest = [...books].sort((a, b) => b.addedAt - a.addedAt)[0]
+        if (newest && (newest.author || newest.hasCover)) return resolve('ok')
+        if (Date.now() - t0 > 25000) return resolve('timeout')
+        setTimeout(tick, 300)
+      }
+      tick()
+    })
+  `)
+  record('元数据解析完成（等标题/封面落库）', settled === 'ok', settled)
+
   const libState = await evaluate(`(async () => {
     const books = await window.api.books.list()
-    const first = books[0] ?? null
+    // 按"最近导入"取，而不是取第一张卡：书库里可能还有别的书
+    const sorted = [...books].sort((a, b) => b.addedAt - a.addedAt)
+    const first = sorted[0] ?? null
+    const cards = Array.from(document.querySelectorAll('.book-card'))
+    const card = cards.find(c => c.querySelector('.book-card__title')?.textContent === first?.title) ?? cards[0]
     return {
       count: books.length,
       title: first?.title ?? null,
       author: first?.author ?? null,
       hasCover: first?.hasCover ?? false,
       id: first?.id ?? null,
-      cardTitle: document.querySelector('.book-card__title')?.textContent ?? null,
-      coverImg: !!document.querySelector('img.book-cover')
+      cardTitle: card?.querySelector('.book-card__title')?.textContent ?? null,
+      coverImg: !!card?.querySelector('img.book-cover')
     }
   })()`)
   if (usingSampleBook) {
@@ -170,6 +208,10 @@ try {
     return !!target
   })()`
   await evaluate(clickBook)
+  // 打开前先看有没有历史进度，决定这条断言该检查"从头开始"还是"回到原位"
+  const priorProgress = await evaluate(
+    `(async () => window.api.progress.get(${JSON.stringify(libState.id)}))()`
+  )
   const opened = await evaluate(
     waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
   )
@@ -186,10 +228,18 @@ try {
     }
   })()`)
   record('阅读器渲染出可见页面区域', readState.viewHeight > 200 && readState.viewWidth > 300, readState)
-  // 新书第一次打开必须从头开始；显示 40%+ 说明进度计算或恢复逻辑有问题
-  record('新书首次打开从开头开始', Number.parseInt(readState.percent ?? '999', 10) <= 6, {
-    percent: readState.percent
-  })
+  if (priorProgress && typeof priorProgress.fraction === 'number' && priorProgress.fraction > 0) {
+    const shown = Number.parseInt(readState.percent ?? '-1', 10)
+    record('已有进度时打开回到原位置', Math.abs(shown - Math.round(priorProgress.fraction * 100)) <= 2, {
+      stored: priorProgress.fraction,
+      shown: readState.percent
+    })
+  } else {
+    // 新书第一次打开必须从头开始；显示 40%+ 说明进度计算或恢复逻辑有问题
+    record('新书首次打开从开头开始', Number.parseInt(readState.percent ?? '999', 10) <= 6, {
+      percent: readState.percent
+    })
+  }
   await screenshot('smoke-3-reader-page1.png')
 
   // 4. 翻页（走键盘事件，验证真实交互路径）

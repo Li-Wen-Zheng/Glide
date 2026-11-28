@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_READER_STYLE } from '@core/types'
 import type { ReaderStyle, ReaderTheme } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
-import { createFoliateView, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
+import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
+import { clearHighlight, highlightSentence, offsetAtPoint } from '../lib/selection'
+import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
 import AiPanel from '../components/AiPanel'
 import SettingsDialog from '../components/SettingsDialog'
 import '../styles/reader.css'
@@ -76,7 +78,8 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
-  const highlightedRef = useRef<HTMLElement | null>(null)
+  /** 高亮所在的书页 window（每个章节是独立 document，换页就换了） */
+  const highlightViewRef = useRef<Window | null>(null)
   /** 上一次已经应用到书页的样式，用来区分"首次挂载"和"用户真的改了设置" */
   const appliedStyleRef = useRef<ReaderStyle | null>(null)
 
@@ -88,7 +91,10 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
   }, [])
 
   /**
-   * Ctrl + 左键点击：把被点中那一段整段送给 AI。
+   * Ctrl + 左键点击：把**光标所在的那一句**送给 AI。
+   *
+   * 产品定义是"一句话到一个句号算一段"，所以不能整段 <p> 都发出去——
+   * 一个段落里常有四五句，全发会让模型把每一句都拆一遍，又慢又贵。
    *
    * 用捕获阶段注册，必须抢在 foliate-js 自己的链接处理之前，
    * 否则点在书里的超链接上会被它先当作"打开外链"。
@@ -105,20 +111,22 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
       | null
     if (!block) return
 
-    const text = (block.innerText || '').replace(/\s+/g, ' ').trim()
-    if (!text) return
+    const raw = block.textContent ?? ''
+    if (!raw.trim()) return
 
     mouse.preventDefault()
     mouse.stopPropagation()
 
-    // 高亮这一段，让用户确认自己选的是哪段
-    if (highlightedRef.current) {
-      highlightedRef.current.style.removeProperty('outline')
-      highlightedRef.current.style.removeProperty('outline-offset')
-    }
-    block.style.outline = '2px solid rgba(180, 83, 42, 0.55)'
-    block.style.outlineOffset = '2px'
-    highlightedRef.current = block
+    // 点击位置 → 段内字符偏移 → 该偏移所在的句子
+    const offset = offsetAtPoint(doc, block, mouse.clientX, mouse.clientY)
+    const span = findSentenceAt(raw, offset)
+    const sentence = normalizeWhitespace(raw.slice(span.start, span.end))
+    if (!sentence) return
+
+    // 高亮这一句（CSS Custom Highlight，不碰书页 DOM，不会打乱 CFI）
+    if (highlightViewRef.current) clearHighlight(highlightViewRef.current)
+    highlightSentence(doc, block, span)
+    highlightViewRef.current = doc.defaultView
 
     let cfi: string | null = null
     try {
@@ -132,7 +140,7 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
     const before = (block.previousElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(-160)
     const after = (block.nextElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 160)
 
-    setAiTarget({ text: text.slice(0, 3000), cfi, before, after })
+    setAiTarget({ text: sentence.slice(0, 3000), cfi, before, after })
     setShowToc(false)
     setShowSettings(false)
   }, [])
@@ -187,6 +195,9 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
           view.remove()
           return
         }
+
+        // 必须在任何重排发生之前装上：换章时 ResizeObserver 会抢在文档就绪前触发
+        guardRendererAgainstEarlyRender(view)
 
         view.renderer.setStyles?.(buildReaderCss(savedStyle))
 
@@ -280,10 +291,9 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
 
   const closeAi = (): void => {
     setAiTarget(null)
-    if (highlightedRef.current) {
-      highlightedRef.current.style.removeProperty('outline')
-      highlightedRef.current.style.removeProperty('outline-offset')
-      highlightedRef.current = null
+    if (highlightViewRef.current) {
+      clearHighlight(highlightViewRef.current)
+      highlightViewRef.current = null
     }
   }
 
@@ -298,7 +308,7 @@ export default function Reader({ bookId, onBack }: ReaderProps): React.JSX.Eleme
         <span className="reader__title" title={title}>
           {title || '未命名'}
         </span>
-        <span className="reader__hint">Ctrl + 点击段落 → AI 解释</span>
+        <span className="reader__hint">Ctrl + 点击句子 → AI 解释</span>
         <div className="reader__actions">
           <button
             className={`btn btn--ghost${showToc ? ' is-active' : ''}`}

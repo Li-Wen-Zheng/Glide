@@ -43,6 +43,43 @@ export function createFoliateView(): FoliateViewElement {
 }
 
 /**
+ * 给渲染器加一层"重排保护"。
+ *
+ * 背景：foliate-js 的 paginator 用 ResizeObserver 监听容器尺寸，尺寸一变就重排。
+ * 但切换章节时，新 iframe 的文档可能还没解析出 `document.body`，
+ * 此时重排会在 `setStylesImportant(doc.body, …)` 处抛
+ * `TypeError: Cannot destructure property 'style' of 'el' as it is null`。
+ * 这个异常从 ResizeObserver 回调里抛出，会直接冒到全局，控制台一片红。
+ *
+ * 做法：实例上覆盖 render，失败时等一拍再试一次（文档就绪后就能成功）。
+ * **不改 vendor 里的 foliate-js**，保持它锁 commit、可整体升级。
+ */
+export function guardRendererAgainstEarlyRender(view: FoliateViewElement): void {
+  const renderer = view.renderer as FoliateRenderer & { render?: () => void }
+  const original = renderer.render?.bind(renderer)
+  if (!original) return
+
+  let retryScheduled = false
+  renderer.render = (): void => {
+    try {
+      original()
+    } catch {
+      if (retryScheduled) return
+      retryScheduled = true
+      // 文档仍在加载：等它解析完再排一次，而不是把异常丢给全局
+      setTimeout(() => {
+        retryScheduled = false
+        try {
+          original()
+        } catch {
+          // 还是不行就放弃，下一次正常布局变化会再触发
+        }
+      }, 150)
+    }
+  }
+}
+
+/**
  * Uint8Array → ArrayBuffer。
  * 不能直接把 Uint8Array 塞进 Blob/File：TS 与部分运行时对 SharedArrayBuffer 视图不友好，
  * 复制一份既避免别名问题，也保证 Blob 持有独立内存。

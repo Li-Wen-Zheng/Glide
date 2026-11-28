@@ -32,12 +32,19 @@ export function buildReaderCss(style: ReaderStyle): string {
     html {
       color-scheme: ${style.theme === 'dark' ? 'dark' : 'light'};
       background: ${p.background};
+      /*
+       * 字号必须设在根节点并加 !important：
+       * 大量 EPUB 在 body 上写了类似 .calibre { font-size: 1em } 的类选择器，
+       * 类选择器优先级高于我们的 body 规则，会把字号锁死在浏览器的 16px，
+       * 表现就是"调字号没反应"。设在 html 上，再用 1rem 把 body 拉回来。
+       */
+      font-size: ${style.fontSize}px !important;
     }
     body {
+      font-size: 1rem !important;
       background: ${p.background};
       color: ${p.foreground};
       font-family: ${FONT_STACK};
-      font-size: ${style.fontSize}px;
       /* 书里往往自己写了 margin，这里压掉左右自带边距，避免双份留白 */
       padding-inline: 0 !important;
     }
@@ -79,6 +86,12 @@ export function buildReaderCss(style: ReaderStyle): string {
       color: ${p.muted};
       border-left: 2px solid ${p.muted}55;
       padding-left: .8em;
+    }
+
+    /* Ctrl+点击选中的那一句（CSS Custom Highlight，不改 DOM） */
+    ::highlight(ayreader-sentence) {
+      background-color: rgba(232, 179, 74, 0.42);
+      color: inherit;
     }
   `
 }

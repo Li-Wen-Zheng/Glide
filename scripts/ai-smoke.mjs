@@ -82,6 +82,26 @@ const waitFor = (expr, timeout = 20000) => `
   })
 `
 
+/**
+ * 在书页第一段的中点按 Ctrl+点击。
+ * 带真实坐标是必须的：取句逻辑依赖点击位置，坐标不同就会选到不同的句子，缓存也就命不中。
+ */
+const CLICK_SENTENCE = `(() => {
+  const view = document.querySelector('foliate-view')
+  const doc = view.renderer.getContents()[0]?.doc
+  const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => (el.innerText || '').trim().length > 20)
+  if (!p) return { ok: false }
+  const rect = p.getBoundingClientRect()
+  const x = rect.left + Math.max(10, rect.width * 0.5)
+  const y = rect.top + Math.min(rect.height - 3, Math.max(5, rect.height * 0.5))
+  const paragraph = (p.innerText || '').trim()
+  p.dispatchEvent(new doc.defaultView.MouseEvent('click', {
+    bubbles: true, cancelable: true, ctrlKey: true, button: 0,
+    clientX: x, clientY: y, view: doc.defaultView
+  }))
+  return { ok: true, paragraphLen: paragraph.length }
+})()`
+
 try {
   await send('Page.enable')
   await send('Runtime.enable')
@@ -155,20 +175,18 @@ try {
   await sleep(2000)
   record('打开书籍并跳到正文', true, { title })
 
-  // ---- 3. Ctrl + 点击段落 ----
-  const clicked = await evaluate(`(() => {
-    const view = document.querySelector('foliate-view')
-    const doc = view.renderer.getContents()[0]?.doc
-    const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => (el.innerText || '').trim().length > 20)
-    if (!p) return { ok: false }
-    const text = (p.innerText || '').trim()
-    p.dispatchEvent(new doc.defaultView.MouseEvent('click', {
-      bubbles: true, cancelable: true, ctrlKey: true, button: 0, view: doc.defaultView
-    }))
-    return { ok: true, chars: text.length, excerpt: text.slice(0, 100) }
-  })()`)
-  record('Ctrl+点击触发选中段落', clicked.ok === true && clicked.chars > 20, clicked)
+  // ---- 3. Ctrl + 点击取一句话 ----
+  const clicked = await evaluate(CLICK_SENTENCE)
+  record('Ctrl+点击已触发', clicked.ok === true, clicked)
   record('AI 面板出现', (await evaluate(waitFor(`document.querySelector('.ai-panel')`, 8000))) === 'ok')
+
+  const selection = await evaluate(`document.querySelector('.ai-panel__selection')?.textContent ?? ''`)
+  const endsWithStop = /[.!?。！？…]["'”’)]?$/.test(selection.trim())
+  record('选中的是完整一句话（不是整段）', selection.length > 0 && endsWithStop, {
+    selection: selection.slice(0, 120),
+    chars: selection.length,
+    paragraphLen: clicked.paragraphLen
+  })
   await shot('ai-2-thinking.png')
 
   // ---- 4. 等流式结束 ----
@@ -208,14 +226,8 @@ try {
   // ---- 5. 缓存命中 ----
   await evaluate(`Array.from(document.querySelectorAll('.ai-panel__header .btn')).find(b => b.textContent.includes('关闭')).click()`)
   await sleep(600)
-  await evaluate(`(() => {
-    const view = document.querySelector('foliate-view')
-    const doc = view.renderer.getContents()[0]?.doc
-    const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => (el.innerText || '').trim().length > 20)
-    p.dispatchEvent(new doc.defaultView.MouseEvent('click', {
-      bubbles: true, cancelable: true, ctrlKey: true, button: 0, view: doc.defaultView
-    }))
-  })()`)
+  // 同样的坐标再点一次，确保还是同一句
+  await evaluate(CLICK_SENTENCE)
   await evaluate(waitFor(`document.querySelector('.ai-markdown')`, 10000))
   await sleep(800)
   const cacheMeta = await evaluate(`document.querySelector('.ai-panel__meta')?.textContent ?? ''`)
