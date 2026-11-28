@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AiStreamEvent, AppApi } from '../core/types'
+import type { AiStreamEvent, AppApi, DictProgress } from '../core/types'
 
 /**
  * 预加载层只做白名单转发，不写业务逻辑。
@@ -25,7 +25,9 @@ const api: AppApi = {
   },
   settings: {
     getReaderStyle: () => ipcRenderer.invoke('settings:get-reader-style'),
-    saveReaderStyle: (style) => ipcRenderer.invoke('settings:save-reader-style', style)
+    saveReaderStyle: (style) => ipcRenderer.invoke('settings:save-reader-style', style),
+    getInteraction: () => ipcRenderer.invoke('settings:get-interaction'),
+    saveInteraction: (settings) => ipcRenderer.invoke('settings:save-interaction', settings)
   },
   ai: {
     getConfig: () => ipcRenderer.invoke('ai:get-config'),
@@ -55,6 +57,20 @@ const api: AppApi = {
     due: (limit) => ipcRenderer.invoke('review:due', limit),
     grade: (wordId, rating) => ipcRenderer.invoke('review:grade', wordId, rating),
     stats: () => ipcRenderer.invoke('review:stats')
+  },
+  dict: {
+    getInfo: () => ipcRenderer.invoke('dict:get-info'),
+    install: (sourceDir) => ipcRenderer.invoke('dict:install', sourceDir),
+    lookup: (word) => ipcRenderer.invoke('dict:lookup', word),
+    audio: (soundKey) => ipcRenderer.invoke('dict:audio', soundKey),
+    getStylesheet: () => ipcRenderer.invoke('dict:get-stylesheet'),
+    onProgress: (listener) => {
+      const handler = (_event: unknown, progress: DictProgress): void => listener(progress)
+      ipcRenderer.on('dict:progress', handler)
+      return () => {
+        ipcRenderer.removeListener('dict:progress', handler)
+      }
+    }
   }
 }
 

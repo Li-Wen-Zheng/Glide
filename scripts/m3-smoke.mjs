@@ -66,7 +66,7 @@ const waitFor = (expr, timeout = 20000) => `
   })
 `
 
-const CLICK_SENTENCE = `(() => {
+const CLICK_PARAGRAPH = `(() => {
   const view = document.querySelector('foliate-view')
   const doc = view.renderer.getContents()[0]?.doc
   const p = Array.from(doc?.querySelectorAll('p') ?? []).find(el => (el.innerText || '').trim().length > 30)
@@ -74,11 +74,20 @@ const CLICK_SENTENCE = `(() => {
   const rect = p.getBoundingClientRect()
   const x = rect.left + Math.max(10, rect.width * 0.5)
   const y = rect.top + Math.min(rect.height - 3, Math.max(5, rect.height * 0.5))
-  p.dispatchEvent(new doc.defaultView.MouseEvent('click', {
-    bubbles: true, cancelable: true, ctrlKey: true, button: 0,
+  const fire = (type) => p.dispatchEvent(new doc.defaultView.MouseEvent(type, {
+    bubbles: true, cancelable: true, shiftKey: true, button: 0,
     clientX: x, clientY: y, view: doc.defaultView
   }))
+  fire('mousedown')
+  fire('click')
   return { ok: true }
+})()`
+
+const ASK_AI = `(() => {
+  const item = Array.from(document.querySelectorAll('.sel-menu__item')).find(b => b.textContent.includes('问 AI'))
+  if (!item) return false
+  item.click()
+  return true
 })()`
 
 try {
@@ -121,7 +130,9 @@ try {
   await sleep(2200)
 
   // ---- 1. Ctrl+点击 → 收藏 ----
-  await evaluate(CLICK_SENTENCE)
+  await evaluate(CLICK_PARAGRAPH)
+  await evaluate(waitFor(`document.querySelector('.sel-menu')`, 8000))
+  await evaluate(ASK_AI)
   await evaluate(waitFor(`document.querySelector('.ai-panel')`, 8000))
   const answerDone = await evaluate(`
     new Promise((resolve) => {

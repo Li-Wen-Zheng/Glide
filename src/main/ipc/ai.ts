@@ -1,6 +1,6 @@
 import { ipcMain } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
-import { buildExplainMessages, EXPLAIN_TEMPLATE_ID } from '@core/ai/prompt'
+import { buildMessagesFor } from '@core/ai/prompt'
 import type { AiConfigInput, AiStreamEvent, ExplainRequest } from '@core/types'
 import {
   getAiConfig,
@@ -30,10 +30,10 @@ export function registerAiIpc(): void {
     const apiKey = await loadApiKey()
     if (!apiKey) throw new Error('还没有配置 API Key，请先在「设置」里填写')
 
-    const messages = buildExplainMessages(req)
+    const { messages, templateId } = buildMessagesFor(req)
     // 缓存键 = 模型 + 模板版本 + 完整对话内容。换模型或改模板都必须重新答。
     const promptHash = createHash('sha1')
-      .update([config.model, EXPLAIN_TEMPLATE_ID, ...messages.map((m) => m.content)].join('\u0000'))
+      .update([config.model, templateId, ...messages.map((m) => m.content)].join('\u0000'))
       .digest('hex')
 
     const cached = getCachedAnswer(promptHash)
@@ -72,7 +72,7 @@ export function registerAiIpc(): void {
             promptHash,
             bookId: req.bookId,
             cfi: req.cfi,
-            templateId: EXPLAIN_TEMPLATE_ID,
+            templateId,
             model: config.model,
             responseText: result.content,
             inputTokens: result.inputTokens,

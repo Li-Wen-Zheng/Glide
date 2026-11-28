@@ -1,15 +1,28 @@
 import { app, ipcMain } from 'electron'
 import { readFileSync, unlinkSync } from 'node:fs'
-import type { BookMeta, CoverBytes, ReaderStyle } from '@core/types'
-import { DEFAULT_READER_STYLE } from '@core/types'
+import type { BookMeta, CoverBytes, InteractionSettings, ParagraphModifier, ReaderStyle } from '@core/types'
+import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import * as booksRepo from '../db/repositories/books'
 import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
 import { registerVocabIpc } from './vocab'
+import { registerDictIpc } from './dict'
 
 const READER_STYLE_KEY = 'reader_style'
+const INTERACTION_KEY = 'interaction'
+
+const MODIFIERS: ParagraphModifier[] = ['Shift', 'Alt', 'Control']
+
+/** 只接受白名单里的修饰键，坏数据回落到默认值 */
+function sanitizeInteraction(input: unknown): InteractionSettings {
+  const raw = (input ?? {}) as Partial<InteractionSettings>
+  const modifier = MODIFIERS.includes(raw.paragraphModifier as ParagraphModifier)
+    ? (raw.paragraphModifier as ParagraphModifier)
+    : DEFAULT_INTERACTION.paragraphModifier
+  return { paragraphModifier: modifier }
+}
 
 /** 只接受合理范围内的字号/行高，防止坏数据把界面搞崩 */
 function sanitizeStyle(input: unknown): ReaderStyle {
@@ -95,6 +108,23 @@ export function registerIpc(): void {
     settingsRepo.writeSetting(READER_STYLE_KEY, JSON.stringify(sanitizeStyle(style)))
   })
 
+  ipcMain.handle('settings:get-interaction', () => {
+    const raw = settingsRepo.readSetting(INTERACTION_KEY)
+    if (!raw) return DEFAULT_INTERACTION
+    try {
+      return sanitizeInteraction(JSON.parse(raw))
+    } catch {
+      return DEFAULT_INTERACTION
+    }
+  })
+
+  ipcMain.handle('settings:save-interaction', (_e, input: InteractionSettings) => {
+    const clean = sanitizeInteraction(input)
+    settingsRepo.writeSetting(INTERACTION_KEY, JSON.stringify(clean))
+    return clean
+  })
+
   registerAiIpc()
   registerVocabIpc()
+  registerDictIpc()
 }

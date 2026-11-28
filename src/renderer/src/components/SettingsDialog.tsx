@@ -1,10 +1,30 @@
 import { useEffect, useState } from 'react'
-import type { AiConfig, AiTestResult } from '@core/types'
+import type {
+  AiConfig,
+  AiTestResult,
+  DictInfo,
+  DictProgress,
+  InteractionSettings,
+  ParagraphModifier
+} from '@core/types'
+import { DEFAULT_INTERACTION } from '@core/types'
 
 interface SettingsDialogProps {
   onClose: () => void
   /** 保存成功后回调，用于让上层刷新"是否已配置"之类的状态 */
   onSaved?: (config: AiConfig) => void
+}
+
+const MODIFIERS: Array<{ key: ParagraphModifier; label: string }> = [
+  { key: 'Shift', label: 'Shift' },
+  { key: 'Alt', label: 'Alt' },
+  { key: 'Control', label: 'Ctrl' }
+]
+
+const STAGE_LABEL: Record<DictProgress['stage'], string> = {
+  copying: '正在复制词典文件（约 336MB）',
+  opening: '正在校验词典',
+  done: '安装完成'
 }
 
 export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps): React.JSX.Element {
@@ -19,19 +39,28 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<AiTestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  const [dictInfo, setDictInfo] = useState<DictInfo | null>(null)
+  const [dictProgress, setDictProgress] = useState<DictProgress | null>(null)
+  const [installing, setInstalling] = useState(false)
+  const [dictError, setDictError] = useState<string | null>(null)
 
   useEffect(() => {
     void (async () => {
       try {
-        const [config, dir] = await Promise.all([
+        const [config, dir, interactionSettings, dict] = await Promise.all([
           window.api.ai.getConfig(),
-          window.api.app.getDataDir()
+          window.api.app.getDataDir(),
+          window.api.settings.getInteraction(),
+          window.api.dict.getInfo()
         ])
         setBaseUrl(config.baseUrl)
         setModel(config.model)
         setThinking(config.thinking)
         setHasKey(config.hasKey)
         setDataDir(dir)
+        setInteraction(interactionSettings)
+        setDictInfo(dict)
       } catch (e) {
         setError(String(e))
       } finally {
@@ -39,6 +68,34 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
       }
     })()
   }, [])
+
+  /** 修饰键即选即存：这是"手感"设置，不该还要点保存 */
+  const changeModifier = async (modifier: ParagraphModifier): Promise<void> => {
+    const next = { ...interaction, paragraphModifier: modifier }
+    setInteraction(next)
+    try {
+      const saved = await window.api.settings.saveInteraction(next)
+      setInteraction(saved)
+    } catch {
+      // 保存失败就保留本地状态，下次打开会重新读
+    }
+  }
+
+  const installDict = async (): Promise<void> => {
+    setInstalling(true)
+    setDictError(null)
+    setDictProgress(null)
+    const unsubscribe = window.api.dict.onProgress(setDictProgress)
+    try {
+      const info = await window.api.dict.install()
+      setDictInfo(info)
+    } catch (e) {
+      setDictError(e instanceof Error ? e.message : String(e))
+    } finally {
+      unsubscribe()
+      setInstalling(false)
+    }
+  }
 
   const save = async (): Promise<AiConfig | null> => {
     setSaving(true)
@@ -146,6 +203,62 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
                 </span>
               </span>
             </label>
+
+            <div className="settings-section">
+              <h3 className="settings-section__title">划词交互</h3>
+              <div className="field">
+                <span className="field__label">选中整段的修饰键</span>
+                <div className="settings-modifiers">
+                  {MODIFIERS.map((item) => (
+                    <button
+                      key={item.key}
+                      className={`btn btn--small${interaction.paragraphModifier === item.key ? ' is-active' : ''}`}
+                      onClick={() => void changeModifier(item.key)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <span className="field__hint">
+                  按住它再把鼠标移到书上，选中的是整段；不按就是单个词。改完立即生效。
+                </span>
+              </div>
+            </div>
+
+            <div className="settings-section">
+              <h3 className="settings-section__title">本地词典</h3>
+              {dictInfo?.installed ? (
+                <p className="settings-dict__status">
+                  已安装 · 词条文件 {Math.round(dictInfo.entryBytes / 1048576)} MB
+                  {dictInfo.sourcePath ? `（来源：${dictInfo.sourcePath}）` : ''}
+                </p>
+              ) : (
+                <p className="settings-dict__status">
+                  未安装。会把下面目录里的 .mdx/.mdd 复制到应用数据目录，之后不依赖源目录。
+                </p>
+              )}
+              {dictInfo?.sourcePath && <p className="settings-dict__path">{dictInfo.sourcePath}</p>}
+
+              {installing && dictProgress && (
+                <div className="settings-dict__progress">
+                  <div className="settings-dict__bar">
+                    <span style={{ width: `${dictProgress.percent}%` }} />
+                  </div>
+                  <span className="field__hint">{STAGE_LABEL[dictProgress.stage]}…</span>
+                </div>
+              )}
+              {dictError && <div className="notice notice--bad">{dictError}</div>}
+
+              <div className="modal__actions">
+                <button
+                  className="btn btn--small"
+                  onClick={() => void installDict()}
+                  disabled={installing}
+                >
+                  {installing ? '安装中…' : dictInfo?.installed ? '重新导入' : '导入词典'}
+                </button>
+              </div>
+            </div>
 
             {result && (
               <div className={`notice ${result.ok ? 'notice--ok' : 'notice--bad'}`}>

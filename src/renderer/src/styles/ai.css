@@ -418,3 +418,56 @@
   padding-top: 10px;
   user-select: text;
 }
+
+/* ---- 设置里的分组 ---- */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.settings-section__title {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.settings-modifiers {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-dict__status {
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.5;
+}
+
+.settings-dict__path {
+  font-size: 11px;
+  color: var(--ink-faint);
+  word-break: break-all;
+  user-select: text;
+}
+
+.settings-dict__progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.settings-dict__bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.settings-dict__bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transition: width 160ms ease;
+}

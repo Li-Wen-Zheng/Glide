@@ -88,9 +88,21 @@ export function buildReaderCss(style: ReaderStyle): string {
       padding-left: .8em;
     }
 
-    /* Ctrl+点击选中的那一句（CSS Custom Highlight，不改 DOM） */
+    /* Ctrl/悬停选中的那一句（CSS Custom Highlight，不改 DOM） */
     ::highlight(ayreader-sentence) {
       background-color: rgba(232, 179, 74, 0.42);
+      color: inherit;
+    }
+
+    /* 鼠标悬停时"被选中"的那个词 */
+    ::highlight(ayreader-hover) {
+      background-color: rgba(232, 179, 74, 0.42);
+      color: inherit;
+    }
+
+    /* 按住 Shift 悬停时整段的底色：更淡，提示范围而不是抢视线 */
+    ::highlight(ayreader-hover-block) {
+      background-color: rgba(232, 179, 74, 0.16);
       color: inherit;
     }
   `

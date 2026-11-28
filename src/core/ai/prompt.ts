@@ -77,3 +77,66 @@ export function buildExplainMessages(req: ExplainRequest): ChatMessage[] {
     { role: 'user', content: buildExplainUserContent(req) }
   ]
 }
+
+// ---------------------------------------------------------------- 词模式
+
+/**
+ * 「问 AI：这个词在上下文里什么意思」用的模板。
+ *
+ * 与整句精读的区别：用户点的是一个词，最想知道的是**它在这一句里的意思**，
+ * 而不是整句的语法结构。所以结构换成：词 → 此处含义 → 用法 → 整句翻译。
+ */
+export const WORD_TEMPLATE_ID = 'word.v1'
+
+export const WORD_SYSTEM_PROMPT = `你是一位面向中文母语学习者的英语精读老师。用户会给你一个英文单词（或短语）以及它所在的句子。
+
+你必须严格按下面的 Markdown 结构输出，不要有任何开场白或结尾总结：
+
+**词**
+> 用户选中的这个词（原样）
+
+**在此处的意思**
+> 结合上下文，这个词在这句话里最准确的中文意思（一句话说清，不要罗列词典所有义项）
+
+**词性与用法**
+- 词性 + 在这里充当什么成分
+- 为什么是这个意思（语境依据，例如搭配、前后文）
+- 常见搭配 1–2 个
+
+**整句翻译**
+> 把含有这个词的整句翻译成通顺的中文
+
+补充要求：
+- 全部用中文讲解，英文只出现在被解释的词和例句里。
+- 如果这个词在句中不是它的常见义，要点明这一点。
+- 不要展开讲整句的语法结构，那是"整句精读"模板的事。`
+
+export function buildWordUserContent(req: ExplainRequest): string {
+  const title = req.bookTitle ? `（出自《${req.bookTitle}》）` : ''
+  return [
+    `词：${(req.word ?? '').trim()}`,
+    `所在句${title}：${req.text.trim()}`,
+    contextBlock('前一句', req.contextBefore),
+    contextBlock('后一句', req.contextAfter)
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function buildWordMessages(req: ExplainRequest): ChatMessage[] {
+  return [
+    { role: 'system', content: WORD_SYSTEM_PROMPT },
+    { role: 'user', content: buildWordUserContent(req) }
+  ]
+}
+
+/** 根据请求选择模板：词模式走 word.v1，其余走整句精读 */
+export function buildMessagesFor(req: ExplainRequest): {
+  messages: ChatMessage[]
+  templateId: string
+} {
+  if (req.mode === 'word' && req.word?.trim()) {
+    return { messages: buildWordMessages(req), templateId: WORD_TEMPLATE_ID }
+  }
+  return { messages: buildExplainMessages(req), templateId: EXPLAIN_TEMPLATE_ID }
+}

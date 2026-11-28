@@ -1,15 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { DEFAULT_READER_STYLE } from '@core/types'
-import type { ReaderStyle, ReaderTheme } from '@core/types'
+import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
+import type { InteractionSettings, ReaderStyle, ReaderTheme, SelectionUnit } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
-import { clearHighlight, highlightSentence, offsetAtPoint } from '../lib/selection'
+import {
+  HOVER_BLOCK_HIGHLIGHT,
+  HOVER_WORD_HIGHLIGHT,
+  clearAllHighlights,
+  offsetAtPoint,
+  rangeFromOffsets,
+  setNamedHighlight,
+  wordAtOffset
+} from '../lib/selection'
 import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
 import AiPanel from '../components/AiPanel'
+import DictPanel from '../components/DictPanel'
+import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
 import '../styles/reader.css'
 import '../styles/ai.css'
+import '../styles/dict.css'
+import '../styles/menu.css'
 
 interface ReaderProps {
   bookId: string
@@ -18,12 +30,52 @@ interface ReaderProps {
   onBack: () => void
 }
 
-/** Ctrl+点击选中的那一段 */
+/** 送给 AI 面板的内容 */
 interface AiTarget {
   text: string
+  word?: string
+  mode: 'word' | 'passage'
   cfi: string | null
   before: string
   after: string
+}
+
+/** 划词菜单：锚点坐标 + 这次到底选了什么 */
+interface MenuState {
+  x: number
+  y: number
+  unit: SelectionUnit
+  /** 送去查词/复制/AI 的文本 */
+  text: string
+  word: string | null
+  /** word 模式下 AI 需要看到的整句 */
+  sentence: string
+  cfi: string | null
+  before: string
+  after: string
+}
+
+/** 一次划词解析的结果，同时带着用于高亮的 Range */
+interface ResolvedSelection {
+  unit: SelectionUnit
+  text: string
+  word: string | null
+  sentence: string
+  range: Range
+  block: HTMLElement
+}
+
+/** 块级元素的边界：整段选择与取词都以它为界 */
+const BLOCK_SELECTOR = 'p, li, blockquote, dd, figcaption, h1, h2, h3, h4, h5, h6'
+
+/** 词典词条是 HTML，这里取纯文本用于生词本释义 */
+function htmlToText(html: string): string {
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim()
+  } catch {
+    return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  }
 }
 
 const THEMES: Array<{ key: ReaderTheme; label: string }> = [
@@ -92,60 +144,32 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
     else if (key === 'ArrowRight') void viewRef.current?.goRight()
   }, [])
 
-  /**
-   * Ctrl + 左键点击：把**光标所在的那一句**送给 AI。
-   *
-   * 产品定义是"一句话到一个句号算一段"，所以不能整段 <p> 都发出去——
-   * 一个段落里常有四五句，全发会让模型把每一句都拆一遍，又慢又贵。
-   *
-   * 用捕获阶段注册，必须抢在 foliate-js 自己的链接处理之前，
-   * 否则点在书里的超链接上会被它先当作"打开外链"。
-   */
-  const onBlockClick = useCallback((event: Event, doc: Document, index: number) => {
-    const mouse = event as MouseEvent
-    if (!mouse.ctrlKey || mouse.button !== 0) return
+  // ---- 划词交互：悬停高亮、修饰键、菜单 ----
+  const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [dictTarget, setDictTarget] = useState<string | null>(null)
+  const interactionRef = useRef(interaction)
 
-    const target = mouse.target as Element | null
-    // 注意：这里不能用 instanceof HTMLElement 判断。
-    // 被点的元素属于书页 iframe 自己的 window，跨 realm 的 instanceof 永远为 false。
-    const block = target?.closest('p, li, blockquote, dd, figcaption, h1, h2, h3, h4, h5, h6') as
-      | HTMLElement
-      | null
-    if (!block) return
-
-    const raw = block.textContent ?? ''
-    if (!raw.trim()) return
-
-    mouse.preventDefault()
-    mouse.stopPropagation()
-
-    // 点击位置 → 段内字符偏移 → 该偏移所在的句子
-    const offset = offsetAtPoint(doc, block, mouse.clientX, mouse.clientY)
-    const span = findSentenceAt(raw, offset)
-    const sentence = normalizeWhitespace(raw.slice(span.start, span.end))
-    if (!sentence) return
-
-    // 高亮这一句（CSS Custom Highlight，不碰书页 DOM，不会打乱 CFI）
-    if (highlightViewRef.current) clearHighlight(highlightViewRef.current)
-    highlightSentence(doc, block, span)
-    highlightViewRef.current = doc.defaultView
-
-    let cfi: string | null = null
-    try {
-      const range = doc.createRange()
-      range.selectNodeContents(block)
-      cfi = viewRef.current?.getCFI(index, range) ?? null
-    } catch {
-      cfi = null
-    }
-
-    const before = (block.previousElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(-160)
-    const after = (block.nextElementSibling?.textContent ?? '').trim().replace(/\s+/g, ' ').slice(0, 160)
-
-    setAiTarget({ text: sentence.slice(0, 3000), cfi, before, after })
-    setShowToc(false)
-    setShowSettings(false)
+  useEffect(() => {
+    window.api.settings
+      .getInteraction()
+      .then(setInteraction)
+      .catch(() => setInteraction(DEFAULT_INTERACTION))
   }, [])
+
+  /** 设置关掉后重读一次：修饰键可能刚被改过 */
+  const refreshInteraction = useCallback(() => {
+    window.api.settings
+      .getInteraction()
+      .then(setInteraction)
+      .catch(() => setInteraction(DEFAULT_INTERACTION))
+  }, [])
+
+  useEffect(() => {
+    interactionRef.current = interaction
+  }, [interaction])
+
+  const closeMenu = useCallback(() => setMenu(null), [])
 
   // ---- 打开书、恢复进度 ----
   useEffect(() => {
@@ -208,7 +232,131 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
           const frac = typeof detail.fraction === 'number' ? detail.fraction : 0
           setFraction(frac)
           scheduleSave(detail.cfi ?? null, frac)
+          // 换页/换章后旧的文档已销毁，菜单与高亮都要清掉
+          setMenu(null)
+          if (highlightViewRef.current) clearAllHighlights(highlightViewRef.current)
+          highlightViewRef.current = null
         })
+
+        // ---- 划词：解析 → 高亮 → 菜单 ----
+
+        /** 当前是否要求"整段"模式（修饰键可在设置里改，默认 Shift） */
+        const isParagraphMode = (event: MouseEvent): boolean => {
+          const modifier = interactionRef.current.paragraphModifier
+          if (modifier === 'Shift') return event.shiftKey
+          if (modifier === 'Alt') return event.altKey
+          return event.ctrlKey
+        }
+
+        const resolveAt = (
+          doc: Document,
+          event: MouseEvent
+        ): ResolvedSelection | null => {
+          const block = (event.target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
+          if (!block) return null
+          const raw = block.textContent ?? ''
+          if (!raw.trim()) return null
+
+          if (isParagraphMode(event)) {
+            const range = doc.createRange()
+            range.selectNodeContents(block)
+            const text = normalizeWhitespace(raw)
+            if (!text) return null
+            return { unit: 'paragraph', text, word: null, sentence: text, range, block }
+          }
+
+          const offset = offsetAtPoint(doc, block, event.clientX, event.clientY)
+          const word = wordAtOffset(raw, offset)
+          if (word) {
+            const range = rangeFromOffsets(doc, block, word.start, word.end)
+            if (range) {
+              const sentenceSpan = findSentenceAt(raw, offset)
+              return {
+                unit: 'word',
+                text: word.text,
+                word: word.text,
+                sentence: normalizeWhitespace(raw.slice(sentenceSpan.start, sentenceSpan.end)),
+                range,
+                block
+              }
+            }
+          }
+
+          // 中文没有分词器：退化成"光标所在的这一句"
+          const span = findSentenceAt(raw, offset)
+          const range = rangeFromOffsets(doc, block, span.start, span.end)
+          const text = normalizeWhitespace(raw.slice(span.start, span.end))
+          if (!range || !text) return null
+          return { unit: 'sentence', text, word: null, sentence: text, range, block }
+        }
+
+        const showHover = (doc: Document, event: MouseEvent): void => {
+          const win = doc.defaultView
+          if (!win) return
+          const resolved = resolveAt(doc, event)
+          if (!resolved) {
+            if (highlightViewRef.current) {
+              setNamedHighlight(highlightViewRef.current, HOVER_WORD_HIGHLIGHT, null)
+              setNamedHighlight(highlightViewRef.current, HOVER_BLOCK_HIGHLIGHT, null)
+            }
+            return
+          }
+          const isBlock = resolved.unit === 'paragraph'
+          setNamedHighlight(win, isBlock ? HOVER_BLOCK_HIGHLIGHT : HOVER_WORD_HIGHLIGHT, resolved.range)
+          setNamedHighlight(win, isBlock ? HOVER_WORD_HIGHLIGHT : HOVER_BLOCK_HIGHLIGHT, null)
+          highlightViewRef.current = win
+        }
+
+        const openMenuFor = (doc: Document, index: number, event: MouseEvent): void => {
+          const resolved = resolveAt(doc, event)
+          if (!resolved) {
+            setMenu(null)
+            return
+          }
+
+          // 打开菜单时清掉悬停高亮：否则"整段"的底色会残留在菜单旁边，
+          // 看起来像选错了范围
+          if (highlightViewRef.current) clearAllHighlights(highlightViewRef.current)
+          highlightViewRef.current = null
+
+          // 菜单渲染在主窗口里，坐标要从 iframe 坐标系换算成窗口坐标系
+          const frame = doc.defaultView?.frameElement as HTMLElement | null
+          const frameRect = frame?.getBoundingClientRect()
+          const x = (frameRect?.left ?? 0) + event.clientX
+          const y = (frameRect?.top ?? 0) + event.clientY
+
+          let cfi: string | null = null
+          try {
+            const range = doc.createRange()
+            range.selectNodeContents(resolved.block)
+            cfi = viewRef.current?.getCFI(index, range) ?? null
+          } catch {
+            cfi = null
+          }
+
+          const before = (resolved.block.previousElementSibling?.textContent ?? '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .slice(-160)
+          const after = (resolved.block.nextElementSibling?.textContent ?? '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .slice(0, 160)
+
+          setMenu({
+            x,
+            y,
+            unit: resolved.unit,
+            text: resolved.text.slice(0, 3000),
+            word: resolved.word,
+            sentence: resolved.sentence.slice(0, 3000),
+            cfi,
+            before,
+            after
+          })
+          setShowToc(false)
+          setShowSettings(false)
+        }
 
         view.addEventListener('load', (event: Event) => {
           const detail = (event as CustomEvent<{ doc?: Document; index?: number }>).detail
@@ -216,8 +364,53 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
           if (!doc) return
           const index = detail?.index ?? 0
           doc.addEventListener('keydown', onKeydown)
-          // capture 阶段注册：必须抢在 foliate 的链接处理器之前接管 Ctrl+点击
-          doc.addEventListener('click', (e) => onBlockClick(e, doc, index), true)
+
+          // 悬停：用 rAF 节流，避免每个 mousemove 都重设一次高亮
+          let pending: MouseEvent | null = null
+          let frame = 0
+          doc.addEventListener('mousemove', (e) => {
+            pending = e as MouseEvent
+            if (frame) return
+            frame = requestAnimationFrame(() => {
+              frame = 0
+              if (pending) showHover(doc, pending)
+              pending = null
+            })
+          })
+          doc.addEventListener('mouseleave', () => {
+            if (highlightViewRef.current) {
+              setNamedHighlight(highlightViewRef.current, HOVER_WORD_HIGHLIGHT, null)
+              setNamedHighlight(highlightViewRef.current, HOVER_BLOCK_HIGHLIGHT, null)
+              highlightViewRef.current = null
+            }
+          })
+
+          // 点击：拖动超过 4px 视为原生选词，不弹菜单
+          let downAt: { x: number; y: number } | null = null
+          doc.addEventListener('mousedown', (e) => {
+            const mouse = e as MouseEvent
+            downAt = { x: mouse.clientX, y: mouse.clientY }
+          })
+          doc.addEventListener('click', (e) => {
+            const mouse = e as MouseEvent
+            if (mouse.button !== 0) return
+            if (downAt && Math.hypot(mouse.clientX - downAt.x, mouse.clientY - downAt.y) > 4) return
+            const target = mouse.target as Element | null
+            // 书内链接照常跳转，不抢它的点击
+            if (target?.closest('a[href]')) return
+            if (!target?.closest(BLOCK_SELECTOR)) return
+            mouse.preventDefault()
+            mouse.stopPropagation()
+            openMenuFor(doc, index, mouse)
+          })
+
+          doc.addEventListener('contextmenu', (e) => {
+            const mouse = e as MouseEvent
+            if (!(mouse.target as Element | null)?.closest(BLOCK_SELECTOR)) return
+            mouse.preventDefault()
+            mouse.stopPropagation()
+            openMenuFor(doc, index, mouse)
+          })
         })
 
         setTitle(textOf(view.book.metadata?.title))
@@ -249,7 +442,7 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
       viewRef.current?.remove()
       viewRef.current = null
     }
-  }, [bookId, initialCfi, onKeydown, onBlockClick])
+  }, [bookId, initialCfi, onKeydown])
 
   // ---- 样式与排版方式热更新：改字号/行距/主题/翻页方式都不需要重开书 ----
   useEffect(() => {
@@ -295,10 +488,97 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
   const closeAi = (): void => {
     setAiTarget(null)
     if (highlightViewRef.current) {
-      clearHighlight(highlightViewRef.current)
+      clearAllHighlights(highlightViewRef.current)
       highlightViewRef.current = null
     }
   }
+
+  // ---- 划词菜单的动作 ----
+
+  const openDict = useCallback((word: string) => {
+    setDictTarget(word)
+    setAiTarget(null)
+    setMenu(null)
+  }, [])
+
+  const sendToAi = useCallback(() => {
+    if (!menu) return
+    const isWord = menu.unit === 'word' && Boolean(menu.word)
+    setAiTarget({
+      text: isWord ? menu.sentence : menu.text,
+      word: isWord ? (menu.word ?? undefined) : undefined,
+      mode: isWord ? 'word' : 'passage',
+      cfi: menu.cfi,
+      before: menu.before,
+      after: menu.after
+    })
+    setDictTarget(null)
+    setMenu(null)
+  }, [menu])
+
+  const collectFromMenu = useCallback(async () => {
+    if (!menu) return
+    let definition: string | null = null
+    if (menu.word) {
+      try {
+        const result = await window.api.dict.lookup(menu.word)
+        const html = result.entries[0]?.html
+        if (html) definition = htmlToText(html).slice(0, 300)
+      } catch {
+        definition = null
+      }
+    }
+    try {
+      await window.api.vocab.add({
+        term: menu.word ?? menu.text,
+        definition,
+        sentence: menu.sentence,
+        bookId,
+        bookTitle: title,
+        cfi: menu.cfi,
+        source: 'manual'
+      })
+    } finally {
+      setMenu(null)
+    }
+  }, [menu, bookId, title])
+
+  const copyFromMenu = useCallback(async () => {
+    if (!menu) return
+    try {
+      await navigator.clipboard.writeText(menu.text)
+    } catch {
+      // 剪贴板被拒时不打扰用户
+    }
+    setMenu(null)
+  }, [menu])
+
+  const speakFromMenu = useCallback(async () => {
+    if (!menu) return
+    const text = menu.word ?? menu.text
+    setMenu(null)
+
+    // 优先用词典自带的真人发音，取不到再退回系统 TTS
+    if (menu.word) {
+      try {
+        const result = await window.api.dict.lookup(menu.word)
+        const sound = result.entries[0]?.html.match(/data-sound="([^"]+)"/)?.[1]
+        if (sound) {
+          const dataUrl = await window.api.dict.audio(sound)
+          if (dataUrl) {
+            await new Audio(dataUrl).play()
+            return
+          }
+        }
+      } catch {
+        // 落回系统 TTS
+      }
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text)
+    utterance.lang = 'en-US'
+    window.speechSynthesis.speak(utterance)
+  }, [menu])
 
   const percent = Math.round(fraction * 100)
 
@@ -311,7 +591,11 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
         <span className="reader__title" title={title}>
           {title || '未命名'}
         </span>
-        <span className="reader__hint">Ctrl + 点击句子 → AI 解释</span>
+        <span className="reader__hint">
+          悬停选词 · 按住{' '}
+          {interaction.paragraphModifier === 'Control' ? 'Ctrl' : interaction.paragraphModifier} 选整段 ·
+          点击出菜单
+        </span>
         <div className="reader__actions">
           <button
             className={`btn btn--ghost${showToc ? ' is-active' : ''}`}
@@ -330,6 +614,9 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             }}
           >
             排版
+          </button>
+          <button className="btn btn--ghost" onClick={() => setShowAiSettings(true)}>
+            设置
           </button>
         </div>
       </header>
@@ -480,6 +767,8 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             bookId={bookId}
             cfi={aiTarget.cfi}
             text={aiTarget.text}
+            word={aiTarget.word}
+            mode={aiTarget.mode}
             contextBefore={aiTarget.before}
             contextAfter={aiTarget.after}
             bookTitle={title}
@@ -487,9 +776,43 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             onOpenSettings={() => setShowAiSettings(true)}
           />
         )}
+
+        {dictTarget && (
+          <DictPanel
+            word={dictTarget}
+            onClose={() => setDictTarget(null)}
+            onOpenSettings={() => setShowAiSettings(true)}
+            onPickWord={(next) => setDictTarget(next)}
+          />
+        )}
+
+        {menu && (
+          <SelectionMenu
+            x={menu.x}
+            y={menu.y}
+            unit={menu.unit}
+            text={menu.text}
+            canLookup={Boolean(menu.word)}
+            onClose={closeMenu}
+            onLookup={() => {
+              if (menu.word) openDict(menu.word)
+            }}
+            onAskAi={sendToAi}
+            onCollect={() => void collectFromMenu()}
+            onCopy={() => void copyFromMenu()}
+            onSpeak={() => void speakFromMenu()}
+          />
+        )}
       </div>
 
-      {showAiSettings && <SettingsDialog onClose={() => setShowAiSettings(false)} />}
+      {showAiSettings && (
+        <SettingsDialog
+          onClose={() => {
+            setShowAiSettings(false)
+            refreshInteraction()
+          }}
+        />
+      )}
 
       <footer className="reader__foot">
         <button className="btn btn--ghost btn--small" onClick={() => step(-1)}>

@@ -69,7 +69,27 @@ export function extractOriginalAndTranslation(markdown: string): ExtractedAnswer
 }
 
 /**
- * 生成去重键：同一句话反复收藏只留一条。
+ * 从答案里取"该当释义的那一句"。
+ * 整句精读模板给的是「翻译」，词模式给的是「在此处的意思」，两种都要认。
+ */
+export function extractDefinition(markdown: string): string | null {
+  const { translation } = extractOriginalAndTranslation(markdown)
+  if (translation) return translation
+
+  const text = markdown.replace(/\r\n?/g, '\n')
+  const wordMode = text.match(/\*\*在此处的意思\*\*[^\n]*\n+\s*>(.*?)(?:\n\s*\n|\n\*\*|$)/s)
+  if (wordMode?.[1]) {
+    const value = toPlainText(wordMode[1])
+    if (value) return value
+  }
+
+  // 最后兜底：答案里的第一段引用
+  const quote = text.match(/^\s*>\s*(.+)$/m)
+  return quote?.[1] ? toPlainText(quote[1]) : null
+}
+
+/**
+ * 生成去重键：同一句反复收藏只留一条。
  * 归一化掉空白与大小写，避免"同一句、多个空格"被当成两条。
  */
 export function normalizeTerm(term: string): string {

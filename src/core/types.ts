@@ -26,6 +26,19 @@ export interface AppApi {
   settings: {
     getReaderStyle(): Promise<ReaderStyle>
     saveReaderStyle(style: ReaderStyle): Promise<void>
+    getInteraction(): Promise<InteractionSettings>
+    saveInteraction(settings: InteractionSettings): Promise<InteractionSettings>
+  }
+  dict: {
+    getInfo(): Promise<DictInfo>
+    /** sourceDir 为空时用默认路径；成功后词典已复制进数据目录 */
+    install(sourceDir?: string): Promise<DictInfo>
+    lookup(word: string): Promise<DictLookupResult>
+    /** 取发音音频（data URL），没有音频时返回 null */
+    audio(soundKey: string): Promise<string | null>
+    /** 词典自带的样式表（oalecd8e.css），用于在面板里原样排版词条 */
+    getStylesheet(): Promise<string>
+    onProgress(listener: (progress: DictProgress) => void): () => void
   }
   ai: {
     /** 永远不返回 Key 本身，只返回"有没有配" */
@@ -146,11 +159,14 @@ export interface AiTestResult {
 export interface ExplainRequest {
   bookId: string | null
   cfi: string | null
-  /** Ctrl+点击选中的那段原文 */
+  /** 要解释的内容：词模式下是所在句，段落模式下是整段 */
   text: string
   contextBefore?: string
   contextAfter?: string
   bookTitle?: string
+  /** 词模式：光标选中的那个词，AI 要解释它在此处的意思 */
+  word?: string
+  mode?: 'word' | 'passage'
 }
 
 export interface AiExplainStart {
@@ -248,3 +264,47 @@ export interface ReviewStats {
   /** 今天已复习次数 */
   reviewedToday: number
 }
+
+// ---------------------------------------------------------------- 划词交互 / 词典
+
+/** 按住哪个键把选区从"词"扩成"整段" */
+export type ParagraphModifier = 'Shift' | 'Alt' | 'Control'
+
+export interface InteractionSettings {
+  paragraphModifier: ParagraphModifier
+}
+
+export const DEFAULT_INTERACTION: InteractionSettings = {
+  paragraphModifier: 'Shift'
+}
+
+export interface DictInfo {
+  installed: boolean
+  /** .mdx 字节数，用来显示"已安装" */
+  entryBytes: number
+  sourcePath: string | null
+}
+
+export interface DictEntry {
+  headword: string
+  /** 已清洗、图片已内联的 HTML 片段 */
+  html: string
+}
+
+export interface DictLookupResult {
+  word: string
+  entries: DictEntry[]
+  /** 没命中时的近似词 */
+  suggestions: string[]
+  /** 词形还原后的查询词（running → run），未还原为 null */
+  lemmatized: string | null
+}
+
+export interface DictProgress {
+  stage: 'copying' | 'opening' | 'done'
+  file?: string
+  percent: number
+}
+
+/** 划词的单位：单词 / 一句话 / 整段 */
+export type SelectionUnit = 'word' | 'sentence' | 'paragraph'

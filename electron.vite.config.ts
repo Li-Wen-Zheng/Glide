@@ -6,7 +6,9 @@ import react from '@vitejs/plugin-react'
 // core/ 是平台无关层，三层都可以引用（用 @core 别名）。
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    // js-mdict 是 CommonJS 的词典解析库：直接打包进主进程产物，
+    // 免去把 node_modules 塞进 asar 的麻烦（electron-builder 的 files 只含 out/）
+    plugins: [externalizeDepsPlugin({ exclude: ['js-mdict'] })],
     resolve: {
       alias: {
         '@core': resolve('src/core')

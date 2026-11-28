@@ -18,9 +18,11 @@
     "build:win": "npm run build && electron-builder --win",
     "smoke": "node scripts/e2e-smoke.mjs",
     "smoke:ai": "node scripts/ai-smoke.mjs",
-    "smoke:m3": "node scripts/m3-smoke.mjs"
+    "smoke:m3": "node scripts/m3-smoke.mjs",
+    "smoke:selection": "node scripts/selection-smoke.mjs"
   },
   "dependencies": {
+    "js-mdict": "6.0.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",

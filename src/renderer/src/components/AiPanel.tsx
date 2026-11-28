@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { extractOriginalAndTranslation, toPlainText } from '@core/vocab/extract'
+import { extractDefinition, toPlainText } from '@core/vocab/extract'
 
 type Phase = 'preparing' | 'reasoning' | 'streaming' | 'done' | 'error'
 type CollectState = 'idle' | 'saving' | 'saved' | 'duplicate' | 'error'
@@ -10,6 +10,9 @@ interface AiPanelProps {
   bookId: string | null
   cfi: string | null
   text: string
+  /** 词模式下的那个词 */
+  word?: string
+  mode?: 'word' | 'passage'
   contextBefore?: string
   contextAfter?: string
   bookTitle?: string
@@ -27,7 +30,7 @@ interface Meta {
 }
 
 export default function AiPanel(props: AiPanelProps): React.JSX.Element {
-  const { bookId, cfi, text, contextBefore, contextAfter, bookTitle, onClose, onOpenSettings } = props
+  const { bookId, cfi, text, word, mode = 'passage', contextBefore, contextAfter, bookTitle, onClose, onOpenSettings } = props
 
   const [phase, setPhase] = useState<Phase>('preparing')
   const [content, setContent] = useState('')
@@ -57,6 +60,8 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
           bookId,
           cfi,
           text,
+          word,
+          mode,
           contextBefore,
           contextAfter,
           bookTitle
@@ -112,7 +117,7 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
       requestIdRef.current = null
       if (id) void window.api.ai.cancel(id)
     }
-  }, [bookId, cfi, text, contextBefore, contextAfter, bookTitle, nonce])
+  }, [bookId, cfi, text, word, mode, contextBefore, contextAfter, bookTitle, nonce])
 
   const stop = (): void => {
     const id = requestIdRef.current
@@ -135,11 +140,11 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     if (!content || collect === 'saving') return
     setCollect('saving')
     try {
-      const { translation } = extractOriginalAndTranslation(content)
+      // 优先取答案里"翻译 / 在此处的意思"那一句，词模式和整句模式都能认
+      const definition = extractDefinition(content) ?? toPlainText(content).slice(0, 300)
       const result = await window.api.vocab.add({
-        term: text,
-        // 优先用答案里的"翻译"那一句；解析不到才退回纯文本摘要
-        definition: translation ?? toPlainText(content).slice(0, 300),
+        term: word ?? text,
+        definition,
         sentence: text,
         bookId,
         bookTitle,
@@ -158,7 +163,7 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
   return (
     <aside className="ai-panel">
       <header className="ai-panel__header">
-        <span className="ai-panel__title">AI 精读</span>
+        <span className="ai-panel__title">{mode === 'word' ? 'AI 词义' : 'AI 精读'}</span>
         {meta.model && <span className="ai-panel__model">{meta.model}</span>}
         <button className="btn btn--ghost btn--small" onClick={onClose} title="关闭">
           关闭
