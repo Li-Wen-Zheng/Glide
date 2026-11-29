@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DictInfo, DictLookupResult, OnlineDictResult } from '@core/types'
+import { Icon } from './Icon'
 import '../styles/dict.css'
 
 interface DictPanelProps {
@@ -138,6 +139,9 @@ export default function DictPanel({
   return (
     <aside className="dict-panel">
       <header className="dict-panel__header">
+        <span className="dict-panel__glyph" aria-hidden="true">
+          <Icon name="dict" size={14} />
+        </span>
         <span className="dict-panel__word" title={word}>
           {word}
         </span>
@@ -148,7 +152,17 @@ export default function DictPanel({
       </header>
 
       <div className="dict-panel__body">
-        {loading && <div className="dict-panel__hint">查询中…</div>}
+        {loading && (
+          <div className="dict-panel__loading" aria-label="查询中">
+            <div className="dict-panel__skeleton">
+              <span className="dict-panel__skeleton-line dict-panel__skeleton-line--head shimmer" />
+              <span className="dict-panel__skeleton-line shimmer" />
+              <span className="dict-panel__skeleton-line shimmer" />
+              <span className="dict-panel__skeleton-line dict-panel__skeleton-line--short shimmer" />
+            </div>
+            <div className="dict-panel__hint">查询中…</div>
+          </div>
+        )}
         {error && <div className="dict-panel__hint dict-panel__hint--error">{error}</div>}
 
         {!loading && info && !info.installed && (

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { SelectionUnit } from '@core/types'
+import { Icon } from './Icon'
 
 interface SelectionMenuProps {
   /** 窗口坐标（px） */
@@ -51,16 +52,21 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
   }, [onClose])
 
   // 防止菜单超出窗口
-  const width = 176
-  const estimatedHeight = 208
+  const width = 194
+  const estimatedHeight = 238
   const left = Math.min(x, window.innerWidth - width - 12)
-  const top = y + estimatedHeight > window.innerHeight ? Math.max(12, y - estimatedHeight - 8) : y + 8
+  const above = y + estimatedHeight > window.innerHeight
+  const top = above ? Math.max(12, y - estimatedHeight - 8) : y + 8
 
   return (
     <div
       ref={ref}
       className="sel-menu"
-      style={{ left: Math.max(8, left), top }}
+      style={{
+        left: Math.max(8, left),
+        top,
+        transformOrigin: `14px ${above ? '100%' : '0%'}`
+      }}
       onMouseDown={(e) => e.stopPropagation()}
     >
       <div className="sel-menu__head" title={text}>
@@ -69,18 +75,34 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
       </div>
 
       <button className="sel-menu__item" onClick={props.onLookup} disabled={!canLookup}>
+        <span className="sel-menu__icon">
+          <Icon name="dict" size={14} />
+        </span>
         查词典
         {!canLookup && <span className="sel-menu__note">仅单词</span>}
       </button>
       <button className="sel-menu__item" onClick={props.onAskAi}>
+        <span className="sel-menu__icon">
+          <Icon name="sparkles" size={14} />
+        </span>
         问 AI{unit === 'word' ? '（此处意思）' : ''}
-      </button>      <button className="sel-menu__item" onClick={props.onCollect}>
+      </button>
+      <button className="sel-menu__item" onClick={props.onCollect}>
+        <span className="sel-menu__icon">
+          <Icon name="bookmark" size={14} />
+        </span>
         加入生词本
       </button>
       <button className="sel-menu__item" onClick={props.onCopy}>
+        <span className="sel-menu__icon">
+          <Icon name="copy" size={14} />
+        </span>
         复制
       </button>
       <button className="sel-menu__item" onClick={props.onSpeak}>
+        <span className="sel-menu__icon">
+          <Icon name="speaker" size={14} />
+        </span>
         朗读
       </button>
     </div>

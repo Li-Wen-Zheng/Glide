@@ -1,13 +1,9 @@
 import { ipcMain } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import { buildMessagesFor } from '@core/ai/prompt'
+import { streamChat } from '@core/ai/stream'
 import type { AiConfigInput, AiStreamEvent, ExplainRequest } from '@core/types'
-import {
-  getAiConfig,
-  saveAiConfig,
-  streamChat,
-  testAiConnection
-} from '../services/ai'
+import { getAiConfig, saveAiConfig, testAiConnection } from '../services/ai'
 import { loadApiKey } from '../services/secrets'
 import { getCachedAnswer, saveCachedAnswer } from '../db/repositories/ai'
 

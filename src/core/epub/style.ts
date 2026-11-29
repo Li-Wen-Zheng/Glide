@@ -14,9 +14,10 @@ interface Palette {
 }
 
 const PALETTES: Record<ReaderStyle['theme'], Palette> = {
-  light: { background: '#ffffff', foreground: '#1f2328', muted: '#6b7280', link: '#1a5fb4' },
-  sepia: { background: '#f6ecd9', foreground: '#43382b', muted: '#8a7a63', link: '#8a5a1e' },
-  dark: { background: '#15181c', foreground: '#d8d4ca', muted: '#8b8b86', link: '#7fb2ff' }
+  // 米白纸：比纯白柔和，长时间阅读不刺眼
+  light: { background: '#fbf7ef', foreground: '#262a33', muted: '#756c5f', link: '#2c5f78' },
+  sepia: { background: '#f3e7d1', foreground: '#453628', muted: '#8b775c', link: '#8a5a1e' },
+  dark: { background: '#14161b', foreground: '#d9d2c4', muted: '#928c80', link: '#8fb8ff' }
 }
 
 /**
@@ -83,6 +84,12 @@ export function buildReaderCss(style: ReaderStyle): string {
       font-family: ${fontStack};
       /* 书里往往自己写了 margin，这里压掉左右自带边距，避免双份留白 */
       padding-inline: 0 !important;
+      /*
+       * 触屏：长按选词时 iOS 会弹一个系统的"拷贝 / 查询"气泡，
+       * 它压在我们自己的浮动工具条上面，点它也不走应用的逻辑。
+       * 这里压掉系统 callout；选区本身和选择手柄仍由 WebKit 负责。
+       */
+      -webkit-touch-callout: none;
     }
 
     p, li, blockquote, dd, div {
@@ -146,7 +153,8 @@ export function buildReaderCss(style: ReaderStyle): string {
 
     /* 拖选出来的 native 选区：用同色系标出，和悬停色区分开 */
     ::selection {
-      background-color: rgba(120, 160, 240, 0.35);
+      background-color: rgba(217, 164, 65, 0.34);
+      color: inherit;
     }
   `
 }

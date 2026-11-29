@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
+import { foliatePdfPath } from './vite.plugin.foliate-pdf'
 
 // 三份构建配置：主进程 / 预加载 / 渲染进程。
 // core/ 是平台无关层，三层都可以引用（用 @core 别名）。
@@ -33,6 +34,6 @@ export default defineConfig({
         { find: '@renderer', replacement: resolve('src/renderer/src') }
       ]
     },
-    plugins: [react()]
+    plugins: [foliatePdfPath(), react()]
   }
 })

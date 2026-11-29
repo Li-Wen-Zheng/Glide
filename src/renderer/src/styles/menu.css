@@ -2,37 +2,54 @@
 .sel-menu {
   position: fixed;
   z-index: 30;
-  width: 176px;
-  padding: 4px;
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  box-shadow: 0 10px 30px rgba(15, 20, 30, 0.18);
+  width: 194px;
+  padding: 5px;
+  background: rgba(255, 253, 248, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 12px;
+  box-shadow:
+    0 24px 54px -22px rgba(33, 24, 14, 0.55),
+    0 2px 6px rgba(33, 24, 14, 0.08);
+  backdrop-filter: blur(16px) saturate(1.06);
   display: flex;
   flex-direction: column;
   gap: 1px;
+  animation: sel-menu-in 210ms var(--ease-spring) both;
+}
+
+@keyframes sel-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
 }
 
 .sel-menu__head {
   display: flex;
   align-items: baseline;
   gap: 6px;
-  padding: 6px 8px 7px;
+  padding: 6px 7px 7px;
   border-bottom: 1px solid var(--line);
   margin-bottom: 3px;
 }
 
 .sel-menu__unit {
   flex: 0 0 auto;
-  font-size: 10px;
-  color: var(--accent);
-  background: var(--accent-soft);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
   border-radius: 4px;
-  padding: 1px 5px;
+  padding: 2px 5px;
 }
 
 .sel-menu__text {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--ink-soft);
   white-space: nowrap;
   overflow: hidden;
@@ -42,22 +59,80 @@
 .sel-menu__item {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
-  padding: 7px 9px;
+  padding: 7px 8px;
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   text-align: left;
   color: var(--ink);
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   cursor: pointer;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    transform 160ms var(--ease-out);
+  animation: sel-item-in 300ms var(--ease-out) both;
+}
+
+.sel-menu__item:nth-of-type(2) {
+  animation-delay: 20ms;
+}
+
+.sel-menu__item:nth-of-type(3) {
+  animation-delay: 40ms;
+}
+
+.sel-menu__item:nth-of-type(4) {
+  animation-delay: 60ms;
+}
+
+.sel-menu__item:nth-of-type(5) {
+  animation-delay: 80ms;
+}
+
+.sel-menu__item:nth-of-type(6) {
+  animation-delay: 100ms;
+}
+
+@keyframes sel-item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.sel-menu__icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: rgba(32, 36, 46, 0.045);
+  flex: 0 0 auto;
+  transition: background 140ms ease, color 140ms ease;
 }
 
 .sel-menu__item:hover:not(:disabled) {
-  background: var(--paper-sunken);
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  transform: translateX(2px);
+}
+
+.sel-menu__item:hover:not(:disabled) .sel-menu__icon {
+  color: var(--accent-deep);
+  background: rgba(169, 79, 43, 0.1);
+}
+
+.sel-menu__item:active:not(:disabled) {
+  transform: translateX(1px) scale(0.985);
 }
 
 .sel-menu__item:disabled {
@@ -65,7 +140,87 @@
   cursor: default;
 }
 
+.sel-menu__item:disabled .sel-menu__icon {
+  opacity: 0.5;
+}
+
 .sel-menu__note {
-  font-size: 10.5px;
+  margin-left: auto;
+  font-size: 9.5px;
   color: var(--ink-faint);
+}
+
+/* 夜间阅读时弹层也跟随书页，避免一块刺眼的白 */
+.reader[data-theme='dark'] .sel-menu {
+  background: rgba(27, 30, 36, 0.97);
+  border-color: #2b2f37;
+  color: #d9d2c4;
+  box-shadow:
+    0 24px 54px -22px rgba(0, 0, 0, 0.7),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.reader[data-theme='dark'] .sel-menu__head {
+  border-color: #2b2f37;
+}
+
+.reader[data-theme='dark'] .sel-menu__text {
+  color: #928c80;
+}
+
+.reader[data-theme='dark'] .sel-menu__unit {
+  color: #e0a06f;
+  background: #3a2a22;
+}
+
+.reader[data-theme='dark'] .sel-menu__item {
+  color: #d9d2c4;
+}
+
+.reader[data-theme='dark'] .sel-menu__icon {
+  color: #928c80;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.reader[data-theme='dark'] .sel-menu__item:hover:not(:disabled) {
+  background: #3a2a22;
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-menu__item:hover:not(:disabled) .sel-menu__icon {
+  color: #e0a06f;
+  background: rgba(224, 160, 111, 0.1);
+}
+
+.reader[data-theme='dark'] .sel-menu__item:disabled {
+  color: #6f6a61;
+}
+
+/* ---------------- 触屏 ----------------
+ * 手指没有鼠标那么准：条目加高到 44px（iOS 人机界面指南的下限），
+ * 菜单整体放宽一点，免得几项挤成一条缝点错。
+ */
+@media (pointer: coarse) {
+  .sel-menu {
+    width: min(232px, calc(100vw - 24px));
+    padding: 7px;
+    gap: 2px;
+  }
+
+  .sel-menu__item {
+    min-height: 44px;
+    padding: 10px;
+    font-size: 14px;
+  }
+
+  .sel-menu__icon {
+    width: 26px;
+    height: 26px;
+  }
+
+  /* 触屏没有真正的 hover，:hover 会粘在最后一次点击的元素上；
+     位移类反馈会让人以为点歪了，这里去掉 */
+  .sel-menu__item:hover:not(:disabled) {
+    transform: none;
+  }
 }

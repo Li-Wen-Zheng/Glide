@@ -37,6 +37,8 @@ import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
 import Toast from '../components/Toast'
 import type { ToastKind, ToastState } from '../components/Toast'
+import { Icon } from '../components/Icon'
+import { BrandMark } from '../components/Brand'
 import '../styles/reader.css'
 import '../styles/ai.css'
 import '../styles/dict.css'
@@ -48,6 +50,8 @@ interface ReaderProps {
   /** 从生词本"去原文"进来时指定位置，优先于保存的进度 */
   initialCfi?: string
   onBack: () => void
+  /** 第一页真正排好之后回调：开书过场靠它决定何时退场 */
+  onReady?: () => void
 }
 
 /** 送给 AI 面板的内容 */
@@ -119,42 +123,86 @@ const STYLE_SAVE_DELAY = 250
 /** 打开书后等一会儿再量页数，别跟首屏渲染抢主线程 */
 const PAGE_MEASURE_DELAY = 1200
 
+/**
+ * 是不是"没有鼠标"的设备（iPhone / iPad 触屏、安卓触屏）。
+ *
+ * 用 CSS 媒体查询而不是 UA：UA 在 iPadOS 上会伪装成 Mac，
+ * 而 (hover: none) 是浏览器对输入能力的真实回答。
+ * 影响三件事：不挂悬停高亮、改听 selectionchange、点击分成"翻页区"和"正文区"。
+ */
+function isCoarsePointer(): boolean {
+  if (typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(hover: none) and (pointer: coarse)').matches
+}
+
+/**
+ * 触屏上点这一条左侧就是"上一页"，其余区域是"下一页"——
+ * 和 Kindle 一致：拇指落在屏幕偏右的位置也能翻页，不用去够边缘。
+ */
+const TAP_PREV_ZONE = 0.3
+
+/** 触屏选区稳定多久之后才弹菜单：系统拖手柄时会连续触发 selectionchange */
+const TOUCH_SELECT_DELAY = 260
+
 function TocList({
   items,
   onJump,
-  depth = 0
+  depth = 0,
+  activeLabel
 }: {
   items: TocItem[]
   onJump: (href: string) => void
   depth?: number
+  activeLabel?: string
 }): React.JSX.Element {
   return (
     <ul className="toc__list" style={{ paddingLeft: depth === 0 ? 0 : 14 }}>
-      {items.map((item, index) => (
-        <li key={`${item.href}-${index}`}>
-          {item.href ? (
-            <button className="toc__item" onClick={() => onJump(item.href)}>
-              {tocLabel(item.label)}
-            </button>
-          ) : (
-            <span className="toc__item toc__item--static">{tocLabel(item.label)}</span>
-          )}
-          {item.subitems?.length ? (
-            <TocList items={item.subitems} onJump={onJump} depth={depth + 1} />
-          ) : null}
-        </li>
-      ))}
+      {items.map((item, index) => {
+        const label = tocLabel(item.label)
+        const current = Boolean(activeLabel) && label === activeLabel
+        return (
+          <li key={`${item.href}-${index}`}>
+            {item.href ? (
+              <button
+                className={`toc__item${current ? ' is-current' : ''}`}
+                onClick={() => onJump(item.href)}
+                aria-current={current ? 'location' : undefined}
+              >
+                {label}
+              </button>
+            ) : (
+              <span className={`toc__item toc__item--static${current ? ' is-current' : ''}`}>
+                {label}
+              </span>
+            )}
+            {item.subitems?.length ? (
+              <TocList
+                items={item.subitems}
+                onJump={onJump}
+                depth={depth + 1}
+                activeLabel={activeLabel}
+              />
+            ) : null}
+          </li>
+        )
+      })}
     </ul>
   )
 }
 
-export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): React.JSX.Element {
+export default function Reader({
+  bookId,
+  initialCfi,
+  onBack,
+  onReady
+}: ReaderProps): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<FoliateViewElement | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRef = useRef<{ cfi: string | null; fraction: number } | null>(null)
 
   const [title, setTitle] = useState('')
+  const [chapter, setChapter] = useState('')
   const [toc, setToc] = useState<TocItem[]>([])
   const [style, setStyle] = useState<ReaderStyle>(DEFAULT_READER_STYLE)
   const [fraction, setFraction] = useState(0)
@@ -164,6 +212,8 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
+  /** 翻页时盖在书页上的一层纸；id 变化驱动重新挂载，同方向连翻也不会丢动画 */
+  const [turn, setTurn] = useState<{ id: number; dir: 1 | -1 } | null>(null)
   /** 高亮所在的书页 window（每个章节是独立 document，换页就换了） */
   const highlightViewRef = useRef<Window | null>(null)
   /** 上一次已经应用到书页的样式，用来区分"首次挂载"和"用户真的改了设置" */
@@ -171,6 +221,33 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
   /** 排版写库的节流计时器，以及"还没写下去的那一份"（卸载时要补写） */
   const styleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingStyleRef = useRef<{ style: ReaderStyle; bookId: string } | null>(null)
+
+  /** 给稳定的键盘 / 滚轮监听读最新值，避免把它们重新挂一遍（重挂会重开书） */
+  const styleRef = useRef(style)
+  const overlayRef = useRef(false)
+  const turnSeqRef = useRef(0)
+  const turningRef = useRef(false)
+  const turnTimerRef = useRef<number | null>(null)
+  const turnTimersRef = useRef<number[]>([])
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
+
+  useEffect(() => {
+    styleRef.current = style
+  }, [style])
+
+  useEffect(() => {
+    if (ready) onReadyRef.current?.()
+  }, [ready])
+
+  useEffect(
+    () => () => {
+      if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
+      for (const timer of turnTimersRef.current) window.clearTimeout(timer)
+      turnTimersRef.current = []
+    },
+    []
+  )
 
   // ---- 全书页码：foliate 只知道自己这一章有几页，全书要另外量（见 lib/book-pages.ts） ----
   const pageMapRef = useRef<PageMap | null>(null)
@@ -204,11 +281,45 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
     }))
   }, [])
 
+  /** 键盘、滚轮、页脚按钮共用同一套翻页入口；通过 ref 保持监听稳定 */
+  const turnPageRef = useRef<(dir: 1 | -1) => void>(() => {})
+  const jumpToRef = useRef<(fractionValue: number) => void>(() => {})
+  const closeOverlaysRef = useRef<() => void>(() => {})
+
   /** 书页在 iframe 里，键盘事件不会冒泡到窗口，需要同时挂到窗口和每个书页文档上 */
   const onKeydown = useCallback((event: Event) => {
+    if ((event as KeyboardEvent).defaultPrevented) return
+    // 设置弹窗打开时，键盘只归弹窗；否则空格会在背后翻页
+    if (document.querySelector('.modal-backdrop')) return
+    const target = event.target as HTMLElement | null
+    if (
+      target &&
+      (target.tagName === 'INPUT' ||
+        target.tagName === 'TEXTAREA' ||
+        target.tagName === 'BUTTON' ||
+        target.tagName === 'SELECT' ||
+        target.isContentEditable)
+    ) {
+      return
+    }
     const key = (event as KeyboardEvent).key
-    if (key === 'ArrowLeft') void viewRef.current?.goLeft()
-    else if (key === 'ArrowRight') void viewRef.current?.goRight()
+    if (key === 'Escape') {
+      closeOverlaysRef.current()
+      return
+    }
+    if (key === 'ArrowLeft' || key === 'PageUp' || (key === ' ' && (event as KeyboardEvent).shiftKey)) {
+      event.preventDefault()
+      turnPageRef.current(-1)
+    } else if (key === 'ArrowRight' || key === 'PageDown' || key === ' ') {
+      event.preventDefault()
+      turnPageRef.current(1)
+    } else if (key === 'Home') {
+      event.preventDefault()
+      jumpToRef.current(0)
+    } else if (key === 'End') {
+      event.preventDefault()
+      jumpToRef.current(1)
+    }
   }, [])
 
   // ---- 划词交互：悬停高亮、修饰键、菜单 ----
@@ -218,6 +329,19 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
   const interactionRef = useRef(interaction)
   /** 菜单打开时所在的书页文档：关闭菜单要把原生选区一起清掉 */
   const menuDocRef = useRef<Document | null>(null)
+  /**
+   * 菜单是否打开。iframe 里的事件处理器只在每章加载时建一次，
+   * 直接闭包读 menu 会拿到旧值，所以用 ref 同步一份给事件用。
+   */
+  const menuOpenRef = useRef(false)
+  useEffect(() => {
+    menuOpenRef.current = Boolean(menu)
+  }, [menu])
+
+  /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
+  useEffect(() => {
+    overlayRef.current = showToc || showSettings || Boolean(aiTarget) || Boolean(dictTarget)
+  }, [showToc, showSettings, aiTarget, dictTarget])
 
   useEffect(() => {
     window.api.settings
@@ -308,6 +432,9 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
           const detail = (event as CustomEvent<RelocateDetail>).detail ?? {}
           const frac = typeof detail.fraction === 'number' ? detail.fraction : 0
           setFraction(frac)
+          // 重排/换主题时 foliate 不一定再给出 tocItem，不能把已有章节名清空
+          const chapterLabel = detail.tocItem?.label ? tocLabel(detail.tocItem.label) : ''
+          if (chapterLabel) setChapter(chapterLabel)
           scheduleSave(detail.cfi ?? null, frac)
           // 页码：本章序号 + 本章当前页；全书页数来自后台测量
           pageLocRef.current = {
@@ -529,6 +656,32 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             clearHover()
           })
 
+          // 翻页模式下滚轮 = 上一页 / 下一页。
+          // 触控板会连发很多小事件，累计到阈值再翻；翻完 480ms 内不再响应，避免一滑好几页。
+          let wheelAcc = 0
+          let wheelLockedUntil = 0
+          doc.addEventListener(
+            'wheel',
+            (event) => {
+              const wheel = event as WheelEvent
+              if (wheel.ctrlKey || overlayRef.current) return
+              if (styleRef.current.flow !== 'paginated') return
+              if (Date.now() < wheelLockedUntil) {
+                wheel.preventDefault()
+                return
+              }
+              if (pointerDown || hasNativeSelection()) return
+              wheelAcc += wheel.deltaY
+              if (Math.abs(wheelAcc) < 36) return
+              wheel.preventDefault()
+              const dir = wheelAcc > 0 ? 1 : -1
+              wheelAcc = 0
+              wheelLockedUntil = Date.now() + 480
+              turnPageRef.current(dir)
+            },
+            { passive: false }
+          )
+
           doc.addEventListener('mousedown', (e) => {
             const mouse = e as MouseEvent
             if (mouse.button !== 0) return
@@ -572,6 +725,26 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             const target = mouse.target as Element | null
             // 书内链接照常跳转，不抢它的点击
             if (target?.closest('a[href]')) return
+
+            /*
+             * 触屏改一套规矩：
+             *   1. 已经有菜单或选区时，点正文 = 取消（否则一按就又弹一次菜单）
+             *   2. 左侧一条翻上一页，其余翻下一页（拇指友好）
+             *   3. 不在这里做"点词弹菜单"——手机上那会跟长按选词打架
+             */
+            if (isCoarsePointer()) {
+              if (menuOpenRef.current || hasNativeSelection()) {
+                mouse.preventDefault()
+                clearSelection(doc)
+                setMenu(null)
+                return
+              }
+              const width = doc.documentElement?.clientWidth || doc.body?.clientWidth || 1
+              mouse.preventDefault()
+              turnPageRef.current(mouse.clientX / width < TAP_PREV_ZONE ? -1 : 1)
+              return
+            }
+
             if (!target?.closest(BLOCK_SELECTOR)) return
             const resolved = resolveAt(doc, mouse)
             if (!resolved) {
@@ -603,6 +776,33 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
             }
             openMenuFor(doc, index, resolved, toWindowPoint(doc, mouse))
           })
+
+          /*
+           * ---- 触屏：系统选中文本时不会派发 mouseup ----
+           * iOS 的长按选词、拖手柄扩选全是系统行为，应用只能监听 selectionchange，
+           * 等选区稳定（系统拖手柄时会连发很多次）之后再把自己的菜单弹出来。
+           */
+          if (isCoarsePointer()) {
+            let touchTimer = 0
+            doc.addEventListener('selectionchange', () => {
+              window.clearTimeout(touchTimer)
+              touchTimer = window.setTimeout(() => {
+                const snapshot = snapshotSelection(doc)
+                if (!snapshot) return
+                const resolved = resolveFromSelection(snapshot)
+                if (!resolved) return
+                const rect = snapshot.range.getBoundingClientRect()
+                if (!rect.width && !rect.height) return
+                const frame = doc.defaultView?.frameElement as HTMLElement | null
+                const frameRect = frame?.getBoundingClientRect()
+                // 选区在 iframe 里，坐标要加上 iframe 在窗口中的偏移
+                openMenuFor(doc, index, resolved, {
+                  x: (frameRect?.left ?? 0) + rect.left + rect.width / 2,
+                  y: (frameRect?.top ?? 0) + rect.bottom
+                })
+              }, TOUCH_SELECT_DELAY)
+            })
+          }
         })
 
         setTitle(textOf(view.book.metadata?.title))
@@ -621,7 +821,11 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
         setReady(true)
         void window.api.books.touch(bookId)
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e))
+        if (!cancelled) {
+          setError(e instanceof Error ? e.message : String(e))
+          // 让开书过场尽快退场，把“打不开”的原因直接亮出来
+          onReadyRef.current?.()
+        }
       }
     }
 
@@ -795,19 +999,119 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
     return () => window.removeEventListener('keydown', onKeydown)
   }, [onKeydown])
 
+  /** 结束一次翻页动画：清计时器、解锁、撤掉纸页层 */
+  const releaseTurn = useCallback(() => {
+    if (turnTimerRef.current) {
+      window.clearTimeout(turnTimerRef.current)
+      turnTimerRef.current = null
+    }
+    turningRef.current = false
+    setTurn(null)
+  }, [])
+
+  /**
+   * 翻页动画。
+   *
+   * foliate 的书页在 iframe 里，拿不到“上一页的截图”，所以不做假 3D 卷曲，
+   * 而是做“旧页被推走 → 新页落定”的纸页过场：页面轻微位移/旋转，
+   * 再叠一张带折痕高光的纸。观感上像翻过去一页，而且不会挡阅读。
+   */
+  const turnPage = useCallback(
+    (dir: 1 | -1) => {
+      const view = viewRef.current
+      if (!view) return
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      if (styleRef.current.flow !== 'paginated' || reduced) {
+        void (dir > 0 ? view.goRight() : view.goLeft())
+        return
+      }
+      if (turningRef.current) return
+      turningRef.current = true
+      const id = ++turnSeqRef.current
+      setTurn({ id, dir })
+
+      const host = hostRef.current
+      const out = host?.animate?.(
+        [
+          { transform: 'translateX(0) rotateY(0deg) scale(1)', filter: 'brightness(1)' },
+          {
+            transform: `translateX(${dir * -13}px) rotateY(${dir * -1.1}deg) scale(0.998)`,
+            filter: 'brightness(0.965)'
+          }
+        ],
+        { duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
+      )
+
+      const started = performance.now()
+      const nav = dir > 0 ? view.goRight() : view.goLeft()
+      if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
+      // 兜底：排版异常时别让“正在翻页”的锁一直卡着
+      turnTimerRef.current = window.setTimeout(releaseTurn, 900)
+
+      Promise.resolve(nav)
+        .catch(() => undefined)
+        .then(() => {
+          const wait = Math.max(0, 90 - (performance.now() - started))
+          const timer = window.setTimeout(() => {
+            out?.cancel()
+            host?.animate?.(
+              [
+                {
+                  transform: `translateX(${dir * 17}px) rotateY(${dir * 1.2}deg) scale(0.999)`,
+                  filter: 'brightness(1.03)'
+                },
+                { transform: 'translateX(0) rotateY(0deg) scale(1)', filter: 'brightness(1)' }
+              ],
+              { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+            )
+            if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
+            turnTimerRef.current = window.setTimeout(releaseTurn, 300)
+          }, wait)
+          turnTimersRef.current.push(timer)
+        })
+    },
+    [releaseTurn]
+  )
+
+  useEffect(() => {
+    turnPageRef.current = turnPage
+  }, [turnPage])
+
   const jumpTo = useCallback((fractionValue: number) => {
     setFraction(fractionValue)
     void viewRef.current?.goToFraction(fractionValue)
   }, [])
 
-  const openTocEntry = useCallback((href: string) => {
-    void viewRef.current?.goTo(href)
-    setShowToc(false)
+  useEffect(() => {
+    jumpToRef.current = jumpTo
+  }, [jumpTo])
+
+  /** 目录跳转后给书页一点“落定”的反馈，和翻页区分开 */
+  const playSettle = useCallback(() => {
+    const host = hostRef.current
+    if (!host || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    host.animate(
+      [
+        { opacity: 0.35, transform: 'scale(0.995)' },
+        { opacity: 1, transform: 'scale(1)' }
+      ],
+      { duration: 460, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+    )
   }, [])
 
+  const openTocEntry = useCallback(
+    (href: string) => {
+      void (async () => {
+        await viewRef.current?.goTo(href)
+        setShowToc(false)
+        playSettle()
+      })()
+    },
+    [playSettle]
+  )
+
   const step = (delta: number): void => {
-    if (delta < 0) void viewRef.current?.goLeft()
-    else void viewRef.current?.goRight()
+    turnPageRef.current(delta < 0 ? -1 : 1)
   }
 
   const closeAi = (): void => {
@@ -817,6 +1121,22 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
       highlightViewRef.current = null
     }
   }
+
+  const closeOverlays = useCallback(() => {
+    setMenu(null)
+    setShowToc(false)
+    setShowSettings(false)
+    setAiTarget(null)
+    setDictTarget(null)
+    if (highlightViewRef.current) {
+      clearAllHighlights(highlightViewRef.current)
+      highlightViewRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    closeOverlaysRef.current = closeOverlays
+  }, [closeOverlays])
 
   // ---- 划词菜单的动作 ----
 
@@ -919,41 +1239,54 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
 
   const percent = Math.round(fraction * 100)
   const showPages = style.flow !== 'scrolled'
+  const modifierLabel =
+    interaction.sentenceModifier === 'Control' ? 'Ctrl' : interaction.sentenceModifier
 
   return (
     <div className="reader" data-theme={style.theme}>
       <header className="reader__bar">
-        <button className="btn btn--ghost" onClick={onBack} title="返回书库">
-          ← 书库
+        <button className="btn btn--ghost btn--small reader__back" onClick={onBack} title="返回书库">
+          <Icon name="arrow-left" size={15} />
+          书库
         </button>
-        <span className="reader__title" title={title}>
-          {title || '未命名'}
-        </span>
+        <div className="reader__heading">
+          <span className="reader__title" title={title}>
+            {title || '未命名'}
+          </span>
+          {chapter && (
+            <span className="reader__chapter" title={chapter}>
+              {chapter}
+            </span>
+          )}
+        </div>
         <span className="reader__hint">
-          悬停选词 · 按住{' '}
-          {interaction.sentenceModifier === 'Control' ? 'Ctrl' : interaction.sentenceModifier}{' '}
-          选整句（按住点左键＝直接问 AI）· 点击出菜单
+          悬停选词 · <kbd>{modifierLabel}</kbd> 选整句 · 点击出菜单
         </span>
         <div className="reader__actions">
           <button
-            className={`btn btn--ghost${showToc ? ' is-active' : ''}`}
+            className={`btn btn--ghost btn--small${showToc ? ' is-active' : ''}`}
             onClick={() => {
               setShowToc((v) => !v)
               setShowSettings(false)
             }}
+            title="目录"
           >
+            <Icon name="book" size={14} />
             目录
           </button>
           <button
-            className={`btn btn--ghost${showSettings ? ' is-active' : ''}`}
+            className={`btn btn--ghost btn--small${showSettings ? ' is-active' : ''}`}
             onClick={() => {
               setShowSettings((v) => !v)
               setShowToc(false)
             }}
+            title="排版"
           >
+            <Icon name="settings" size={14} />
             排版
           </button>
-          <button className="btn btn--ghost" onClick={() => setShowAiSettings(true)}>
+          <button className="btn btn--ghost btn--small" onClick={() => setShowAiSettings(true)}>
+            <Icon name="sparkles" size={14} />
             设置
           </button>
         </div>
@@ -962,12 +1295,34 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
       <div className="reader__stage">
         <div className="reader__host" ref={hostRef} />
 
-        {!ready && !error && <div className="reader__overlay">正在打开…</div>}
+        {turn && (
+          <div
+            key={turn.id}
+            className={`reader__turn reader__turn--${turn.dir > 0 ? 'next' : 'prev'}`}
+            aria-hidden="true"
+          >
+            <span className="reader__turn-sheet" />
+          </div>
+        )}
+
+        {!ready && !error && (
+          <div className="reader__overlay reader__overlay--loading">
+            <BrandMark size={58} variant="tile" animated />
+            <p className="reader__overlay-title">正在打开书页</p>
+            <span className="reader__loader" aria-hidden="true">
+              <i />
+            </span>
+          </div>
+        )}
         {error && (
           <div className="reader__overlay reader__overlay--error">
-            <p>这本书打不开</p>
+            <span className="reader__overlay-icon">
+              <Icon name="alert" size={24} />
+            </span>
+            <p className="reader__overlay-title">这本书打不开</p>
             <p className="reader__error-detail">{error}</p>
             <button className="btn" onClick={onBack}>
+              <Icon name="arrow-left" size={14} />
               返回书库
             </button>
           </div>
@@ -976,14 +1331,17 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
         {showToc && (
           <aside className="panel panel--left">
             <div className="panel__header">
-              <span>目录</span>
+              <span className="panel__heading">
+                <Icon name="book" size={14} />
+                目录
+              </span>
               <button className="btn btn--ghost btn--small" onClick={() => setShowToc(false)}>
                 关闭
               </button>
             </div>
             <div className="panel__body">
               {toc.length ? (
-                <TocList items={toc} onJump={openTocEntry} />
+                <TocList items={toc} onJump={openTocEntry} activeLabel={chapter} />
               ) : (
                 <p className="panel__empty">这本书没有目录信息</p>
               )}
@@ -994,7 +1352,10 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
         {showSettings && (
           <aside className="panel panel--right">
             <div className="panel__header">
-              <span>排版</span>
+              <span className="panel__heading">
+                <Icon name="settings" size={14} />
+                排版
+              </span>
               <button className="btn btn--ghost btn--small" onClick={() => setShowSettings(false)}>
                 关闭
               </button>
@@ -1089,7 +1450,7 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
                   {FONTS.map((font) => (
                     <button
                       key={font.key}
-                      className={`btn btn--small${style.fontFamily === font.key ? ' is-active' : ''}`}
+                      className={`btn btn--small font-option font-option--${font.key}${style.fontFamily === font.key ? ' is-active' : ''}`}
                       onClick={() => setStyle((s) => ({ ...s, fontFamily: font.key }))}
                     >
                       {font.label}
@@ -1104,9 +1465,10 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
                   {THEMES.map((theme) => (
                     <button
                       key={theme.key}
-                      className={`btn btn--small${style.theme === theme.key ? ' is-active' : ''}`}
+                      className={`btn btn--small theme-option theme-option--${theme.key}${style.theme === theme.key ? ' is-active' : ''}`}
                       onClick={() => setStyle((s) => ({ ...s, theme: theme.key }))}
                     >
+                      <span className={`theme-option__swatch theme-option__swatch--${theme.key}`} />
                       {theme.label}
                     </button>
                   ))}
@@ -1201,30 +1563,52 @@ export default function Reader({ bookId, initialCfi, onBack }: ReaderProps): Rea
       {toast && <Toast toast={toast} onClose={closeToast} />}
 
       <footer className="reader__foot">
-        <button className="btn btn--ghost btn--small" onClick={() => step(-1)}>
-          ←
+        <button
+          className="btn btn--ghost btn--icon reader__nav"
+          onClick={() => step(-1)}
+          title="上一页（←）"
+          aria-label="上一页"
+        >
+          <Icon name="arrow-left" size={16} />
         </button>
-        <input
-          className="reader__slider"
-          type="range"
-          min={0}
-          max={1}
-          step={0.001}
-          value={fraction}
-          onChange={(e) => jumpTo(Number(e.target.value))}
-          aria-label="阅读进度"
-        />
+        <div className="reader__progress">
+          <input
+            className="reader__slider"
+            type="range"
+            min={0}
+            max={1}
+            step={0.001}
+            value={fraction}
+            style={{ '--fill': `${Math.min(100, Math.max(0, fraction * 100))}%` } as React.CSSProperties}
+            onChange={(e) => jumpTo(Number(e.target.value))}
+            aria-label="阅读进度"
+          />
+        </div>
         {/* 右下角：第几页 / 共几页 + 百分比。
             总页数要等后台逐章排完才准，没算完先只显示当前页，避免给出错的数字。 */}
         {showPages && (
           <span className="reader__pages" aria-label="页码">
-            {pageState.total ? `第 ${pageState.current} / ${pageState.total} 页` : `第 ${pageState.current} 页`}
-            {pageState.measuring && !pageState.total && <em className="reader__pages-tip">计算页数…</em>}
+            第{' '}
+            <b key={pageState.current} className="reader__page-num">
+              {pageState.current}
+            </b>
+            {pageState.total ? ` / ${pageState.total} 页` : ' 页'}
+            {pageState.measuring && !pageState.total && (
+              <em className="reader__pages-tip"> · 计算页数…</em>
+            )}
           </span>
         )}
-        <span className="reader__percent">{percent}%</span>
-        <button className="btn btn--ghost btn--small" onClick={() => step(1)}>
-          →
+        <span className="reader__percent">
+          {percent}
+          <em>%</em>
+        </span>
+        <button
+          className="btn btn--ghost btn--icon reader__nav"
+          onClick={() => step(1)}
+          title="下一页（→）"
+          aria-label="下一页"
+        >
+          <Icon name="arrow-right" size={16} />
         </button>
       </footer>
     </div>

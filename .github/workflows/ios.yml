@@ -1,0 +1,107 @@
+name: iOS 出包
+
+# 只在手动点（Actions → iOS 出包 → Run workflow）或打 ios-* tag 时跑。
+# 为什么不用 on: push：macOS runner 的分钟数按 10 倍计费，免费额度 2000 分钟/月
+# 折算下来只有 200 分钟，一次构建约 8–12 分钟，别让每次提交都吃掉。
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'ios-*'
+
+permissions:
+  contents: read
+
+jobs:
+  unsigned-ipa:
+    name: 编译出未签名 IPA
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: 拉代码（必须带 vendor/foliate-js 子模块）
+        uses: actions/checkout@v4
+        with:
+          # 渲染内核是 submodule，不递归拉就是空目录，构建会以一个莫名其妙的报错挂掉
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: 装 Node
+        uses: actions/setup-node@v4
+        with:
+          # Capacitor 8 的 CLI 要求 Node >= 22，项目 engines 写的 20.19 已经不够了
+          node-version: 22
+          cache: npm
+
+      - name: 装依赖
+        run: npm ci
+
+      - name: 类型检查
+        run: npm run typecheck
+
+      - name: 打包网页（dist-web）
+        run: npm run build:web
+
+      - name: 确认有 CocoaPods
+        run: |
+          set -euo pipefail
+          # runner 镜像通常自带，但换镜像时会悄悄没了，报错信息会很难懂，这里先兜一层
+          command -v pod >/dev/null 2>&1 || brew install cocoapods
+          pod --version
+
+      - name: 同步网页产物进原生工程
+        run: |
+          set -euo pipefail
+          # ios/ 已经提交在仓库里；只有它不存在时才按 CocoaPods 模板生成一份
+          if [ ! -d ios/App/App.xcodeproj ]; then
+            echo "仓库里没有 ios/，重新生成"
+            npx cap add ios --packagemanager CocoaPods
+          fi
+          npx cap sync ios
+
+      - name: 编译（不签名）
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          cd ios/App
+          if [ -d App.xcworkspace ]; then
+            TARGET="-workspace App.xcworkspace"
+            echo "用 CocoaPods 工程构建"
+          else
+            TARGET="-project App.xcodeproj"
+            echo "用 SPM 工程构建"
+          fi
+          xcodebuild $TARGET \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            -quiet \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: 打成 ipa
+        run: |
+          set -euo pipefail
+          APP="ios/App/build/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP" ]; then
+            echo "没找到编译产物：$APP"
+            ls -R ios/App/build/Build/Products || true
+            exit 1
+          fi
+          # 未签名 ipa 的结构就是 Payload/App.app + zip，
+          # AltStore / Sideloadly 会用你的 Apple ID 重新签名后再装进手机
+          rm -rf Payload AYreader-unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry AYreader-unsigned.ipa Payload
+          ls -lh AYreader-unsigned.ipa
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: AYreader-unsigned-ipa
+          path: AYreader-unsigned.ipa
+          retention-days: 14

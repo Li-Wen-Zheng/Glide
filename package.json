@@ -7,21 +7,30 @@
   "license": "MIT",
   "private": true,
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=22.0.0"
   },
   "scripts": {
     "dev": "electron-vite dev",
+    "dev:web": "vite --config vite.config.web.ts",
+    "build:web": "vite build --config vite.config.web.ts",
+    "ios:add": "cap add ios --packagemanager CocoaPods",
+    "ios:sync": "npm run build:web && cap sync ios",
     "start": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "build": "npm run typecheck && electron-vite build",
     "build:dir": "npm run build && electron-builder --win --dir",
     "build:win": "npm run build && electron-builder --win",
     "smoke": "node scripts/e2e-smoke.mjs",
+    "e2e:mobile": "node scripts/e2e-mobile.mjs",
     "smoke:ai": "node scripts/ai-smoke.mjs",
     "smoke:m3": "node scripts/m3-smoke.mjs",
     "smoke:selection": "node scripts/selection-smoke.mjs"
   },
   "dependencies": {
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/ios": "^8.6.3",
+    "@capawesome/capacitor-file-picker": "^8.1.1",
     "js-mdict": "6.0.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
@@ -30,6 +39,7 @@
     "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

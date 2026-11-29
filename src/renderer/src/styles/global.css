@@ -1,15 +1,81 @@
+/**
+ * 设计令牌与全局基座。
+ *
+ * 配色取自应用图标：深墨（ink）/ 米白纸（paper）/ 琥珀（gold），
+ * 再用一点赭石（accent）做“旧书脊”的强调色。
+ * 所有页面只引用这里的变量，不写死色值，换主题才有据可依。
+ */
 :root {
   color-scheme: light;
-  --ink: #1f2328;
-  --ink-soft: #6b7280;
-  --ink-faint: #9ca3af;
-  --paper: #ffffff;
-  --paper-sunken: #f6f7f9;
-  --line: #e5e7eb;
-  --accent: #b4532a;
-  --accent-soft: #fbeee8;
-  --radius: 10px;
-  --shadow-panel: 0 8px 32px rgba(15, 20, 30, 0.14);
+
+  --font-ui: 'Segoe UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', Georgia,
+    'Times New Roman', SimSun, serif;
+  --font-mono: 'Cascadia Code', Consolas, 'SFMono-Regular', monospace;
+
+  /* ---- 墨色 ---- */
+  --ink: #20242e;
+  --ink-soft: #6b655c;
+  --ink-faint: #9a9184;
+  --ink-inverse: #f7f1e4;
+
+  /* ---- 纸张 ---- */
+  --app-bg: #f7f1e6;
+  --paper: #fbf7ef;
+  --paper-raised: #fffdf8;
+  --paper-sunken: #f2eadb;
+  --paper-glass: rgba(255, 252, 245, 0.82);
+
+  /* ---- 线条 ---- */
+  --line: #e6dac6;
+  --line-strong: #d5c3a7;
+  --line-dark: rgba(32, 36, 46, 0.12);
+
+  /* ---- 强调色 ---- */
+  --accent: #a94f2b;
+  --accent-deep: #853a1c;
+  --accent-soft: #f8e7da;
+  --accent-wash: rgba(169, 79, 43, 0.1);
+  --gold: #d9a441;
+  --gold-deep: #a9761f;
+  --gold-soft: #fbefd5;
+  --gold-glow: rgba(217, 164, 65, 0.35);
+  --jade: #3f7a5f;
+  --jade-soft: #e9f2ec;
+  --danger: #a63c2e;
+  --danger-soft: #fae9e5;
+
+  /* ---- 圆角 ---- */
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius: 13px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
+
+  /* ---- 阴影（带一点暖褐色，不要纯黑） ---- */
+  --shadow-xs: 0 1px 2px rgba(71, 51, 28, 0.06);
+  --shadow-sm: 0 1px 2px rgba(71, 51, 28, 0.06), 0 6px 16px -10px rgba(71, 51, 28, 0.28);
+  --shadow: 0 2px 4px rgba(71, 51, 28, 0.05), 0 16px 36px -18px rgba(71, 51, 28, 0.32);
+  --shadow-lg: 0 30px 70px -34px rgba(54, 37, 20, 0.5), 0 4px 12px rgba(54, 37, 20, 0.08);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --shadow-panel: var(--shadow-lg);
+
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur: 240ms;
+  --dur-slow: 480ms;
+
+  /* ---- 安全区 ----
+     iOS 全屏时（刘海、灵动岛、底部 Home 指示条）会盖住内容。
+     viewport 写了 viewport-fit=cover 之后这几个 env() 才有值；
+     桌面端和浏览器预览始终是 0，所以这里留一套 0 兜底。 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 * {
@@ -24,71 +90,213 @@ body,
 }
 
 body {
-  background: var(--paper);
+  background: var(--app-bg);
   color: var(--ink);
-  font-family: 'Segoe UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  overflow: hidden;
   /* 应用外壳不该被整体拖动选中；书页在 iframe 里，不受这条影响 */
   user-select: none;
 }
 
 h1,
 h2,
+h3,
 p {
   margin: 0;
 }
 
-/* ---- 通用按钮 ---- */
-.btn {
-  font: inherit;
-  font-size: 13px;
+button {
+  font-family: inherit;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+::selection {
+  background: rgba(217, 164, 65, 0.38);
   color: var(--ink);
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px 12px;
-  cursor: pointer;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.btn:hover:not(:disabled) {
-  border-color: var(--ink-faint);
+:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
 }
 
-.btn:disabled {
-  opacity: 0.5;
-  cursor: default;
+/* ---- 滚动条：细、暖，不要系统灰 ---- */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
 }
 
-.btn--primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-}
-
-.btn--primary:hover:not(:disabled) {
-  background: #9c4623;
-  border-color: #9c4623;
-}
-
-.btn--ghost {
+::-webkit-scrollbar-track {
   background: transparent;
-  border-color: transparent;
 }
 
-.btn--ghost:hover:not(:disabled) {
-  background: rgba(15, 20, 30, 0.06);
-  border-color: transparent;
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #d9c9b0, #c7b294);
+  border: 3px solid transparent;
+  border-radius: 99px;
+  background-clip: padding-box;
 }
 
-.btn--small {
-  font-size: 12px;
-  padding: 4px 9px;
-  border-radius: 7px;
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #c9b394, #b59a76);
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }
 
-.btn.is-active {
-  background: var(--accent-soft);
-  border-color: transparent;
-  color: var(--accent);
+/* ---- 应用背景：纸面 + 两团很淡的光 ---- */
+.app {
+  position: relative;
+  height: 100%;
+  isolation: isolate;
+}
+
+.app-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 640px at 88% -14%, rgba(217, 164, 65, 0.24), transparent 62%),
+    radial-gradient(880px 560px at -10% 106%, rgba(63, 122, 95, 0.13), transparent 60%),
+    linear-gradient(178deg, #fbf7ef 0%, #f6efe2 54%, #f2e9da 100%);
+}
+
+/* 细密的纸纹，放大才看得出来；不要抢任何内容 */
+.app-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.055;
+  mix-blend-mode: multiply;
+}
+
+/* 右上角一圈很淡的书页弧光：只在纸面边缘留一点层次，不抢内容 */
+.app-bg::after {
+  content: '';
+  position: absolute;
+  right: -24%;
+  top: -30%;
+  width: 70vw;
+  height: 70vw;
+  border-radius: 50%;
+  border: 1px solid rgba(169, 79, 43, 0.06);
+  box-shadow:
+    inset 0 0 0 44px rgba(255, 255, 255, 0.12),
+    inset 0 0 0 45px rgba(169, 79, 43, 0.04),
+    inset 0 0 0 110px rgba(255, 255, 255, 0.08);
+  opacity: 0.32;
+}
+
+/* 路由容器只做透明度过渡：不能有 transform，否则 fixed 定位的菜单会以它为参照 */
+.route {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  /* 手机上把内容让开刘海与 Home 指示条；桌面端这四个值都是 0，不影响现有布局 */
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  animation: route-in 360ms var(--ease-out) both;
+}
+
+/* ---- 通用短动效 ---- */
+@keyframes route-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -180% 0;
+  }
+  to {
+    background-position: 180% 0;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes float-soft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+/* 骨架屏 / 加载中的微光 */
+.shimmer {
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0) 80%
+  );
+  background-size: 220% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* 用户要求减少动效时，一切过渡都收敛为“瞬间完成”，但保留状态变化 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .app-bg::after {
+    display: none;
+  }
 }

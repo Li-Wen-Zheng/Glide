@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { extractDefinition, toPlainText } from '@core/vocab/extract'
+import { Icon } from './Icon'
 
 type Phase = 'preparing' | 'reasoning' | 'streaming' | 'done' | 'error'
 type CollectState = 'idle' | 'saving' | 'saved' | 'duplicate' | 'error'
@@ -163,6 +164,9 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
   return (
     <aside className="ai-panel">
       <header className="ai-panel__header">
+        <span className="ai-panel__glyph" aria-hidden="true">
+          <Icon name="sparkles" size={14} />
+        </span>
         <span className="ai-panel__title">{mode === 'word' ? 'AI 词义' : 'AI 精读'}</span>
         {meta.model && <span className="ai-panel__model">{meta.model}</span>}
         <button className="btn btn--ghost btn--small" onClick={onClose} title="关闭">
@@ -194,15 +198,18 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
           <>
             {(phase === 'preparing' || phase === 'reasoning') && !content && (
               <div className="ai-thinking">
+                <span className="ai-thinking__orb" aria-hidden="true">
+                  <Icon name="sparkles" size={14} />
+                </span>
+                <span className="ai-thinking__label">
+                  {phase === 'reasoning'
+                    ? `模型正在分析${reasoningChars ? `（已生成 ${reasoningChars} 字思考）` : ''}…`
+                    : '正在发送…'}
+                </span>
                 <span className="ai-thinking__dots" aria-hidden="true">
                   <i />
                   <i />
                   <i />
-                </span>
-                <span>
-                  {phase === 'reasoning'
-                    ? `模型正在分析${reasoningChars ? `（已生成 ${reasoningChars} 字思考）` : ''}…`
-                    : '正在发送…'}
                 </span>
               </div>
             )}

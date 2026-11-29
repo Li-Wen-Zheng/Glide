@@ -2,8 +2,28 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AYreader</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>AYreader · 本地阅读</title>
+    <style>
+      /* 首屏底色：第一次启动用开屏的深墨，重载时直接用纸色，避免闪白/闪黑 */
+      html,
+      body {
+        background: #171310;
+      }
+      html.booted,
+      html.booted body {
+        background: #f7f1e6;
+      }
+    </style>
+    <script>
+      try {
+        if (sessionStorage.getItem('ayreader.booted')) {
+          document.documentElement.classList.add('booted')
+        }
+      } catch (error) {
+        /* 拿不到 sessionStorage 就按首次启动处理 */
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -3,6 +3,12 @@
  * 这里定义主进程、预加载、渲染进程共用的类型契约。
  */
 
+/** 从系统文件选择器拿到的一份文件 */
+export interface PickedFile {
+  name: string
+  bytes: Uint8Array
+}
+
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的全部能力。 */
 export interface AppApi {
   app: {
@@ -13,6 +19,13 @@ export interface AppApi {
     list(): Promise<Book[]>
     /** 接收文件字节而非路径：拖拽、文件选择、将来的 iOS 都走同一条路 */
     import(name: string, bytes: Uint8Array): Promise<ImportResult>
+    /**
+     * 只能由原生壳提供的系统文件选择器（iOS 的「文件」App）。
+     *
+     * 浏览器里没有这个方法——iOS 上的 <input type="file"> 只给相册和受限类型，
+     * 选不到 EPUB，所以导入按钮要先看这个方法在不在，不在才退回 input。
+     */
+    pick?(): Promise<PickedFile[]>
     read(id: string): Promise<Uint8Array>
     getCover(id: string): Promise<CoverBytes | null>
     saveMeta(id: string, meta: BookMeta, cover: CoverBytes | null): Promise<void>
