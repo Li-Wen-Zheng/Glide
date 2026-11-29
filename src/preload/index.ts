@@ -29,6 +29,8 @@ const api: AppApi = {
       ipcRenderer.invoke('settings:save-reader-style', style, bookId ?? null),
     getInteraction: () => ipcRenderer.invoke('settings:get-interaction'),
     saveInteraction: (settings) => ipcRenderer.invoke('settings:save-interaction', settings),
+    getAppearance: () => ipcRenderer.invoke('settings:get-appearance'),
+    saveAppearance: (settings) => ipcRenderer.invoke('settings:save-appearance', settings),
     getPageMap: (bookId) => ipcRenderer.invoke('settings:get-page-map', bookId),
     savePageMap: (bookId, map) => ipcRenderer.invoke('settings:save-page-map', bookId, map)
   },

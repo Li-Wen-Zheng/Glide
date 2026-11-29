@@ -1,6 +1,7 @@
 import { app, ipcMain } from 'electron'
 import { readFileSync, unlinkSync } from 'node:fs'
 import type {
+  AppearanceSettings,
   BookMeta,
   BookPageMap,
   CoverBytes,
@@ -11,7 +12,12 @@ import type {
   ReaderStyle,
   SelectionModifier
 } from '@core/types'
-import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_INTERACTION,
+  DEFAULT_READER_STYLE,
+  normalizeAppearance
+} from '@core/types'
 import * as booksRepo from '../db/repositories/books'
 import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
@@ -23,6 +29,7 @@ import { registerReaderIpc } from './reader'
 
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
+const APPEARANCE_KEY = 'appearance'
 /** 全书页数缓存的 key 前缀；一本书只留一份，换排版/窗口尺寸会被覆盖 */
 const PAGE_MAP_PREFIX = 'page_map:'
 
@@ -173,6 +180,22 @@ export function registerIpc(): void {
   ipcMain.handle('settings:save-interaction', (_e, input: InteractionSettings) => {
     const clean = sanitizeInteraction(input)
     settingsRepo.writeSetting(INTERACTION_KEY, JSON.stringify(clean))
+    return clean
+  })
+
+  ipcMain.handle('settings:get-appearance', () => {
+    const raw = settingsRepo.readSetting(APPEARANCE_KEY)
+    if (!raw) return DEFAULT_APPEARANCE
+    try {
+      return normalizeAppearance(JSON.parse(raw))
+    } catch {
+      return DEFAULT_APPEARANCE
+    }
+  })
+
+  ipcMain.handle('settings:save-appearance', (_e, input: AppearanceSettings) => {
+    const clean = normalizeAppearance(input)
+    settingsRepo.writeSetting(APPEARANCE_KEY, JSON.stringify(clean))
     return clean
   })
 

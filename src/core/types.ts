@@ -46,6 +46,9 @@ export interface AppApi {
     saveReaderStyle(style: ReaderStyle, bookId?: string | null): Promise<void>
     getInteraction(): Promise<InteractionSettings>
     saveInteraction(settings: InteractionSettings): Promise<InteractionSettings>
+    /** 全局界面外观：目前只有开书/合书过场样式（一个样式同时决定开与合） */
+    getAppearance(): Promise<AppearanceSettings>
+    saveAppearance(settings: AppearanceSettings): Promise<AppearanceSettings>
     /** 全书页数缓存：key 对不上（换了排版/窗口大小）就当没有 */
     getPageMap(bookId: string): Promise<BookPageMap | null>
     savePageMap(bookId: string, map: BookPageMap): Promise<void>
@@ -164,6 +167,57 @@ export const DEFAULT_READER_STYLE: ReaderStyle = {
   justify: true,
   flow: 'paginated',
   pageTurn: 'instant'
+}
+
+// ---------------------------------------------------------------- 界面外观
+
+/**
+ * 开书 / 合书过场样式。一套样式同时决定开与合：**合书是开书的倒放**
+ * （由 reverseClose/buildOpen 实现），所以设置里只需要选一次。
+ *
+ * 唯一的例外是 paper：它沿用 M9 调好的那条独立合书编舞，不倒放关键帧
+ * （纸页落位、封面合上、书脊阴影这些细节倒放会露出替身痕迹）。
+ *
+ * 当前注册：paper（默认纸页）、ink（墨染）。后续新样式往这里加 id，并在
+ * renderer/lib/book-motion.ts 补注册项。注册表在 renderer/lib/book-motion.ts；
+ * 这里只维护"有哪些样式"这一份顺序清单（顺序 = 设置页卡片顺序，第一项是默认样式）。
+ */
+export const BOOK_MOTIONS = ['paper', 'ink', 'dive'] as const
+
+export type BookMotion = (typeof BOOK_MOTIONS)[number]
+
+/** 界面外观设置：目前只有一个字段——开合过场样式 */
+export interface AppearanceSettings {
+  motion: BookMotion
+}
+
+export const DEFAULT_APPEARANCE: AppearanceSettings = {
+  motion: 'paper'
+}
+
+export function isBookMotion(value: unknown): value is BookMotion {
+  return typeof value === 'string' && (BOOK_MOTIONS as readonly string[]).includes(value)
+}
+
+/**
+ * 兼容三个版本的外观数据，越新越优先：
+ *   1. 当前 `{ motion }`
+ *   2. 上一版开合分开 `{ openMotion, closeMotion }`——取 openMotion；缺失时再用 closeMotion
+ *   3. 更早开合共用一个值 `{ bookMotion }`
+ * 非法 / 已下线的样式（gate、feather、未知值）一律回落到默认纸页，不需要 DB 迁移。
+ */
+export function normalizeAppearance(input: unknown): AppearanceSettings {
+  const raw = (input ?? {}) as {
+    motion?: unknown
+    openMotion?: unknown
+    closeMotion?: unknown
+    bookMotion?: unknown
+  }
+  const candidates = [raw.motion, raw.openMotion, raw.closeMotion, raw.bookMotion]
+  for (const candidate of candidates) {
+    if (isBookMotion(candidate)) return { motion: candidate }
+  }
+  return { ...DEFAULT_APPEARANCE }
 }
 
 // ---------------------------------------------------------------- AI

@@ -14,7 +14,12 @@ import type {
   ReadingProgress,
   ReaderStyle
 } from '@core/types'
-import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
+import {
+  DEFAULT_APPEARANCE,
+  DEFAULT_INTERACTION,
+  DEFAULT_READER_STYLE,
+  normalizeAppearance
+} from '@core/types'
 import { buildMessagesFor } from '@core/ai/prompt'
 import { streamChat } from '@core/ai/stream'
 import { deleteBookFiles, readBookBytes, readCover, saveBookBytes, saveCover } from './book-files'
@@ -44,6 +49,7 @@ const LS = {
   progress: 'ayreader.web.progress',
   style: 'ayreader.web.style',
   interaction: 'ayreader.web.interaction',
+  appearance: 'ayreader.web.appearance',
   pageMaps: 'ayreader.web.page-maps',
   ai: 'ayreader.web.ai',
   seeded: 'ayreader.web.seeded',
@@ -447,6 +453,15 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       saveInteraction: async (settings) => {
         writeJson(LS.interaction, settings)
         return settings
+      },
+      // 存储里可能是任何历史版本（{motion} / {openMotion,closeMotion} / {bookMotion}），
+      // 统一交给 normalizeAppearance 迁移
+      getAppearance: async () =>
+        normalizeAppearance(readJson<unknown>(LS.appearance, DEFAULT_APPEARANCE)),
+      saveAppearance: async (settings) => {
+        const clean = normalizeAppearance(settings)
+        writeJson(LS.appearance, clean)
+        return clean
       },
       getPageMap: async (bookId) => readJson<Record<string, BookPageMap>>(LS.pageMaps, {})[bookId] ?? null,
       savePageMap: async (bookId, map) => {

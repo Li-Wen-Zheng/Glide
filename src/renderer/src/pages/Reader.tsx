@@ -62,6 +62,14 @@ interface ReaderProps {
   deferOpenMs?: number
   /** 开书过场即将揭幕时触发阅读页的轻弹落位 */
   entering?: boolean
+  /** 已经被合书过场接管（Reader 还在 is-leaving 槽位里等舞台盖住） */
+  leaving?: boolean
+  /**
+   * 返回时要不要自己做 95ms 微缩淡出（`reader--leaving`）。
+   * paper 为 true：它的 readerCoverMs=95 就是按这个淡出调的；
+   * 新样式为 false：阅读页保持可见，等合书舞台一点点盖住后由 onCovered 卸载。
+   */
+  fadeOnBack?: boolean
   onBack: (theme?: ReaderTheme) => void
   /** 第一页真正排好之后回调：开书过场靠它决定何时退场 */
   onReady?: () => void
@@ -238,6 +246,8 @@ export default function Reader({
   bookId,
   deferOpenMs = 0,
   entering = false,
+  leaving = false,
+  fadeOnBack = true,
   onBack,
   onReady,
   onTheme
@@ -256,7 +266,6 @@ export default function Reader({
   const [fraction, setFraction] = useState(0)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [leaving, setLeaving] = useState(false)
   const [showToc, setShowToc] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
@@ -283,7 +292,7 @@ export default function Reader({
   const snapshotTimerRef = useRef<number | null>(null)
   const snapshotRequestRef = useRef(0)
   const snapshotSchedulerRef = useRef<() => void>(() => {})
-  /** 关闭书籍时的短淡出；合书层会立刻压上来，不需要先让阅读页消失 */
+  /** 返回只走一次：短淡出由 App 按合书样式的 fadeOnBack 决定，这里只防重复点击 */
   const leavingRef = useRef(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
@@ -343,11 +352,14 @@ export default function Reader({
   }, [])
   const closeToast = useCallback(() => setToast(null), [])
 
-  /** 返回书库：阅读页立刻微缩淡出，合书层同帧接管并直接收拢回书架，零空等 */
+  /**
+   * 返回书库：把主题交给 App 去开合书层。
+   * 阅读页要不要淡出由 App 按当前合书样式的 fadeOnBack 决定（paper 淡、新样式保持
+   * 可见到被盖住），所以这里不再自己 setState；leavingRef 只负责防重复点击。
+   */
   const requestBack = useCallback(() => {
     if (leavingRef.current) return
     leavingRef.current = true
-    setLeaving(true)
     onBack(styleRef.current.theme)
   }, [onBack])
 
@@ -426,8 +438,9 @@ export default function Reader({
 
   /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
   useEffect(() => {
-    overlayRef.current = showToc || showSettings || Boolean(aiTarget) || Boolean(menu)
-  }, [showToc, showSettings, aiTarget, menu])
+    overlayRef.current =
+      showToc || showSettings || showAiSettings || Boolean(aiTarget) || Boolean(menu)
+  }, [showToc, showSettings, showAiSettings, aiTarget, menu])
 
   useEffect(() => {
     window.api.settings
@@ -1791,7 +1804,9 @@ export default function Reader({
 
   return (
     <div
-      className={`reader${entering ? ' reader--entering' : ''}${leaving ? ' reader--leaving' : ''}`}
+      className={`reader${entering ? ' reader--entering' : ''}${
+        leaving && fadeOnBack ? ' reader--leaving' : ''
+      }`}
       data-theme={style.theme}
     >
       <header className="reader__bar">
@@ -2154,6 +2169,8 @@ export default function Reader({
 
       {showAiSettings && (
         <SettingsDialog
+          initialTab="model"
+          theme={style.theme}
           onClose={() => {
             setShowAiSettings(false)
             refreshInteraction()

@@ -1,507 +1,333 @@
 /**
- * 开书 / 合书过场的同一条时间线。
+ * 开书 / 合书样式的注册表。
  *
- * 为什么两段过场写在一个文件里：它们本来就是同一组关键帧的正反播放——开书是
- * 「书卡 → 正中 → 掀封 → 纸页铺满」，合书是「纸页铺满 → 合封 → 正中 → 书卡」。
- * 分成两套写，迟早会有一边改了、另一边忘了（这就是这一版之前的真实状况）。
+ * 一套样式同时决定开与合：**合书默认是开书的倒放**。只有 paper 是例外——
+ * 它沿用 M9 调好的独立合书编舞（playClose），因为纸页落位/封面合上这些细节
+ * 倒放关键帧会露出替身痕迹。
  *
- * 只用 transform / opacity，全部走 WAAPI：关键帧要和屏幕尺寸对齐，
- * CSS 里算不出「书卡中心到视口中心」这类量；交给 JS 算一次、每帧只做合成，
- * 才不会在飞行途中掉帧。动画级的 easing 一律 linear，缓动写在每个关键帧上，
- * 否则整条时间轴会被整体拉伸，关键帧的时间点就对不上了。
+ * 每套样式自带：
+ *   - Stage：这套样式的舞台 DOM（根壳 + 自己的图层）；
+ *   - Poster：设置页里的静态海报（不播放时压住卡片）；
+ *   - playOpen：开书时间线，只播到 filledAt 的满屏不透明帧并停住；
+ *   - playClose（paper 专用）：自己的合书编舞；
+ *   - buildOpen + reverseClose（新样式）：创建开书动画并暂停，BookClosing 用它们
+ *     逐条 seek 到末帧、playbackRate=-1 倒放回合上的书卡；
+ *   - playReveal（可选）：阅读器就绪后怎么揭幕，缺省由调用方淡掉整个舞台。
+ *
+ * 当前注册了 paper（M9 默认纸页，合书用自己的独立编舞）、ink（墨染）与 dive（穿页）——
+ * 后两套的合书都是开书时间线的倒放。paper 的编排在 book-motion-paper.ts，关键帧与
+ * 时间数字一个字都不能动；这里的适配函数只负责"从 root 读元素"这一层，让调用方不再
+ * 关心 StageElements 是不是 paper 专用。
  */
 
+import type { ComponentType } from 'react'
+import type { BookMotion } from '@core/types'
+import { BOOK_MOTIONS } from '@core/types'
 import type { BookGeometry } from './book-stage'
+import {
+  play,
+  readStageElements,
+  type MotionPosterProps,
+  type MotionStageProps
+} from './book-motion-shared'
+import { PAPER_CLOSE, PAPER_OPEN, playPaperClose, playPaperOpen } from './book-motion-paper'
+import {
+  INK_OPEN_FILLED_AT,
+  INK_OPEN_TOTAL,
+  INK_REVEAL_FOR,
+  buildInkOpen,
+  inkSceneFromGeometry
+} from './book-motion-ink-runtime'
+import {
+  DIVE_OPEN_FILLED_AT,
+  DIVE_OPEN_TOTAL,
+  DIVE_REVEAL_FOR,
+  buildDiveOpen,
+  diveSceneFromGeometry
+} from './book-motion-dive-runtime'
+import BookFigure from '../components/BookFigure'
+import BookStage from '../components/BookStage'
+import BookCoverPoster from '../components/BookCoverPoster'
+import BookStageInk from '../components/BookStageInk'
+import BookStageDive from '../components/BookStageDive'
 
-/** iOS 的默认「推进/缩放」曲线：起步快、尾巴长，落位时几乎感觉不到减速 */
-const EASE_IOS = 'cubic-bezier(0.32, 0.72, 0, 1)'
-/** 起跳：先冲出去一点，收得干净 */
-const EASE_LIFT = 'cubic-bezier(0.22, 1.1, 0.36, 1)'
-/** 落地/掀封末尾的回弹 */
-const EASE_SETTLE = 'cubic-bezier(0.3, 1.4, 0.5, 1)'
-/** 纸页扑面而来 */
-const EASE_FILL = 'cubic-bezier(0.4, 0, 0.2, 1)'
-
-export const OPEN_TIMING = {
-  /** 整段入场（书卡 → 正中 → 掀封 → 铺满）的总时长 */
-  total: 600,
-  /** 纸页正好盖住屏幕的时刻：这一刻切路由，幕布后面不会有空档 */
-  filledAt: 600,
-  /** 阅读器就绪后，纸页揭幕的时长 */
-  revealFor: 200
+export interface OpenTiming {
+  total: number
+  /** 正好盖住屏幕的时刻：这一刻切路由 */
+  filledAt: number
+  /** 阅读器就绪后揭幕的时长 */
+  revealFor: number
 }
 
-export const CLOSE_TIMING = {
-  /** 从满屏收回到书卡的总时长 */
-  total: 620,
-  /** 书正好落在书卡上的时刻：这一刻替身整个撤掉，换回真实书卡 */
-  landedAt: 558,
-  /** 目标书卡量不到时改为原地淡出 */
-  lostFor: 280
+export interface CloseTiming {
+  total: number
+  /** 书正好落在书卡上的时刻：这一刻撤掉替身 */
+  landedAt: number
+  /** 舞台已经盖住阅读器、可以卸载 Reader 的时刻 */
+  readerCoverMs: number
 }
 
-export interface StageElements {
-  root: HTMLElement
-  scrim: HTMLElement
-  book: HTMLElement
-  lift: HTMLElement
-  tint: HTMLElement
-  figure: HTMLElement
-  page: HTMLElement
-  face: HTMLElement
-  cover: HTMLElement
-  cast: HTMLElement
-  edges: HTMLElement
-  shine: HTMLElement
-  spine: HTMLElement
+export interface MotionText {
+  tagline: string
+  description: string
+  durationLabel: string
 }
 
-const pick = <T extends Element>(root: ParentNode, selector: string): T | null =>
-  root.querySelector<T>(selector)
+/** 量不到书卡（搜索过滤/滚出视野）时，倒放合书最后一段淡出的时长 */
+const REVERSE_HANDOFF_FADE_MS = 140
+
+export interface BookMotionSpec {
+  id: BookMotion
+  name: string
+  /** 一套样式只有一份文案：开与合是同一个动作的正反放 */
+  text: MotionText
+  open: OpenTiming
+  close: CloseTiming
+  /** 这套样式的舞台：根节点 + 自有图层。新样式自己实现一个（可复用 StageFrame） */
+  Stage: ComponentType<MotionStageProps>
+  /** 设置页的静态海报：不播放时卡片里那本"书" */
+  Poster: ComponentType<MotionPosterProps>
+  /**
+   * 合书时阅读页要不要自己做 95ms 的微缩淡出。
+   * paper 的时间线是照着这个淡出调的；新样式的合书从淡入舞台开始（阅读页
+   * 保持可见到被盖住），设 false，由 BookClosing 的 onCovered 驱动 Reader 卸载。
+   */
+  fadeReaderOnBack: boolean
+  /** true = 合书是 open 的倒放（新样式）；paper 不设，走自己的 playClose */
+  reverseClose?: boolean
+  /**
+   * 倒放样式的开书动画工厂：创建并立即 pause，不播放。
+   * 动画的 end 必须等于 open.filledAt（满屏不透明帧），BookClosing 从那里倒放。
+   */
+  buildOpen?: (root: HTMLElement, g: BookGeometry) => Animation[]
+  /** 从舞台根节点取元素并播放入场；读不到元素或不支持 WAAPI 时返回空数组 */
+  playOpen: (root: HTMLElement, g: BookGeometry) => Animation[]
+  /** paper 专用的合书编舞；倒放样式不实现（用 buildOpen + reverseClose） */
+  playClose?: (root: HTMLElement, g: BookGeometry, handoff?: boolean) => Animation[]
+  /** 可选：阅读器就绪后的揭幕方式；缺省由 BookOpening 淡掉整个舞台根 */
+  playReveal?: (root: HTMLElement, duration: number) => Animation[]
+}
 
 /**
- * 从舞台根节点上取齐所有要动的元素。
- * 用 data-stage 而不是 class：class 是给人看的样式钩子，改样式时容易被顺手删掉。
+ * 倒放样式的合书时间派生：
+ *   - 先用 revealFor 把舞台淡入、盖住阅读页（readerCoverMs）；
+ *   - 再把 open 的 filledAt 段倒着放完；
+ *   - 末帧正好是书卡那一帧，所以 landedAt = total。
+ * 新样式在注册表里这样写：`close: reverseCloseTiming(OPEN)`。
  */
-export function readStageElements(root: HTMLElement): StageElements | null {
-  const scrim = pick<HTMLElement>(root, '[data-stage="scrim"]')
-  const book = pick<HTMLElement>(root, '[data-stage="book"]')
-  const lift = pick<HTMLElement>(root, '[data-stage="lift"]')
-  const tint = pick<HTMLElement>(root, '[data-stage="tint"]')
-  const figure = pick<HTMLElement>(root, '.book-figure')
-  const page = pick<HTMLElement>(root, '.book-figure__page')
-  const face = pick<HTMLElement>(root, '.book-figure__face')
-  const cover = pick<HTMLElement>(root, '.book-figure__cover')
-  const cast = pick<HTMLElement>(root, '.book-figure__cast')
-  const edges = pick<HTMLElement>(root, '.book-figure__edges')
-  const shine = pick<HTMLElement>(root, '.book-figure__shine')
-  const spine = pick<HTMLElement>(root, '.book-figure__spine')
-  if (
-    !scrim ||
-    !book ||
-    !lift ||
-    !tint ||
-    !figure ||
-    !page ||
-    !face ||
-    !cover ||
-    !cast ||
-    !edges ||
-    !shine ||
-    !spine
-  ) {
-    return null
-  }
-  return { root, scrim, book, lift, tint, figure, page, face, cover, cast, edges, shine, spine }
-}
-
-/** 浏览器不支持 WAAPI（老 WebView）时返回 null，调用方走瞬时降级 */
-function play(
-  el: Element | null,
-  frames: Keyframe[],
-  duration: number
-): Animation | null {
-  if (!el || typeof el.animate !== 'function') return null
-  return el.animate(frames, { duration, easing: 'linear', fill: 'both' })
+export function reverseCloseTiming(open: OpenTiming): CloseTiming {
+  const total = open.revealFor + open.filledAt
+  return { total, readerCoverMs: open.revealFor, landedAt: total }
 }
 
 /**
- * 位置一律取整到整像素：位移是合成层上的 transform，小数位移会让整层被重采样
- * （书在落位时变糊）。书卡的小数位由 --book-shift-* 用布局位移补，
- * 两者合起来才是「替身正好压在书卡画出来的那一像素上」。
- */
-const px = (value: number): string => `${Math.round(value)}px`
-const sc = (value: number): string => value.toFixed(4)
-
-/**
- * 入场：书卡起跳 → 飞到正中 → 掀开封面 → 纸页铺满全屏。
+ * 倒放样式的合书：把 buildOpen 创建好的动画全部 seek 到各自末帧（满屏那一帧），
+ * 舞台先淡入 revealFor 盖住阅读页，然后每条动画 playbackRate=-1 倒放回书卡。
  *
- * 关键的一步在最后四成：书页（也就是整本书的正面）等比放大到把屏幕盖住，
- * 同时「摊开偏移」从 50% 收回 0，于是封面被推向画面左边、页面正好落成整屏。
- * 这样看到的不是「一块纸在放大」，而是「这本书的这页摊开成了屏幕」。
- */
-export function playOpenStage(els: StageElements, g: BookGeometry): Animation[] {
-  const { offsetX: ox, offsetY: oy, centerScale: cs, fillScale: fs } = g
-  const T = OPEN_TIMING.total
-  const anims: (Animation | null)[] = []
-
-  anims.push(
-    play(
-      els.book,
-      [
-        {
-          offset: 0,
-          easing: 'ease-out',
-          transform: `translate(${px(ox)}, ${px(oy)}) scale(1)`
-        },
-        {
-          offset: 0.08,
-          easing: EASE_IOS,
-          transform: `translate(${px(ox)}, ${px(oy - 7)}) scale(1.04)`
-        },
-        {
-          offset: 0.4,
-          easing: EASE_IOS,
-          transform: `translate(${px(ox * 0.42)}, ${px(oy * 0.42 - 9)}) scale(${sc(1 + (cs - 1) * 0.86)})`
-        },
-        {
-          offset: 0.55,
-          easing: 'ease-out',
-          transform: `translate(0px, 0px) scale(${sc(cs * 1.016)})`
-        },
-        {
-          offset: 0.6,
-          easing: EASE_FILL,
-          transform: `translate(0px, 0px) scale(${sc(cs)})`
-        },
-        { offset: 1, transform: `translate(0px, 0px) scale(${sc(fs)})` }
-      ],
-      T
-    )
-  )
-
-  // 起跳时书本微微后仰，给「被拿起来」一点重量感
-  anims.push(
-    play(
-      els.lift,
-      [
-        { offset: 0, easing: EASE_IOS, transform: 'rotate(0deg) rotateX(0deg)' },
-        { offset: 0.12, easing: EASE_IOS, transform: 'rotate(-1.1deg) rotateX(7deg)' },
-        { offset: 0.42, transform: 'rotate(0deg) rotateX(0deg)' },
-        { offset: 1, transform: 'rotate(0deg) rotateX(0deg)' }
-      ],
-      T
-    )
-  )
-
-  // 摊开偏移：封面掀开时书脊滑到画面正中，页面铺满时再收回正中
-  anims.push(
-    play(
-      els.figure,
-      [
-        { offset: 0, transform: 'translateX(0%)' },
-        { offset: 0.25, easing: EASE_IOS, transform: 'translateX(0%)' },
-        { offset: 0.6, easing: EASE_IOS, transform: 'translateX(50%)' },
-        { offset: 1, transform: 'translateX(0%)' }
-      ],
-      T
-    )
-  )
-
-  // 封面：绕书脊掀到 171°，末尾再回弹收正。
-  // 关键帧必须显式写到 offset: 1——WAAPI 缺省会用「底层的值」补齐最后一段，
-  // 于是封面会在铺满那 200ms 里自己转回 0°，整本书的脸盖在屏幕上。
-  anims.push(
-    play(
-      els.cover,
-      [
-        { offset: 0, transform: 'rotateY(0deg)' },
-        { offset: 0.25, easing: EASE_IOS, transform: 'rotateY(0deg)' },
-        { offset: 0.4, easing: EASE_IOS, transform: 'rotateY(-92deg)' },
-        { offset: 0.55, easing: EASE_SETTLE, transform: 'rotateY(-178deg)' },
-        { offset: 0.6, transform: 'rotateY(-171deg)' },
-        { offset: 1, transform: 'rotateY(-171deg)' }
-      ],
-      T
-    )
-  )
-
-  // 封面投在内页上的影子：跟着掀开的进度来，别一上来就黑的
-  anims.push(
-    play(
-      els.cast,
-      [
-        { offset: 0, opacity: 0 },
-        { offset: 0.3, easing: 'ease', opacity: 0 },
-        { offset: 0.5, easing: 'ease', opacity: 1 },
-        { offset: 0.72, easing: 'ease', opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 合着时的书口厚度：掀开后就没有了
-  anims.push(
-    play(
-      els.edges,
-      [
-        { offset: 0, opacity: 1 },
-        { offset: 0.14, easing: 'ease', opacity: 1 },
-        { offset: 0.3, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 内页上的书名/横线：铺满之前先化掉，否则会被拉成一张糊纸
-  anims.push(
-    play(
-      els.face,
-      [
-        { offset: 0, opacity: 1 },
-        { offset: 0.62, easing: 'ease', opacity: 1 },
-        { offset: 0.84, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 书架压淡成纸色：书飞起来之后，背后不该还有一排书卡在抢注意力
-  anims.push(
-    play(
-      els.scrim,
-      [
-        { offset: 0, easing: 'ease-out', opacity: 0 },
-        { offset: 0.45, easing: 'ease-out', opacity: 0.96 },
-        { offset: 1, opacity: 0.99 }
-      ],
-      T
-    )
-  )
-
-  // 铺满的最后一段把整屏压成阅读主题的纸色：夜间主题揭幕时不会闪一下白
-  anims.push(
-    play(
-      els.tint,
-      [
-        { offset: 0, opacity: 0 },
-        { offset: 0.86, easing: 'ease-in', opacity: 0 },
-        { offset: 1, opacity: 1 }
-      ],
-      T
-    )
-  )
-
-  return anims.filter((anim): anim is Animation => Boolean(anim))
-}
-
-/**
- * 合书：阅读页化进纸里 → 书在正中合上 → 飞回书卡。
+ * handoff=false（量不到目标书卡）时，最后 140ms 把舞台淡掉——没有真卡片能接住，
+ * 不能假装飞回一个不存在的目标。
  *
- * 与开书共用同一组几何（正中尺寸、书卡位移、封面角度），但**从正中那一帧起播**：
- * 阅读页本身已经是一整屏，再让一块空白纸从满屏缩回来只会多出两百毫秒的空白，
- * 所以合书直接把「摊开的书在正中」淡进幕布里，再倒着放完开书的后半段。
- *
- * `handoff`：目标书卡量得到时（默认）用「落位当帧撤掉替身」收尾——书卡本来就在原位
- * （而且整段飞行都看得见），替身落到书卡上的那一刻直接消失，换成下面那张真卡片；
- * 量不到书卡时才退化成原地淡出，因为没有东西能接住替身。
+ * 返回的 Animation[] 交给调用方统一 cancel（cleanup / StrictMode 双跑安全）；
+ * 淡入结束后的倒放启动挂在 Animation.finished 上，取消时 promise 会 reject，这里吞掉。
  */
-export function playCloseStage(
-  els: StageElements,
+export function playReverseClose(
+  root: HTMLElement,
   g: BookGeometry,
+  spec: BookMotionSpec,
   handoff = true
 ): Animation[] {
-  const { offsetX: ox, offsetY: oy, centerScale: cs } = g
-  const T = CLOSE_TIMING.total
-  const land = CLOSE_TIMING.landedAt / T
-  const anims: (Animation | null)[] = []
+  const build = spec.buildOpen
+  if (!spec.reverseClose || !build) return []
 
-  // 书从比正中略大一点的位置落定（像刚从屏幕里退出来），接着飞回书卡
-  anims.push(
-    play(
-      els.book,
-      [
-        {
-          offset: 0,
-          easing: 'ease-out',
-          opacity: 0,
-          transform: `translate(0px, 0px) scale(${sc(cs * 1.16)})`
-        },
-        {
-          offset: 0.2,
-          easing: EASE_IOS,
-          opacity: 1,
-          transform: `translate(0px, 0px) scale(${sc(cs)})`
-        },
-        {
-          offset: 0.5,
-          opacity: 1,
-          transform: `translate(0px, 0px) scale(${sc(cs)})`
-        },
-        {
-          offset: land,
-          // 落位当帧直接撤掉替身：steps(1, jump-start) 的第一跳就发生在区间起点，
-          // 于是透明度在落位那一刻直接跳到 0。这里不能淡出——替身和真实书卡是两次
-          // 独立渲染（封面纹理、书脊阴影、进度徽章都不一样），交叉溶解会让整张封面
-          // 出现重影/闪一下，这正是「合书最后闪一下」的来源。
-          easing: handoff ? 'steps(1, jump-start)' : 'linear',
-          opacity: 1,
-          transform: `translate(${px(ox)}, ${px(oy)}) scale(1)`
-        },
-        {
-          offset: 1,
-          opacity: 0,
-          transform: `translate(${px(ox)}, ${px(oy)}) scale(1)`
-        }
-      ],
-      T
-    )
-  )
+  const { revealFor } = spec.open
+  const total = spec.close.total
+  const openAnims = build(root, g)
+  if (!openAnims.length) return []
+  const anims: Animation[] = [...openAnims]
 
-  // 飞回书架时书再抬一次，落位时压平
-  anims.push(
-    play(
-      els.lift,
-      [
-        { offset: 0, transform: 'rotate(0deg) rotateX(0deg)' },
-        { offset: 0.52, easing: EASE_IOS, transform: 'rotate(0deg) rotateX(0deg)' },
-        { offset: 0.7, easing: EASE_IOS, transform: 'rotate(-1deg) rotateX(6deg)' },
-        { offset: 0.92, transform: 'rotate(0deg) rotateX(0deg)' },
-        { offset: 1, transform: 'rotate(0deg) rotateX(0deg)' }
-      ],
-      T
-    )
-  )
-
-  // 摊开偏移：合封时书脊回到画面正中（和开书第 0.25→0.6 段正好反向）
-  anims.push(
-    play(
-      els.figure,
-      [
-        { offset: 0, transform: 'translateX(50%)' },
-        { offset: 0.2, transform: 'translateX(50%)' },
-        { offset: 0.5, easing: EASE_IOS, transform: 'translateX(0%)' },
-        { offset: 1, transform: 'translateX(0%)' }
-      ],
-      T
-    )
-  )
-
-  anims.push(
-    play(
-      els.cover,
-      [
-        { offset: 0, transform: 'rotateY(-171deg)' },
-        { offset: 0.22, easing: EASE_IOS, transform: 'rotateY(-171deg)' },
-        { offset: 0.36, easing: EASE_IOS, transform: 'rotateY(-86deg)' },
-        { offset: 0.47, easing: 'ease-out', transform: 'rotateY(-4deg)' },
-        { offset: 0.52, transform: 'rotateY(0deg)' },
-        { offset: 1, transform: 'rotateY(0deg)' }
-      ],
-      T
-    )
-  )
-
-  // 封面压回内页时投下的影子跟着收掉
-  anims.push(
-    play(
-      els.cast,
-      [
-        { offset: 0, opacity: 1 },
-        { offset: 0.22, opacity: 1 },
-        { offset: 0.36, easing: 'ease', opacity: 0.5 },
-        { offset: 0.52, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 合上之后书口厚度才出现
-  anims.push(
-    play(
-      els.edges,
-      [
-        { offset: 0, opacity: 0 },
-        { offset: 0.3, easing: 'ease', opacity: 0 },
-        { offset: 0.46, opacity: 1 },
-        { offset: 1, opacity: 1 }
-      ],
-      T
-    )
-  )
-
-  // 内页内容整段都在：合书时看到的就是摊开的那一页，不需要再淡入
-  anims.push(
-    play(
-      els.face,
-      [
-        { offset: 0, opacity: 0.35 },
-        { offset: 0.18, opacity: 1 },
-        { offset: 1, opacity: 1 }
-      ],
-      T
-    )
-  )
-
-  // 落位前把封面上的「立体光」收掉：书脊阴影和斜向反光是替身自己的装饰，
-  // 真实书卡上没有。留着它们，替身撤掉的那一刻左边四分之一会突然变亮——
-  // 和 1px 错位一样，这一下也是「合书最后闪一下」的一部分。
-  anims.push(
-    play(
-      els.shine,
-      [
-        { offset: 0, opacity: 0.85 },
-        { offset: 0.62, opacity: 0.85 },
-        { offset: land, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  anims.push(
-    play(
-      els.spine,
-      [
-        { offset: 0, opacity: 1 },
-        { offset: 0.62, opacity: 1 },
-        { offset: land, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 纸幕先把阅读页接走；飞到一半时书架重新浮出来，书落位时它已经在原位等着了
-  anims.push(
-    play(
-      els.scrim,
-      [
-        { offset: 0, easing: 'ease-out', opacity: 0 },
-        { offset: 0.2, easing: 'ease', opacity: 0.96 },
-        { offset: 0.56, easing: 'ease', opacity: 0.96 },
-        { offset: 0.94, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  // 合书不需要纸色对齐层：书本身就是纸，再压一层反而会把书盖掉
-  anims.push(
-    play(
-      els.tint,
-      [
-        { offset: 0, opacity: 0 },
-        { offset: 1, opacity: 0 }
-      ],
-      T
-    )
-  )
-
-  return anims.filter((anim): anim is Animation => Boolean(anim))
-}
-
-/** 入场末尾把整块幕布淡掉，露出已经就绪的阅读页 */
-export function revealStage(els: StageElements, duration: number): Animation | null {
-  return play(els.root, [{ opacity: 1 }, { offset: 1, opacity: 0 }], duration)
-}
-
-/** 就地收起（量不到书卡）或减少动效分支用 */
-export function fadeStage(els: StageElements, duration: number): Animation | null {
-  return play(els.root, [{ opacity: 1 }, { offset: 1, opacity: 0 }], duration)
-}
-
-export function cancelAll(anims: Animation[]): void {
-  for (const anim of anims) {
+  // buildOpen 约定"创建后立即 pause"；这里统一 seek 到各自末帧，兼容实现差异
+  for (const anim of openAnims) {
     try {
-      anim.cancel()
+      anim.pause()
+      const timing = anim.effect?.getTiming()
+      const durationRaw = timing?.duration
+      const delayRaw = timing?.delay
+      const duration =
+        typeof durationRaw === 'number' && Number.isFinite(durationRaw) ? durationRaw : null
+      const delay = typeof delayRaw === 'number' && Number.isFinite(delayRaw) ? delayRaw : 0
+      if (duration !== null) anim.currentTime = delay + duration
     } catch {
-      // 已经结束/已取消的动画再 cancel 会抛，这里不需要处理
+      // 实现没给出标准 Animation（老 WebView）：保持现状，不挡整段过场
     }
   }
+
+  // 第一段：舞台从透明淡入，结束时屏幕已经被"满屏那一帧"盖住
+  root.style.opacity = '0'
+  const fadeIn = play(root, [{ opacity: 0 }, { offset: 1, opacity: 1 }], revealFor)
+  if (fadeIn) anims.push(fadeIn)
+
+  const startReverse = (): void => {
+    for (const anim of openAnims) {
+      try {
+        anim.playbackRate = -1
+        anim.play()
+      } catch {
+        // 已被取消/结束：cleanup 场景，忽略
+      }
+    }
+  }
+  if (fadeIn) void fadeIn.finished.then(startReverse).catch(() => {})
+
+  if (!handoff) {
+    const fadeFor = Math.min(REVERSE_HANDOFF_FADE_MS, Math.max(0, total - revealFor))
+    const fadeOut = root.animate(
+      [{ opacity: 1 }, { offset: 1, opacity: 0 }],
+      {
+        duration: fadeFor,
+        delay: Math.max(0, total - fadeFor),
+        easing: 'linear',
+        // 只做前向填充：delay 期间不能盖掉上面的淡入动画
+        fill: 'forwards'
+      }
+    )
+    anims.push(fadeOut)
+  }
+
+  return anims
 }
+
+/** paper 适配：舞台元素仍然由 readStageElements 从 paper 的 DOM 上取 */
+function paperPlayOpen(root: HTMLElement, g: BookGeometry): Animation[] {
+  const els = readStageElements(root)
+  return els ? playPaperOpen(els, g) : []
+}
+
+function paperPlayClose(root: HTMLElement, g: BookGeometry, handoff = true): Animation[] {
+  const els = readStageElements(root)
+  return els ? playPaperClose(els, g, handoff) : []
+}
+
+/* ---------------- ink（墨染）：开合共用同一条 OPEN 时间线，合书倒放 ---------------- */
+
+/** runtime 的入场时间线只到 filledAt；揭幕由 BookOpening 统一淡舞台 */
+const INK_OPEN: OpenTiming = {
+  total: INK_OPEN_TOTAL,
+  filledAt: INK_OPEN_FILLED_AT,
+  revealFor: INK_REVEAL_FOR
+}
+
+/**
+ * 开书：把 buildInkOpen 拿到的动画正放。
+ * 刻意用「build + play」而不是 runtime 另给一个 play 函数——保证开书和倒放合书
+ * 永远是同一份关键帧、同一条 620ms 时间轴。
+ */
+function inkPlayOpen(root: HTMLElement, g: BookGeometry): Animation[] {
+  const anims = buildInkOpen(root, inkSceneFromGeometry(g))
+  for (const anim of anims) {
+    try {
+      anim.play()
+    } catch {
+      // 已取消/不支持：保留其余动画，别让整段过场不动
+    }
+  }
+  return anims
+}
+
+/**
+ * 合书用：只创建并暂停，交给 playReverseClose 统一 seek 到末帧再倒放。
+ * coverSrc/title 由 BookStageInk 挂载时 ensure 缓存，runtime 的 mergeScene 会保留。
+ */
+function inkBuildOpen(root: HTMLElement, g: BookGeometry): Animation[] {
+  return buildInkOpen(root, inkSceneFromGeometry(g))
+}
+
+/* ---------------- dive（穿页）：开合共用同一条 OPEN 时间线，合书倒放 ---------------- */
+
+/** runtime 的入场时间线只到 filledAt（560ms，满屏不透明纸面）；揭幕由 BookOpening 统一淡舞台 */
+const DIVE_OPEN: OpenTiming = {
+  total: DIVE_OPEN_TOTAL,
+  filledAt: DIVE_OPEN_FILLED_AT,
+  revealFor: DIVE_REVEAL_FOR
+}
+
+/** 开书：把 buildDiveOpen 拿到的时间线正放（与合书倒放共用同一份关键帧） */
+function divePlayOpen(root: HTMLElement, g: BookGeometry): Animation[] {
+  const anims = buildDiveOpen(root, diveSceneFromGeometry(g))
+  for (const anim of anims) {
+    try {
+      anim.play()
+    } catch {
+      // 已取消/不支持：保留其余动画，别让整段过场不动
+    }
+  }
+  return anims
+}
+
+/** 合书用：只创建并暂停，交给 playReverseClose 统一 seek 到末帧再倒放 */
+function diveBuildOpen(root: HTMLElement, g: BookGeometry): Animation[] {
+  return buildDiveOpen(root, diveSceneFromGeometry(g))
+}
+
+export const BOOK_MOTION_SPECS: Record<BookMotion, BookMotionSpec> = {
+  paper: {
+    id: 'paper',
+    name: '纸页',
+    text: {
+      tagline: '书页摊开成屏幕',
+      description:
+        '书卡飞起，封面掀开，纸页自己铺满全屏；合书沿同一条时间线收拢回书架。克制、干净，默认节奏。',
+      durationLabel: '约 0.6 秒'
+    },
+    open: PAPER_OPEN,
+    close: PAPER_CLOSE,
+    Stage: BookStage,
+    Poster: BookFigure,
+    fadeReaderOnBack: true,
+    playOpen: paperPlayOpen,
+    playClose: paperPlayClose
+  },
+  ink: {
+    id: 'ink',
+    name: '墨染',
+    text: {
+      tagline: '墨从书里洇出来',
+      description:
+        '书卡上的墨一层层洇开、吞掉书架，清水追着墨洗完露出一张新纸，纸后已经是阅读页；合书倒放：纸重新被墨吃回去、收墨落回书卡。',
+      durationLabel: '约 0.8 秒'
+    },
+    open: INK_OPEN,
+    close: reverseCloseTiming(INK_OPEN),
+    Stage: BookStageInk,
+    Poster: BookCoverPoster,
+    fadeReaderOnBack: false,
+    reverseClose: true,
+    buildOpen: inkBuildOpen,
+    playOpen: inkPlayOpen
+  },
+  dive: {
+    id: 'dive',
+    name: '穿页',
+    text: {
+      tagline: '镜头穿过封面进入书页',
+      description:
+        '书卡像一扇门：镜头加速推进、穿过封面，纸页从画面外接住整屏；合书倒放：从书页里退出来，镜头拉回书架，封面落回原位。',
+      durationLabel: '约 0.8 秒'
+    },
+    open: DIVE_OPEN,
+    close: reverseCloseTiming(DIVE_OPEN),
+    Stage: BookStageDive,
+    Poster: BookCoverPoster,
+    fadeReaderOnBack: false,
+    reverseClose: true,
+    buildOpen: diveBuildOpen,
+    playOpen: divePlayOpen
+  }
+}
+
+export const BOOK_MOTION_ORDER: readonly BookMotion[] = BOOK_MOTIONS
+
+export function getBookMotionSpec(id: BookMotion | null | undefined): BookMotionSpec {
+  return (id && BOOK_MOTION_SPECS[id]) || BOOK_MOTION_SPECS.paper
+}
+
+export type { MotionPosterProps, MotionStageProps }

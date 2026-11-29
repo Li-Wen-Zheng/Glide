@@ -1,14 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
-import type { Book, ReaderTheme } from '@core/types'
-import BookStage from './BookStage'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Book, BookMotion, ReaderTheme } from '@core/types'
 import { bookGeometry } from '../lib/book-stage'
-import {
-  OPEN_TIMING,
-  cancelAll,
-  playOpenStage,
-  readStageElements,
-  revealStage
-} from '../lib/book-motion'
+import { getBookMotionSpec } from '../lib/book-motion'
+import { cancelAll, fadeRoot } from '../lib/book-motion-shared'
 
 export interface BookOpenOrigin {
   left: number
@@ -21,6 +15,8 @@ export interface BookOpenOrigin {
 interface BookOpeningProps {
   book: Book
   origin: BookOpenOrigin
+  /** 打开时选中的开合样式；在挂载时冻结，避免动画途中被设置页换掉 */
+  motion: BookMotion
   /** 阅读器是否已经渲染出第一页；没有就绪时留在满屏纸幕上等它 */
   ready: boolean
   /** 书本身的阅读主题：纸张展开过程中平滑对齐它，揭幕时不闪色 */
@@ -39,20 +35,26 @@ const REDUCED_COVER_AT = 40
 const REDUCED_REVEAL_MS = 80
 
 /**
- * 开书过场：点中一本书之后，一口气从书架卡片位置弹起、飞到正中掀开封面，
- * 再由这页纸自己摊开铺满全屏。整段是一条连续的 iOS 弹簧曲线，中间没有分段停顿。
+ * 开书过场：点中一本书之后，从书架卡片位置开始播当前样式的入场时间线
+ * （paper 是"弹起、飞到正中掀开封面、纸页铺满全屏"），铺满后切到阅读器。
  *
- * 时间线在 lib/book-motion.ts，合书是它的反放——两段共用一个舞台，改一边就是改两边。
+ * 时间线不属于本组件：由 lib/book-motion.ts 注册表里当前样式的 playOpen 提供。
+ * 本组件只负责几何、定时器、reduced 降级与揭幕——这些对每套样式都一样。
  */
 function BookOpening({
   book,
   origin,
+  motion,
   ready,
   targetTheme = 'light',
   onCovered,
   onRevealing,
   onDone
 }: BookOpeningProps): React.JSX.Element {
+  // 挂载时冻结样式：书已经在飞的时候设置页不可能打开，但冻结能保证
+  // 舞台 DOM 和正在跑的时间线永远属于同一套样式。
+  const [activeMotion] = useState(motion)
+  const spec = useMemo(() => getBookMotionSpec(activeMotion), [activeMotion])
   const reduced = useMemo(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
     []
@@ -75,15 +77,18 @@ function BookOpening({
     if (leavingRef.current) return
     leavingRef.current = true
     onRevealingRef.current?.()
-    const duration = reduced ? REDUCED_REVEAL_MS : OPEN_TIMING.revealFor
+    const duration = reduced ? REDUCED_REVEAL_MS : spec.open.revealFor
     const root = rootRef.current
-    const els = root ? readStageElements(root) : null
-    if (els) revealStage(els, duration)
+    if (root) {
+      // 样式没实现自己的揭幕时，退回"整块舞台淡出"（paper 就是这条路径）
+      const reveal = spec.playReveal?.(root, duration) ?? []
+      if (!reveal.length) fadeRoot(root, duration)
+    }
     // 揭幕用定时器收尾：动画被节流 / 取消时也不会把舞台卡在屏幕上
     timersRef.current.push(
       window.setTimeout(() => onDoneRef.current(), duration + 48)
     )
-  }, [reduced])
+  }, [reduced, spec])
 
   const cover = useCallback(() => {
     if (filledRef.current) return
@@ -118,12 +123,11 @@ function BookOpening({
     root.style.setProperty('--book-shift-x', `${geometry.shiftX}px`)
     root.style.setProperty('--book-shift-y', `${geometry.shiftY}px`)
 
-    const els = readStageElements(root)
     // 减少动效时舞台走纯 CSS 分支（纸色直接铺满），不需要 WAAPI 时间线
-    if (els && !reduced) animsRef.current = playOpenStage(els, geometry)
+    if (!reduced) animsRef.current = spec.playOpen(root, geometry)
 
     timersRef.current.push(
-      window.setTimeout(cover, reduced ? REDUCED_COVER_AT : OPEN_TIMING.filledAt)
+      window.setTimeout(cover, reduced ? REDUCED_COVER_AT : spec.open.filledAt)
     )
 
     return () => {
@@ -136,21 +140,30 @@ function BookOpening({
       filledRef.current = false
       leavingRef.current = false
     }
-  }, [origin, cover, reduced])
+  }, [origin, cover, reduced, spec])
 
   useEffect(() => {
     if (ready && filledRef.current) leave()
   }, [ready, leave])
 
+  const Stage = spec.Stage
+
   return (
-    <BookStage
+    <Stage
       title={book.title}
       author={book.author}
       coverSrc={origin.coverSrc}
       theme={targetTheme}
+      motion={spec.id}
+      phase="open"
       label={`正在打开《${book.title}》`}
       rootRef={rootRef}
       reduced={reduced}
+      timing={{
+        total: spec.open.total,
+        filledAt: spec.open.filledAt,
+        revealFor: spec.open.revealFor
+      }}
       onPointerDown={() => {
         // 阅读器已经就绪、只是还在等铺满时，点一下可以提前揭幕
         if (readyRef.current && filledRef.current) leave()

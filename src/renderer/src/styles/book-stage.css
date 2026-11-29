@@ -1,10 +1,12 @@
 /* ==========================================================================
-   开书 / 合书过场：同一个舞台，反着播
+   开书 / 合书过场舞台
 
-   舞台里只有三层：压淡的背景（scrim）、一本会飞的书（book/lift）、
-   以及最后用来把纸色对齐阅读主题的整屏色层（tint）。
-   位移、缩放、掀封全部由 lib/book-motion.ts 用 WAAPI 驱动，
-   这里只管"东西长什么样、叠在哪"——两段过场因此不会各写一套样式。
+   - 根壳（.book-stage / 主题纸色 / scrim / tint / 试看 / 减少动效）是所有样式共用的；
+   - paper：一本 BookFigure 飞起来、封面掀开、纸页铺满（M9，默认样式）
+
+   位移、缩放、翻转全部由 lib/book-motion*.ts 用 WAAPI 驱动，
+   这里只管"东西长什么样、叠在哪"。新样式的图层写在各自样式的文件里，
+   不要动本文件里 paper 的段。
    ========================================================================== */
 
 .book-stage {
@@ -49,8 +51,8 @@
     var(--stage-paper);
 }
 
-/* ---------------- 书 ---------------- */
-/* 宽高就是书卡矩形；所有"飞起来"的动作都是这个盒子上的 transform */
+/* ---------------- 书卡容器 ---------------- */
+/* 宽高就是书卡矩形；纸页样式在这里飞 */
 .book-stage__book {
   position: absolute;
   z-index: 1;
@@ -64,7 +66,7 @@
   margin-top: calc(var(--bh, 255px) / -2 + var(--book-shift-y, 0px));
   transform-origin: 50% 50%;
   will-change: transform, opacity;
-  /* 给起跳时的后仰一个透视，别让书像一张贴纸 */
+  /* 给起跳/翻页一个透视，别让书像一张贴纸 */
   perspective: 1600px;
   perspective-origin: 50% 42%;
 }
@@ -95,6 +97,15 @@
   opacity: 0;
   pointer-events: none;
   will-change: opacity;
+}
+
+/* ---------------- 设置页试看：同一个舞台，绝对定位塞进卡片 ---------------- */
+.book-stage--preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
 }
 
 /* ---------------- 减少动效 ---------------- */

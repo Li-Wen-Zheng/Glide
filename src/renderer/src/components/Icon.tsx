@@ -9,6 +9,8 @@ export type IconName =
   | 'book'
   | 'library'
   | 'settings'
+  | 'appearance'
+  | 'play'
   | 'upload'
   | 'search'
   | 'close'
@@ -53,6 +55,15 @@ const PATHS: Record<IconName, React.JSX.Element> = {
       <circle cx="17" cy="17" r="2" />
     </>
   ),
+  appearance: (
+    <>
+      <rect x="3.4" y="4.4" width="17.2" height="15.2" rx="2.6" />
+      <path d="M9.2 4.7v14.6" />
+      <path d="M12.6 9.1h5" />
+      <path d="M12.6 12.3h5" />
+    </>
+  ),
+  play: <path d="m9.2 6.6 8 5.4-8 5.4z" />,
   upload: (
     <>
       <path d="M12 16.2V3.8" />

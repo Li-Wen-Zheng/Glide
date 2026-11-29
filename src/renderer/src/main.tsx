@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import { installApi } from './platform'
 import { installDebugLog } from './platform/debug-log'
+import { hydrateAppearance } from './lib/appearance'
 import './styles/global.css'
 import './styles/ui.css'
 
@@ -28,6 +29,8 @@ async function boot(): Promise<void> {
     // 否则用户看到的只是一个空白窗口
     console.error('初始化 AppApi 失败', error)
   }
+  // 外观很小但"第一次开书"就用到：等它读完再挂载，避免先播默认纸页再换样式
+  await hydrateAppearance()
   root.render(
     <React.StrictMode>
       <App />
