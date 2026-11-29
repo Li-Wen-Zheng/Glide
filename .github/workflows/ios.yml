@@ -35,6 +35,10 @@ jobs:
 
       - name: 装依赖
         run: npm ci
+        env:
+          # 这一步只要网页产物和类型检查，用不上 Electron 的运行时。
+          # 不跳过的话会额外下载约 100MB 的 macOS Electron 压缩包。
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
       - name: 类型检查
         run: npm run typecheck
@@ -71,6 +75,11 @@ jobs:
             TARGET="-project App.xcodeproj"
             echo "用 SPM 工程构建"
           fi
+          # scheme 是 Xcode 图形界面首次打开工程时才生成的，仓库里没有就得靠
+          # 提交到 xcshareddata 的那份。真找不到时这里先把可用 scheme 打出来，
+          # 否则报错只有一句 scheme not found，看不出到底有啥。
+          echo "--- 当前可用的 scheme ---"
+          xcodebuild $TARGET -list || true
           xcodebuild $TARGET \
             -scheme App \
             -configuration Release \
