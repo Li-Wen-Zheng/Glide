@@ -76,8 +76,10 @@
 }
 
 .brand-mark--animated .brand-mark__halo {
-  opacity: 1;
-  animation: mark-halo 14s linear infinite;
+  opacity: 0;
+  animation:
+    mark-halo-in 520ms ease 260ms forwards,
+    mark-halo 16s linear 260ms infinite;
 }
 
 .brand-mark--animated .brand-mark__page {
@@ -86,57 +88,101 @@
 }
 
 .brand-mark--animated .brand-mark__page--left {
-  transform-origin: 92% 88%;
-  animation: mark-page-left 820ms var(--ease-out) 120ms both;
+  transform-origin: 94% 88%;
+  animation: mark-page-left 620ms cubic-bezier(0.22, 1, 0.36, 1) 110ms both;
 }
 
 .brand-mark--animated .brand-mark__page--right {
-  transform-origin: 8% 88%;
-  animation: mark-page-right 820ms var(--ease-out) 180ms both;
+  transform-origin: 6% 88%;
+  animation: mark-page-right 620ms cubic-bezier(0.22, 1, 0.36, 1) 160ms both;
 }
 
 .brand-mark--animated .brand-mark__spine {
   stroke-dasharray: 28;
   stroke-dashoffset: 28;
-  animation: mark-draw 700ms var(--ease-out) 600ms forwards;
+  animation: mark-draw 480ms cubic-bezier(0.22, 1, 0.36, 1) 60ms forwards;
 }
 
 .brand-mark--animated .brand-mark__sun {
+  opacity: 0;
   transform-box: fill-box;
   transform-origin: center;
-  animation: mark-sun 2.8s ease-in-out 900ms infinite;
+  animation:
+    mark-sun-in 420ms cubic-bezier(0.22, 1.25, 0.36, 1) 260ms forwards,
+    mark-sun 2.8s ease-in-out 720ms infinite;
 }
 
 .brand-mark--animated .brand-mark__rule {
   opacity: 0;
-  animation: fade-in 500ms ease 900ms forwards;
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  animation: mark-rule-draw 420ms ease 360ms forwards;
+}
+
+@keyframes mark-halo-in {
+  to {
+    opacity: 0.9;
+  }
 }
 
 @keyframes mark-page-left {
-  from {
+  0% {
     opacity: 0;
-    transform: scaleX(0.06) translateY(3px);
+    transform: scaleX(0.08) rotate(8deg) translateY(3px);
   }
-  to {
+  65% {
     opacity: 1;
-    transform: scaleX(1) translateY(0);
+    transform: scaleX(1.03) rotate(-1deg) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) rotate(0deg) translateY(0);
   }
 }
 
 @keyframes mark-page-right {
-  from {
+  0% {
     opacity: 0;
-    transform: scaleX(0.06) translateY(3px);
+    transform: scaleX(0.08) rotate(-8deg) translateY(3px);
   }
-  to {
+  65% {
     opacity: 1;
-    transform: scaleX(1) translateY(0);
+    transform: scaleX(1.03) rotate(1deg) translateY(0);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1) rotate(0deg) translateY(0);
   }
 }
 
 @keyframes mark-draw {
   to {
     stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mark-rule-draw {
+  0% {
+    opacity: 0;
+    stroke-dashoffset: 14;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes mark-sun-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.45);
+  }
+  to {
+    opacity: 0.92;
+    transform: translateY(0) scale(1);
   }
 }
 

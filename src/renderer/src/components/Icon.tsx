@@ -8,11 +8,8 @@ import type { SVGProps } from 'react'
 export type IconName =
   | 'book'
   | 'library'
-  | 'bookmark'
-  | 'review'
   | 'settings'
   | 'upload'
-  | 'download'
   | 'search'
   | 'close'
   | 'trash'
@@ -27,9 +24,6 @@ export type IconName =
   | 'plus'
   | 'info'
   | 'alert'
-  | 'quote'
-  | 'clock'
-  | 'pen'
 
 const PATHS: Record<IconName, React.JSX.Element> = {
   book: (
@@ -44,18 +38,6 @@ const PATHS: Record<IconName, React.JSX.Element> = {
       <path d="M4 4.5h4v15H4z" />
       <path d="M10 4.5h4v15h-4z" />
       <path d="m16.2 6.4 3.9-1 2.4 14.2-3.9 1z" />
-    </>
-  ),
-  bookmark: (
-    <>
-      <path d="M7 3.8A1.8 1.8 0 0 1 8.8 2h6.4A1.8 1.8 0 0 1 17 3.8V21l-5-3.6L7 21z" />
-      <path d="M9.6 6.6h4.8" />
-    </>
-  ),
-  review: (
-    <>
-      <path d="M20.2 11.2A8.2 8.2 0 1 0 18 17" />
-      <path d="M20.5 4.6v6.8h-6.8" />
     </>
   ),
   settings: (
@@ -75,13 +57,6 @@ const PATHS: Record<IconName, React.JSX.Element> = {
     <>
       <path d="M12 16.2V3.8" />
       <path d="m7.2 8.4 4.8-4.8 4.8 4.8" />
-      <path d="M4 16.4v2.4A1.4 1.4 0 0 0 5.4 20.2h13.2a1.4 1.4 0 0 0 1.4-1.4v-2.4" />
-    </>
-  ),
-  download: (
-    <>
-      <path d="M12 3.8v12.4" />
-      <path d="m7.2 11.4 4.8 4.8 4.8-4.8" />
       <path d="M4 16.4v2.4A1.4 1.4 0 0 0 5.4 20.2h13.2a1.4 1.4 0 0 0 1.4-1.4v-2.4" />
     </>
   ),
@@ -167,24 +142,6 @@ const PATHS: Record<IconName, React.JSX.Element> = {
       <path d="M12 3.6 21 20H3z" />
       <path d="M12 9.6v4.8" />
       <path d="M12 17.4h.01" />
-    </>
-  ),
-  quote: (
-    <>
-      <path d="M9.2 5.6C6 7 4.4 9.4 4.4 12.8c0 2.6 1.5 4.2 3.6 4.2 1.9 0 3.2-1.3 3.2-3.1 0-1.7-1.2-3-2.8-3-.4 0-.7.1-1 .2.4-1.7 1.5-3 3.2-3.9z" />
-      <path d="M19.6 5.6C16.4 7 14.8 9.4 14.8 12.8c0 2.6 1.5 4.2 3.6 4.2 1.9 0 3.2-1.3 3.2-3.1 0-1.7-1.2-3-2.8-3-.4 0-.7.1-1 .2.4-1.7 1.5-3 3.2-3.9z" />
-    </>
-  ),
-  clock: (
-    <>
-      <circle cx="12" cy="12" r="8.6" />
-      <path d="M12 7.4V12l3.2 2" />
-    </>
-  ),
-  pen: (
-    <>
-      <path d="M4 20.2c.8-4.6 2-7.6 4.4-10L17.2 4a2 2 0 0 1 2.8 2.8l-6.2 6.2c-2.4 2.4-5.4 3.6-9.8 4.4z" />
-      <path d="m14.6 6.8 2.6 2.6" />
     </>
   )
 }

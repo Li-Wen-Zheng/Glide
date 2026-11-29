@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type {
   AiConfig,
   AiTestResult,
-  DictInfo,
-  DictProgress,
+  EudicInfo,
   InteractionSettings,
   SelectionModifier
 } from '@core/types'
@@ -25,12 +24,6 @@ const MODIFIERS: Array<{ key: SelectionModifier; label: string }> = [
   { key: 'Control', label: 'Ctrl' }
 ]
 
-const STAGE_LABEL: Record<DictProgress['stage'], string> = {
-  copying: '正在复制词典文件（约 336MB）',
-  opening: '正在校验词典',
-  done: '安装完成'
-}
-
 export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps): React.JSX.Element {
   /** 桌面/手机/浏览器：决定文案怎么写、哪些选项该藏起来 */
   const shell = getShell()
@@ -46,11 +39,8 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   const [result, setResult] = useState<AiTestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
-  const [onlineDict, setOnlineDict] = useState(true)
-  const [dictInfo, setDictInfo] = useState<DictInfo | null>(null)
-  const [dictProgress, setDictProgress] = useState<DictProgress | null>(null)
-  const [installing, setInstalling] = useState(false)
-  const [dictError, setDictError] = useState<string | null>(null)
+  const [eudic, setEudic] = useState<EudicInfo | null>(null)
+  const [detectingEudic, setDetectingEudic] = useState(false)
   const [logs, setLogs] = useState<LogEntry[]>(() => getLogs())
   const [copiedLogs, setCopiedLogs] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -100,12 +90,11 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
   useEffect(() => {
     void (async () => {
       try {
-        const [config, dir, interactionSettings, dict, online] = await Promise.all([
+        const [config, dir, interactionSettings, eudicInfo] = await Promise.all([
           window.api.ai.getConfig(),
           window.api.app.getDataDir(),
           window.api.settings.getInteraction(),
-          window.api.dict.getInfo(),
-          window.api.settings.getOnlineDict()
+          window.api.eudic.detect().catch(() => null)
         ])
         setBaseUrl(config.baseUrl)
         setModel(config.model)
@@ -113,8 +102,7 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
         setHasKey(config.hasKey)
         setDataDir(dir)
         setInteraction(interactionSettings)
-        setDictInfo(dict)
-        setOnlineDict(online)
+        setEudic(eudicInfo)
       } catch (e) {
         setError(String(e))
       } finally {
@@ -135,30 +123,20 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
     }
   }
 
-  /** 联网查词开关同样即点即存 */
-  const changeOnlineDict = async (enabled: boolean): Promise<void> => {
-    setOnlineDict(enabled)
+  /**
+   * 重新探测欧路词典。
+   * 主进程的 eudic:detect 支持 force；传 true 让「重新检测」在 preload 转发参数后
+   * 真正绕过缓存（目前 preload 不转发时等价于普通探测）。
+   */
+  const redetectEudic = async (): Promise<void> => {
+    setDetectingEudic(true)
     try {
-      const saved = await window.api.settings.saveOnlineDict(enabled)
-      setOnlineDict(saved)
+      const detect = window.api.eudic.detect as (force?: boolean) => Promise<EudicInfo>
+      setEudic(await detect(true))
     } catch {
-      // 同上，失败保留本地状态
-    }
-  }
-
-  const installDict = async (): Promise<void> => {
-    setInstalling(true)
-    setDictError(null)
-    setDictProgress(null)
-    const unsubscribe = window.api.dict.onProgress(setDictProgress)
-    try {
-      const info = await window.api.dict.install()
-      setDictInfo(info)
-    } catch (e) {
-      setDictError(e instanceof Error ? e.message : String(e))
+      setEudic({ found: false, exePath: null, protocol: false, source: null })
     } finally {
-      unsubscribe()
-      setInstalling(false)
+      setDetectingEudic(false)
     }
   }
 
@@ -212,7 +190,7 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
         <header className="modal__header">
           <h2 id="settings-title">
             <Icon name="settings" size={16} />
-            设置 · AI 服务
+            设置
           </h2>
           <button className="btn btn--ghost btn--small" onClick={requestClose}>
             关闭
@@ -322,62 +300,43 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
                   </span>
                 </div>
               )}
-              <div className="field field--row">
-                <input
-                  type="checkbox"
-                  checked={onlineDict}
-                  onChange={(e) => void changeOnlineDict(e.target.checked)}
-                />
-                <span>
-                  联网查词
-                  <span className="field__hint field__hint--inline">
-                    （本地词典查不到时，用 Wiktionary 再查一次；只把这一个词发出去，不发书里的内容）
-                  </span>
-                </span>
-              </div>
             </div>
 
-            {/* 本地 MDX 词典依赖 Node 的文件系统，手机和浏览器里都没有：
-                与其给一个点了没反应的按钮，不如整段不出现 */}
-            {shell === 'electron' && (
-              <div className="settings-section">
-                <h3 className="settings-section__title">
-                  <Icon name="dict" size={13} />
-                  本地词典
-                </h3>
-                {dictInfo?.installed ? (
-                  <p className="settings-dict__status">
-                    已安装 · 词条文件 {Math.round(dictInfo.entryBytes / 1048576)} MB
-                    {dictInfo.sourcePath ? `（来源：${dictInfo.sourcePath}）` : ''}
-                  </p>
-                ) : (
-                  <p className="settings-dict__status">
-                    未安装。会把下面目录里的 .mdx/.mdd 复制到应用数据目录，之后不依赖源目录。
-                  </p>
-                )}
-                {dictInfo?.sourcePath && <p className="settings-dict__path">{dictInfo.sourcePath}</p>}
-
-                {installing && dictProgress && (
-                  <div className="settings-dict__progress">
-                    <div className="settings-dict__bar">
-                      <span style={{ width: `${dictProgress.percent}%` }} />
-                    </div>
-                    <span className="field__hint">{STAGE_LABEL[dictProgress.stage]}…</span>
+            <div className="settings-section">
+              <h3 className="settings-section__title">
+                <Icon name="dict" size={13} />
+                欧路词典
+              </h3>
+              {shell === 'electron' ? (
+                <>
+                  {eudic?.found ? (
+                    <p className="settings-eudic__status">
+                      已找到欧路词典
+                      {eudic.source === 'protocol' ? '（通过 eudic:// 协议启动）' : ''}
+                    </p>
+                  ) : (
+                    <p className="settings-eudic__status">
+                      未找到欧路词典。查词时会把单词复制到剪贴板，粘贴到欧路里即可。
+                    </p>
+                  )}
+                  {eudic?.exePath && <p className="settings-eudic__path">{eudic.exePath}</p>}
+                  <p className="field__hint">只把当前单词交给欧路，不发书里的内容。</p>
+                  <div className="modal__actions">
+                    <button
+                      className="btn btn--small"
+                      onClick={() => void redetectEudic()}
+                      disabled={detectingEudic}
+                    >
+                      {detectingEudic ? '检测中…' : '重新检测'}
+                    </button>
                   </div>
-                )}
-                {dictError && <div className="notice notice--bad">{dictError}</div>}
-
-                <div className="modal__actions">
-                  <button
-                    className="btn btn--small"
-                    onClick={() => void installDict()}
-                    disabled={installing}
-                  >
-                    {installing ? '安装中…' : dictInfo?.installed ? '重新导入' : '导入词典'}
-                  </button>
-                </div>
-              </div>
-            )}
+                </>
+              ) : (
+                <p className="settings-eudic__status">
+                  浏览器/手机版没有欧路词典，查词时会复制单词到剪贴板，粘贴到欧路里即可。
+                </p>
+              )}
+            </div>
 
             {/* 手机上连不了调试器：最近的错误在这里能看到、能复制出去 */}
             {shell !== 'electron' && (
@@ -407,7 +366,7 @@ export default function SettingsDialog({ onClose, onSaved }: SettingsDialogProps
                       ))}
                   </ol>
                 ) : (
-                  <p className="settings-dict__status">暂时没有问题记录。</p>
+                  <p className="field__hint">暂时没有问题记录。</p>
                 )}
                 <div className="modal__actions">
                   <button

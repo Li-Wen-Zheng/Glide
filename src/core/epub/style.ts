@@ -4,7 +4,7 @@
  * 放在 core/ 的理由：这是"读起来舒不舒服"的全部定义，将来 iOS 必须逐字一致。
  * 纯字符串拼接，不碰 DOM，不碰 electron。
  */
-import type { ReaderFont, ReaderStyle } from '../types'
+import type { LatinFont, ReaderFont, ReaderStyle } from '../types'
 
 interface Palette {
   background: string
@@ -39,10 +39,47 @@ const FONT_STACKS: Record<ReaderFont, string> = {
   system: 'system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif'
 }
 
-export function buildReaderCss(style: ReaderStyle): string {
+/**
+ * 英文字体栈。放在 core 里是因为它只依赖字体名，不依赖平台资源；
+ * 字体的 @font-face 由渲染层的 reader-fonts.ts 生成后通过 options 传进来。
+ *
+ * 末尾故意不写 serif/sans-serif：后面还要接中文字体栈，
+ * 提前落进通用族会让中文根本不轮到中文字体。
+ */
+const LATIN_STACKS: Record<LatinFont, string> = {
+  literata: '"Literata", Georgia, Charter, Cambria',
+  georgia: 'Georgia, "Times New Roman"',
+  palatino: '"Palatino Linotype", "Book Antiqua", Palatino',
+  charter: 'Charter, "Bitstream Charter", "Sitka Text", Cambria',
+  system: '"Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, Charter, Cambria'
+}
+
+export interface ReaderCssOptions {
+  /** Literata 的 @font-face；由渲染层用 ?inline 资源生成，core 不碰打包细节 */
+  fontFaceCss?: string
+}
+
+export function buildReaderCss(style: ReaderStyle, options?: ReaderCssOptions): string {
   const p = PALETTES[style.theme]
-  const fontStack = FONT_STACKS[style.fontFamily] ?? FONT_STACKS.serif
+  const cjkStack = FONT_STACKS[style.fontFamily] ?? FONT_STACKS.serif
+  const latinStack = LATIN_STACKS[style.latinFont] ?? LATIN_STACKS.system
+  const fontStack = `${latinStack}, ${cjkStack}`
   const align = style.justify ? 'justify' : 'start'
+  // 墨迹选中：亮色纸用 multiply 像真的荧光笔，夜间用 screen 才不会糊成黑块
+  const ink =
+    style.theme === 'dark'
+      ? {
+          fill: 'rgba(217, 164, 65, 0.28)',
+          fillSoft: 'rgba(217, 164, 65, 0.1)',
+          edge: 'rgba(255, 232, 178, 0.58)',
+          blend: 'screen'
+        }
+      : {
+          fill: 'rgba(217, 164, 65, 0.38)',
+          fillSoft: 'rgba(217, 164, 65, 0.16)',
+          edge: 'rgba(255, 240, 198, 0.9)',
+          blend: 'multiply'
+        }
   // 段距按"两段之间的净间距"理解，所以上下各给一半；0 表示不覆盖书籍自带段距
   const spacing = Math.max(0, Math.min(2, style.paragraphSpacing))
   const paragraphSpacingCss =
@@ -64,6 +101,7 @@ export function buildReaderCss(style: ReaderStyle): string {
       : ''
 
   return `
+    ${options?.fontFaceCss ?? ''}
     @namespace epub "http://www.idpf.org/2007/ops";
 
     html {
@@ -155,6 +193,107 @@ export function buildReaderCss(style: ReaderStyle): string {
     ::selection {
       background-color: rgba(217, 164, 65, 0.34);
       color: inherit;
+    }
+
+    /*
+     * 悬停取词：书页内的一层覆盖（CSS Custom Highlight 不支持过渡，
+     * 换词要淡入淡出就只能自己画）。零尺寸容器，不参与列布局。
+     */
+    .ayreader-hover-ink {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      overflow: visible;
+      z-index: 2147483646;
+      pointer-events: none;
+    }
+
+    .ayreader-hover-ink__line {
+      position: absolute;
+      display: block;
+      border-radius: 2px;
+      background: ${ink.fill};
+      mix-blend-mode: ${ink.blend};
+    }
+
+    /* 整句：更淡，提示范围而不是抢视线 */
+    .ayreader-hover-ink--range .ayreader-hover-ink__line {
+      background: ${ink.fillSoft};
+    }
+
+    /*
+     * Shift+左键锁定选区时的「墨迹扫过」层。
+     * 容器零尺寸、绝对定位，不参与列布局，不会改变分页结果。
+     */
+    .ayreader-ink {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      overflow: visible;
+      z-index: 2147483647;
+      pointer-events: none;
+    }
+
+    .ayreader-ink span {
+      position: absolute;
+      display: block;
+      border-radius: 2px;
+      background: linear-gradient(90deg, ${ink.fillSoft}, ${ink.fill});
+      mix-blend-mode: ${ink.blend};
+      clip-path: inset(0 100% 0 0);
+      animation: ayreader-ink-sweep 220ms cubic-bezier(0.2, 0.7, 0.3, 1) both;
+      animation-delay: calc(var(--i) * 18ms);
+      will-change: clip-path;
+    }
+
+    /* 笔尖：跟着每行扫过的前缘亮一下，扫完就消失 */
+    .ayreader-ink span::after {
+      content: '';
+      position: absolute;
+      right: -1px;
+      top: -1px;
+      bottom: -1px;
+      width: 3px;
+      border-radius: 2px;
+      background: ${ink.edge};
+      filter: blur(1px);
+      animation: ayreader-ink-glow 280ms ease-out both;
+      animation-delay: calc(var(--i) * 18ms + 40ms);
+    }
+
+    @keyframes ayreader-ink-sweep {
+      from {
+        clip-path: inset(0 100% 0 0);
+      }
+      to {
+        clip-path: inset(0 0 0 0);
+      }
+    }
+
+    @keyframes ayreader-ink-glow {
+      0% {
+        opacity: 0;
+      }
+      38% {
+        opacity: 0.95;
+      }
+      100% {
+        opacity: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ayreader-ink span {
+        animation: none;
+        clip-path: inset(0 0 0 0);
+      }
+      .ayreader-ink span::after {
+        display: none;
+      }
     }
   `
 }

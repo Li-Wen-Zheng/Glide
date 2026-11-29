@@ -2,27 +2,38 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import type {
   InteractionSettings,
+  PageTurnMode,
   ReaderFont,
   ReaderStyle,
   ReaderTheme,
   SelectionUnit
 } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
+import { LATIN_FONT_OPTIONS, latinFontFaceCss } from '../lib/reader-fonts'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateRenderer, FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
 import {
   BLOCK_SELECTOR,
-  HOVER_RANGE_HIGHLIGHT,
-  HOVER_WORD_HIGHLIGHT,
   clearAllHighlights,
+  clearHoverInk,
   clearSelection,
-  offsetAtPoint,
+  clearSelectionInk,
+  fadeHoverInk,
+  paintHoverInk,
+  paintSelectionInk,
   rangeFromOffsets,
-  setNamedHighlight,
   snapshotSelection,
-  wordAtOffset
+  wordAtPoint
 } from '../lib/selection'
 import type { SelectionSnapshot } from '../lib/selection'
+import {
+  applySpreadConfig,
+  measureSpread,
+  pagePairFor,
+  spreadColumnsFor,
+  spreadConfigFor
+} from '../lib/page-spread'
+import type { SpreadConfig, SpreadGeometry } from '../lib/page-spread'
 import {
   cachedPageMap,
   measureBookPages,
@@ -31,8 +42,9 @@ import {
 } from '../lib/book-pages'
 import type { PageMap } from '../lib/book-pages'
 import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
+import { PageTurnPlayer, captureStage, prefersReducedMotion } from '../lib/page-turn'
+import type { TurnSnapshot } from '../lib/page-turn'
 import AiPanel from '../components/AiPanel'
-import DictPanel from '../components/DictPanel'
 import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
 import Toast from '../components/Toast'
@@ -41,17 +53,20 @@ import { Icon } from '../components/Icon'
 import { BrandMark } from '../components/Brand'
 import '../styles/reader.css'
 import '../styles/ai.css'
-import '../styles/dict.css'
 import '../styles/menu.css'
 import '../styles/toast.css'
 
 interface ReaderProps {
   bookId: string
-  /** 从生词本"去原文"进来时指定位置，优先于保存的进度 */
-  initialCfi?: string
-  onBack: () => void
+  /** 从书架点击开书时，稍微让出主线程给封面起飞动画，避免首帧掉帧 */
+  deferOpenMs?: number
+  /** 开书过场即将揭幕时触发阅读页的轻弹落位 */
+  entering?: boolean
+  onBack: (theme?: ReaderTheme) => void
   /** 第一页真正排好之后回调：开书过场靠它决定何时退场 */
   onReady?: () => void
+  /** 样式读出或切换主题时通知外壳，让开书纸色无缝对齐 */
+  onTheme?: (theme: ReaderTheme) => void
 }
 
 /** 送给 AI 面板的内容 */
@@ -89,14 +104,31 @@ interface ResolvedSelection {
   block: HTMLElement
 }
 
-/** 词典词条是 HTML，这里取纯文本用于生词本释义 */
-function htmlToText(html: string): string {
-  try {
-    const doc = new DOMParser().parseFromString(html, 'text/html')
-    return (doc.body.textContent ?? '').replace(/\s+/g, ' ').trim()
-  } catch {
-    return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-  }
+/** 光标下最后停过的那个词：按住/松开修饰键时从这里重新展开 */
+interface HoverPoint {
+  doc: Document
+  block: HTMLElement
+  x: number
+  y: number
+  /** 当前词的范围与文字 */
+  wordRange: Range | null
+  wordText: string
+  /** 这个词在块文本里的起始偏移：同一段里出现两次同一个词（the…the）时靠它区分 */
+  wordStart: number
+  /** 当前词所在整句的范围与文字 */
+  sentenceRange: Range | null
+  sentenceText: string
+  /** 整句在块文本里的起始偏移，同样用来区分"文字相同、位置不同"的两处 */
+  sentenceStart: number
+  /** 现在画的是词还是整句 */
+  tone: 'word' | 'range'
+}
+
+/** 修饰键的按住状态：鼠标事件里没有"只按键不动鼠标"的时刻，只能自己记 */
+interface ModifierState {
+  shift: boolean
+  alt: boolean
+  control: boolean
 }
 
 const THEMES: Array<{ key: ReaderTheme; label: string }> = [
@@ -105,7 +137,19 @@ const THEMES: Array<{ key: ReaderTheme; label: string }> = [
   { key: 'dark', label: '夜间' }
 ]
 
-/** 字体只用系统自带的，不打包字体文件（见 core/epub/style.ts 的说明） */
+/** 翻页动画：市面上常见的三种，默认"直接"（最省，什么都翻得动） */
+const TURN_MODES: Array<{ key: PageTurnMode; label: string; hint: string }> = [
+  { key: 'instant', label: '直接', hint: '不播动画，立刻换页（默认）' },
+  { key: 'slide', label: '平滑', hint: '整屏纸页横向推走，新页在下面就位' },
+  { key: 'curl', label: '仿真', hint: '只翻被翻走的那一页，绕书脊转走，带投影与纸背' }
+]
+
+/** 书页 CSS + Literata 的 @font-face；测量页数时必须用同一份，否则列数会对不上 */
+function readerCssFor(style: ReaderStyle): string {
+  return buildReaderCss(style, { fontFaceCss: latinFontFaceCss(style.latinFont) })
+}
+
+/** 中文字体只用系统自带的，不打包；英文字体另有 latinFont（Literata 随包） */
 const FONTS: Array<{ key: ReaderFont; label: string }> = [
   { key: 'serif', label: '宋体' },
   { key: 'sans', label: '黑体' },
@@ -192,11 +236,15 @@ function TocList({
 
 export default function Reader({
   bookId,
-  initialCfi,
+  deferOpenMs = 0,
+  entering = false,
   onBack,
-  onReady
+  onReady,
+  onTheme
 }: ReaderProps): React.JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
+  const deferOpenRef = useRef(deferOpenMs)
+  deferOpenRef.current = deferOpenMs
   const viewRef = useRef<FoliateViewElement | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRef = useRef<{ cfi: string | null; fraction: number } | null>(null)
@@ -208,14 +256,15 @@ export default function Reader({
   const [fraction, setFraction] = useState(0)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [leaving, setLeaving] = useState(false)
   const [showToc, setShowToc] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
-  /** 翻页时盖在书页上的一层纸；id 变化驱动重新挂载，同方向连翻也不会丢动画 */
-  const [turn, setTurn] = useState<{ id: number; dir: 1 | -1 } | null>(null)
-  /** 高亮所在的书页 window（每个章节是独立 document，换页就换了） */
-  const highlightViewRef = useRef<Window | null>(null)
+  /** 墨迹选中层所在的书页 document；关闭菜单/换页时要清掉 */
+  const inkDocRef = useRef<Document | null>(null)
+  /** 修饰键按住状态（Shift/Alt/Ctrl 三份：设置里可以换用哪个键） */
+  const modifierDownRef = useRef<ModifierState>({ shift: false, alt: false, control: false })
   /** 上一次已经应用到书页的样式，用来区分"首次挂载"和"用户真的改了设置" */
   const appliedStyleRef = useRef<ReaderStyle | null>(null)
   /** 排版写库的节流计时器，以及"还没写下去的那一份"（卸载时要补写） */
@@ -225,26 +274,44 @@ export default function Reader({
   /** 给稳定的键盘 / 滚轮监听读最新值，避免把它们重新挂一遍（重挂会重开书） */
   const styleRef = useRef(style)
   const overlayRef = useRef(false)
-  const turnSeqRef = useRef(0)
   const turningRef = useRef(false)
   const turnTimerRef = useRef<number | null>(null)
-  const turnTimersRef = useRef<number[]>([])
+  /** 真实截图翻页的覆盖层与播放器；web/iOS 下 layer 存在但 player 不会拿到截图 */
+  const turnLayerRef = useRef<HTMLDivElement | null>(null)
+  const turnPlayerRef = useRef<PageTurnPlayer | null>(null)
+  const snapshotRef = useRef<TurnSnapshot | null>(null)
+  const snapshotTimerRef = useRef<number | null>(null)
+  const snapshotRequestRef = useRef(0)
+  const snapshotSchedulerRef = useRef<() => void>(() => {})
+  /** 关闭书籍时的短淡出；合书层会立刻压上来，不需要先让阅读页消失 */
+  const leavingRef = useRef(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
+  const onThemeRef = useRef(onTheme)
+  onThemeRef.current = onTheme
 
   useEffect(() => {
     styleRef.current = style
+    onThemeRef.current?.(style.theme)
   }, [style])
 
   useEffect(() => {
-    if (ready) onReadyRef.current?.()
+    if (ready) {
+      onReadyRef.current?.()
+      snapshotSchedulerRef.current()
+    }
   }, [ready])
 
   useEffect(
     () => () => {
       if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
-      for (const timer of turnTimersRef.current) window.clearTimeout(timer)
-      turnTimersRef.current = []
+      turnPlayerRef.current?.dispose()
+      turnPlayerRef.current = null
+      if (snapshotTimerRef.current) window.clearTimeout(snapshotTimerRef.current)
+      snapshotTimerRef.current = null
+      snapshotRequestRef.current += 1
+      snapshotRef.current?.bitmap.close()
+      snapshotRef.current = null
     },
     []
   )
@@ -253,12 +320,20 @@ export default function Reader({
   const pageMapRef = useRef<PageMap | null>(null)
   const pageLocRef = useRef<{ index: number; page: number }>({ index: 0, page: 1 })
   const [pageState, setPageState] = useState<{
-    current: number
+    /** 左页页码（单页模式下就是当前页） */
+    left: number
+    /** 右页页码；单页模式下与 left 相同 */
+    right: number
     total: number | null
     measuring: boolean
-  }>({ current: 0, total: null, measuring: false })
+  }>({ left: 1, right: 2, total: null, measuring: false })
 
-  // ---- 轻提示：加入生词本 / 复制 / 在线查词失败 ----
+  // ---- 双页摊开：版心几何 + 分页器配置 ----
+  const [spread, setSpread] = useState<SpreadGeometry | null>(null)
+  const spreadRef = useRef<SpreadGeometry | null>(null)
+  const spreadConfigRef = useRef<SpreadConfig>(spreadConfigFor(2))
+
+  // ---- 轻提示：复制 / 欧路词典失败 ----
   const [toast, setToast] = useState<ToastState | null>(null)
   const toastIdRef = useRef(0)
   const showToast = useCallback((text: string, kind: ToastKind = 'ok') => {
@@ -268,15 +343,27 @@ export default function Reader({
   }, [])
   const closeToast = useCallback(() => setToast(null), [])
 
-  /** 本章起点之前的页数 + 本章当前页 = 全书第几页 */
+  /** 返回书库：阅读页立刻微缩淡出，合书层同帧接管并直接收拢回书架，零空等 */
+  const requestBack = useCallback(() => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    setLeaving(true)
+    onBack(styleRef.current.theme)
+  }, [onBack])
+
+  /**
+   * 本章起点之前的页数 + 本章当前页 = 全书第几页。
+   * 摊开时一屏两页，页码成对出现（左页 / 右页），所以按屏换算。
+   */
   const recomputePage = useCallback(() => {
     const map = pageMapRef.current
     const { index, page } = pageLocRef.current
-    const before = map ? map.perSection.slice(0, index).reduce((sum, value) => sum + value, 0) : 0
-    const current = map ? Math.max(1, Math.min(map.total, before + page)) : page
+    const columns = spreadRef.current?.columns ?? spreadConfigRef.current.columns
+    const pair = pagePairFor(map, index, page, columns)
     setPageState((prev) => ({
-      current,
-      total: map ? map.total : prev.total,
+      left: pair.left,
+      right: pair.right,
+      total: pair.total ?? (map ? prev.total : null),
       measuring: prev.measuring
     }))
   }, [])
@@ -325,7 +412,6 @@ export default function Reader({
   // ---- 划词交互：悬停高亮、修饰键、菜单 ----
   const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
   const [menu, setMenu] = useState<MenuState | null>(null)
-  const [dictTarget, setDictTarget] = useState<string | null>(null)
   const interactionRef = useRef(interaction)
   /** 菜单打开时所在的书页文档：关闭菜单要把原生选区一起清掉 */
   const menuDocRef = useRef<Document | null>(null)
@@ -340,8 +426,8 @@ export default function Reader({
 
   /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
   useEffect(() => {
-    overlayRef.current = showToc || showSettings || Boolean(aiTarget) || Boolean(dictTarget)
-  }, [showToc, showSettings, aiTarget, dictTarget])
+    overlayRef.current = showToc || showSettings || Boolean(aiTarget) || Boolean(menu)
+  }, [showToc, showSettings, aiTarget, menu])
 
   useEffect(() => {
     window.api.settings
@@ -362,14 +448,161 @@ export default function Reader({
     interactionRef.current = interaction
   }, [interaction])
 
+  /**
+   * 光标下最后停过的那个词：按住/松开修饰键时从这里重新展开。
+   *
+   * 放在组件作用域而不是每"iframe"文档的监听器里——关菜单、翻页、截屏前
+   * 都要能把悬停层撤掉，那些地方拿不到"iframe"里的闭包。
+   */
+  const hoverRef = useRef<HoverPoint | null>(null)
+
+  /** 悬停层的淡出：换词、移出、按住修饰键切换单位都走这里 */
+  const clearHover = useCallback(() => {
+    const hover = hoverRef.current
+    hoverRef.current = null
+    if (hover) fadeHoverInk(hover.doc)
+  }, [])
+
+  /** 立刻清掉悬停层（换页、截屏、卸载时用，不留淡出尾巴） */
+  const dropHover = useCallback(() => {
+    const hover = hoverRef.current
+    hoverRef.current = null
+    if (hover) clearHoverInk(hover.doc)
+  }, [])
+
+  /**
+   * 同一个词、同一种语气就不用重画：否则鼠标在词内移动会不停重新淡入。
+   *
+   * 但**词要比位置**：同一段里 the…the 这种重复词，只比文字会让高亮停在旧的那一处。
+   * 整句不比词的位置——按住 Shift 在句子里换词时，整句底衬应当保持稳定，
+   * 不能每换一个词就重新从词向两端长一次。
+   */
+  const sameHoverSpot = (a: HoverPoint | null, b: HoverPoint | null): boolean => {
+    if (!a || !b) return false
+    if (a.block !== b.block || a.tone !== b.tone) return false
+    if (b.tone === 'word') return a.wordStart === b.wordStart && b.wordText.length > 0
+    return a.sentenceStart === b.sentenceStart && b.sentenceText.length > 0
+  }
+
+  /**
+   * 光标位置 → 高亮。按住修饰键时从"当前词"向整句扩开。
+   *
+   * `sentence` 由调用方给，而不是从事件里读：键盘按下/松开修饰键时也要重画；
+   * 那种时刻没有鼠标事件。
+   *
+   * 命中判定交给 `wordAtPoint`：它用指针左右两个字格的矩形判断"到底点在哪个字上"，
+   * 停在段右侧留白时返回 onText=false——这时候要清掉高亮，而不是选下一行的词。
+   */
+  const updateHover = useCallback(
+    (doc: Document, target: EventTarget | null, x: number, y: number, sentence: boolean): void => {
+      const block = (target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
+      const raw = block?.textContent ?? ''
+      if (!block || !raw.trim()) {
+        clearHover()
+        return
+      }
+
+      const point = wordAtPoint(doc, block, x, y)
+      if (!point.onText) {
+        clearHover()
+        return
+      }
+
+      const word = point.word
+      const wordRange = word ? rangeFromOffsets(doc, block, word.start, word.end) : null
+      const span = findSentenceAt(raw, point.offset)
+      const sentenceRange = rangeFromOffsets(doc, block, span.start, span.end)
+      const sentenceText = normalizeWhitespace(raw.slice(span.start, span.end))
+
+      const next: HoverPoint = {
+        doc,
+        block,
+        x,
+        y,
+        wordRange,
+        wordText: word?.text ?? '',
+        wordStart: word?.start ?? -1,
+        // 中文没有分词器：没有"词"的时候退化成整句
+        sentenceRange,
+        sentenceText,
+        sentenceStart: span.start,
+        tone: sentence && sentenceRange ? 'range' : 'word'
+      }
+      if (next.tone === 'word' && !wordRange) next.tone = 'range'
+
+      if (sameHoverSpot(hoverRef.current, next)) {
+        hoverRef.current = next
+        return
+      }
+      hoverRef.current = next
+
+      if (next.tone === 'range' && sentenceRange) {
+        // 从当前词的位置向两端长出去（origin = 词的范围）
+        paintHoverInk(doc, sentenceRange, { tone: 'range', origin: wordRange })
+      } else if (wordRange) {
+        paintHoverInk(doc, wordRange, { tone: 'word' })
+      } else if (sentenceRange) {
+        paintHoverInk(doc, sentenceRange, { tone: 'range' })
+      } else {
+        fadeHoverInk(doc)
+      }
+    },
+    [clearHover]
+  )
+
+  /** 按住/松开修饰键：用最后一次的指针位置重画，不等鼠标动 */
+  const refreshHoverTone = useCallback(() => {
+    const hover = hoverRef.current
+    if (!hover) return
+    if (menuOpenRef.current || inkDocRef.current) return
+    const modifier = interactionRef.current.sentenceModifier
+    const held =
+      modifier === 'Shift'
+        ? modifierDownRef.current.shift
+        : modifier === 'Alt'
+          ? modifierDownRef.current.alt
+          : modifierDownRef.current.control
+    updateHover(hover.doc, hover.block, hover.x, hover.y, held)
+  }, [updateHover])
+
+  /** 焦点可能不在书页 iframe 里（比如刚点过顶栏）：主窗口也听一遍修饰键 */
+  useEffect(() => {
+    const onModifier = (event: KeyboardEvent, down: boolean): void => {
+      if (event.key !== 'Shift' && event.key !== 'Alt' && event.key !== 'Control') return
+      if (event.key === 'Shift') modifierDownRef.current.shift = down
+      else if (event.key === 'Alt') modifierDownRef.current.alt = down
+      else modifierDownRef.current.control = down
+      refreshHoverTone()
+    }
+    const onDown = (event: KeyboardEvent): void => onModifier(event, true)
+    const onUp = (event: KeyboardEvent): void => onModifier(event, false)
+    const onBlur = (): void => {
+      modifierDownRef.current = { shift: false, alt: false, control: false }
+      refreshHoverTone()
+    }
+    window.addEventListener('keydown', onDown)
+    window.addEventListener('keyup', onUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onDown)
+      window.removeEventListener('keyup', onUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [refreshHoverTone])
+
   const closeMenu = useCallback(() => {
     setMenu(null)
+    dropHover()
     const doc = menuDocRef.current
     menuDocRef.current = null
+    const inkDoc = inkDocRef.current
+    inkDocRef.current = null
+    clearSelectionInk(doc)
+    clearSelectionInk(inkDoc)
     if (!doc) return
     clearAllHighlights(doc.defaultView)
     clearSelection(doc)
-  }, [])
+  }, [dropHover])
 
   // ---- 打开书、恢复进度 ----
   useEffect(() => {
@@ -400,6 +633,7 @@ export default function Reader({
 
     const run = async (): Promise<void> => {
       try {
+        const startedAt = performance.now()
         const [bytes, savedStyle, progress] = await Promise.all([
           window.api.books.read(bookId),
           // 每本书各自一套排版；这本书没有记录时回落到全局（最近一次使用）
@@ -408,6 +642,14 @@ export default function Reader({
         ])
         if (cancelled) return
         setStyle(savedStyle)
+        onThemeRef.current?.(savedStyle.theme)
+
+        // 把重型解压和 DOM 排版错峰到封面起飞动画之后，确保开书前几帧 60fps 不卡顿
+        const waitOpen = Math.max(0, deferOpenRef.current - (performance.now() - startedAt))
+        if (waitOpen > 0) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, waitOpen))
+          if (cancelled) return
+        }
 
         const file = new File([toArrayBuffer(bytes)], `${bookId}.epub`, {
           type: 'application/epub+zip'
@@ -424,9 +666,9 @@ export default function Reader({
         }
 
         // 必须在任何重排发生之前装上：换章时 ResizeObserver 会抢在文档就绪前触发
-        guardRendererAgainstEarlyRender(view)
+        if (view.renderer) guardRendererAgainstEarlyRender(view)
 
-        view.renderer.setStyles?.(buildReaderCss(savedStyle))
+        view.renderer?.setStyles?.(readerCssFor(savedStyle))
 
         view.addEventListener('relocate', (event: Event) => {
           const detail = (event as CustomEvent<RelocateDetail>).detail ?? {}
@@ -442,10 +684,13 @@ export default function Reader({
             page: Number(view.renderer.page) || 1
           }
           recomputePage()
+          // 新页停稳后预取一张截图，供下一次翻页做真实纸页
+          snapshotSchedulerRef.current()
           // 换页/换章后旧的文档已销毁，菜单与高亮都要清掉
           setMenu(null)
-          if (highlightViewRef.current) clearAllHighlights(highlightViewRef.current)
-          highlightViewRef.current = null
+          dropHover()
+          clearSelectionInk(inkDocRef.current)
+          inkDocRef.current = null
           menuDocRef.current = null
         })
 
@@ -459,17 +704,20 @@ export default function Reader({
           return event.ctrlKey
         }
 
-        /** 按住修饰键 → 整句；否则单词（中文没有分词器，退化成"光标所在的这一句"） */
+        /** 光标位置 → 词或整句；菜单 / AI / 右键都从这一个入口取内容 */
         const resolveAt = (doc: Document, event: MouseEvent): ResolvedSelection | null => {
           const block = (event.target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
           if (!block) return null
           const raw = block.textContent ?? ''
           if (!raw.trim()) return null
 
-          const offset = offsetAtPoint(doc, block, event.clientX, event.clientY)
+          // 先做字格命中判定：点在段右侧留白/行间空隙时直接返回 null，不当成"选了下一句"
+          const point = wordAtPoint(doc, block, event.clientX, event.clientY)
+          if (!point.onText) return null
+          const offset = point.offset
 
           if (!isSentenceMode(event)) {
-            const word = wordAtOffset(raw, offset)
+            const word = point.word
             if (word) {
               const range = rangeFromOffsets(doc, block, word.start, word.end)
               if (range) {
@@ -506,32 +754,10 @@ export default function Reader({
           }
         }
 
-        const clearHover = (): void => {
-          if (!highlightViewRef.current) return
-          setNamedHighlight(highlightViewRef.current, HOVER_WORD_HIGHLIGHT, null)
-          setNamedHighlight(highlightViewRef.current, HOVER_RANGE_HIGHLIGHT, null)
-          highlightViewRef.current = null
-        }
-
-        const showHover = (doc: Document, event: MouseEvent): void => {
-          const win = doc.defaultView
-          if (!win) return
-          const resolved = resolveAt(doc, event)
-          if (!resolved) {
-            clearHover()
-            return
-          }
-          // 整句用更淡的底色：提示范围，而不是抢视线
-          const isRange = resolved.unit !== 'word'
-          setNamedHighlight(win, isRange ? HOVER_RANGE_HIGHLIGHT : HOVER_WORD_HIGHLIGHT, resolved.range)
-          setNamedHighlight(win, isRange ? HOVER_WORD_HIGHLIGHT : HOVER_RANGE_HIGHLIGHT, null)
-          highlightViewRef.current = win
-        }
-
         /**
          * 取 CFI 与上下文。
-         * 单词/整句记整块的位置（生词本回跳落在段首，比句中间更好找），
-         * 拖选取选区本身，跳回去能正正落在用户选过的地方。
+         * 单词/整句按整块记位置（AI 缓存的 key 用它，落在段首比句中间更稳定），
+         * 拖选取选区本身，记下的就是用户真正选过的那一段。
          */
         const buildTarget = (
           doc: Document,
@@ -569,10 +795,17 @@ export default function Reader({
           return { x: (rect?.left ?? 0) + event.clientX, y: (rect?.top ?? 0) + event.clientY }
         }
 
+        /** 锁定选区后画墨迹；调用方随后会清掉原生选区，避免双层高亮 */
+        const lockSelectionInk = (doc: Document, range: Range): void => {
+          inkDocRef.current = doc
+          paintSelectionInk(doc, range)
+        }
+
         /** 修饰键 + 左键：直接把这一句发给 AI，不经过菜单 */
         const askAiDirect = (doc: Document, index: number, resolved: ResolvedSelection): void => {
           const target = buildTarget(doc, index, resolved)
           clearHover()
+          lockSelectionInk(doc, resolved.range)
           clearSelection(doc)
           setAiTarget({
             text: resolved.text.slice(0, 3000),
@@ -582,7 +815,7 @@ export default function Reader({
             before: target.before,
             after: target.after
           })
-          setDictTarget(null)
+          // 这里只清菜单状态，别换成 closeMenu()：它刚画好墨迹，closeMenu 会把墨迹一起清掉
           setMenu(null)
         }
 
@@ -594,6 +827,9 @@ export default function Reader({
         ): void => {
           // 打开菜单时清掉悬停高亮：否则整句的底色会残留在菜单旁边，看起来像选错了范围
           clearHover()
+          lockSelectionInk(doc, resolved.range)
+          // 墨迹层已经代表选区，原生选区再留着会叠一层更深的底色
+          clearSelection(doc)
           const target = buildTarget(doc, index, resolved)
           menuDocRef.current = doc
           setMenu({
@@ -645,15 +881,44 @@ export default function Reader({
               if (!mouse) return
               // 拖选过程中、或者已经有拖出来的选区时，不做自动选词
               if (pointerDown || hasNativeSelection()) {
-                clearHover()
+                dropHover()
                 return
               }
-              showHover(doc, mouse)
+              // 菜单开着的时候不在底下继续点亮：否则菜单旁边会有一块跟着鼠标跑的高亮
+              if (menuOpenRef.current || inkDocRef.current) {
+                dropHover()
+                return
+              }
+              // 鼠标事件自带修饰键状态：从别处按着 Shift 移进来也能立刻对上
+              modifierDownRef.current.shift = mouse.shiftKey
+              modifierDownRef.current.alt = mouse.altKey
+              modifierDownRef.current.control = mouse.ctrlKey
+              updateHover(doc, mouse.target, mouse.clientX, mouse.clientY, isSentenceMode(mouse))
             })
           })
 
           doc.addEventListener('mouseleave', () => {
             clearHover()
+          })
+
+          /*
+           * 只按下修饰键、鼠标不动：keydown 里立刻把当前词扩成整句。
+           * 旧版要等下一次 mousemove，于是按住 Shift 没反应，非得挪到下一个词"。
+           */
+          const modifierKey = (event: Event, down: boolean): void => {
+            const key = (event as KeyboardEvent).key
+            if (key !== 'Shift' && key !== 'Alt' && key !== 'Control') return
+            if (key === 'Shift') modifierDownRef.current.shift = down
+            else if (key === 'Alt') modifierDownRef.current.alt = down
+            else modifierDownRef.current.control = down
+            refreshHoverTone()
+          }
+          doc.addEventListener('keydown', (event) => modifierKey(event, true))
+          doc.addEventListener('keyup', (event) => modifierKey(event, false))
+          // 窗口失焦后按键状态会失真（比如按着 Shift 切走再切回来）
+          doc.defaultView?.addEventListener('blur', () => {
+            modifierDownRef.current = { shift: false, alt: false, control: false }
+            refreshHoverTone()
           })
 
           // 翻页模式下滚轮 = 上一页 / 下一页。
@@ -685,6 +950,11 @@ export default function Reader({
           doc.addEventListener('mousedown', (e) => {
             const mouse = e as MouseEvent
             if (mouse.button !== 0) return
+            // 菜单开着时在书页空白处按下就先收起：SelectionMenu 只听主窗口的 mousedown，
+            // iframe 里的点击它收不到；不在这里关，菜单会一直挂在书页上
+            if (menuOpenRef.current && !(mouse.target as Element | null)?.closest(BLOCK_SELECTOR)) {
+              closeMenu()
+            }
             pointerDown = true
             // 每次按下都重置：上一次拖选留下的标记不能吞掉这一次的点击
             suppressClick = false
@@ -693,7 +963,7 @@ export default function Reader({
             clearHover()
           })
 
-          // 拖选松手 → 弹菜单（问 AI / 查词典 / 收藏 / 复制 / 朗读）
+          // 拖选松手 → 弹菜单（问 AI / 查词典 / 复制 / 朗读）
           doc.addEventListener('mouseup', (e) => {
             const mouse = e as MouseEvent
             if (mouse.button !== 0) return
@@ -736,7 +1006,7 @@ export default function Reader({
               if (menuOpenRef.current || hasNativeSelection()) {
                 mouse.preventDefault()
                 clearSelection(doc)
-                setMenu(null)
+                closeMenu()
                 return
               }
               const width = doc.documentElement?.clientWidth || doc.body?.clientWidth || 1
@@ -745,10 +1015,16 @@ export default function Reader({
               return
             }
 
-            if (!target?.closest(BLOCK_SELECTOR)) return
+            if (!target?.closest(BLOCK_SELECTOR)) {
+              // 点在块外（行间空隙/页边留白）：只收菜单。
+              // 墨迹可能是 AI 面板的锚点（Shift+点击直发 AI），那层不归这里清。
+              if (menuOpenRef.current) closeMenu()
+              return
+            }
             const resolved = resolveAt(doc, mouse)
             if (!resolved) {
-              setMenu(null)
+              // 光标下没有字（段右侧留白）：按"点空白"处理，菜单收起
+              if (menuOpenRef.current) closeMenu()
               return
             }
             mouse.preventDefault()
@@ -771,7 +1047,7 @@ export default function Reader({
             const fromSelection = snapshot ? resolveFromSelection(snapshot) : null
             const resolved = fromSelection ?? resolveAt(doc, mouse)
             if (!resolved) {
-              setMenu(null)
+              closeMenu()
               return
             }
             openMenuFor(doc, index, resolved, toWindowPoint(doc, mouse))
@@ -809,8 +1085,7 @@ export default function Reader({
         setToc(view.book.toc ?? [])
 
         // init 内部会处理「有进度就跳过去，没有就从正文开头」，比手写 goTo 可靠
-        // 从生词本跳进来时用指定 CFI，覆盖上次阅读位置
-        const lastLocation = initialCfi ?? progress?.cfi ?? undefined
+        const lastLocation = progress?.cfi ?? undefined
         try {
           await view.init({ lastLocation, showTextStart: true })
         } catch {
@@ -818,6 +1093,23 @@ export default function Reader({
           await view.init({ showTextStart: true })
         }
         if (cancelled) return
+
+        // 首次打开时 Literata 才刚开始加载：等它就绪再排一次，避免按 Georgia 的宽度分页
+        const renderer = view.renderer
+        const fontDoc = renderer?.document
+        if (renderer && fontDoc?.fonts) {
+          await Promise.race([
+            fontDoc.fonts.ready,
+            new Promise<void>((resolve) => window.setTimeout(resolve, 800))
+          ])
+          if (cancelled) return
+          try {
+            renderer.render?.()
+          } catch {
+            // 文档刚销毁/正在换章时忽略
+          }
+        }
+
         setReady(true)
         void window.api.books.touch(bookId)
       } catch (e) {
@@ -834,28 +1126,121 @@ export default function Reader({
     return () => {
       cancelled = true
       flush()
-      viewRef.current?.close()
-      viewRef.current?.remove()
+      clearSelectionInk(inkDocRef.current)
+      inkDocRef.current = null
+      // vendor 的 Paginator.destroy 在“还没建好 renderer”时会读 undefined；
+      // 这是库内部边界，阅读器不能被它带崩
+      try {
+        viewRef.current?.close()
+      } catch (e) {
+        console.warn('关闭阅读视图失败', e)
+      }
+      try {
+        viewRef.current?.remove()
+      } catch {
+        // 元素已经移除时忽略
+      }
       viewRef.current = null
     }
-  }, [bookId, initialCfi, onKeydown, recomputePage])
+  }, [bookId, onKeydown, recomputePage])
+
+  /**
+   * 双页摊开：把版式配置写到分页器上，再量出版心几何给中缝和页码用。
+   *
+   * 窗口宽度跨过阈值、或者从分页切到滚动时，栏数会变——这时必须重新量，
+   * 而且要在"全书页数"开始测量之前把配置定下来，否则页码会按旧栏数算。
+   */
+  useEffect(() => {
+    if (!ready) return
+    const view = viewRef.current
+    const host = hostRef.current
+    if (!view || !host) return
+    let frame = 0
+    let last = ''
+    const apply = (): void => {
+      frame = 0
+      const current = viewRef.current
+      if (!current) return
+      const rect = host.getBoundingClientRect()
+      const columns: 1 | 2 =
+        styleRef.current.flow === 'scrolled' ? 1 : spreadColumnsFor({ width: rect.width, height: rect.height })
+      const config = spreadConfigFor(columns)
+      spreadConfigRef.current = config
+      const renderer = current.renderer as FoliateRenderer | undefined
+      if (renderer && styleRef.current.flow !== 'scrolled') {
+        try {
+          applySpreadConfig(renderer, config)
+        } catch (e) {
+          console.warn('双页配置失败', e)
+        }
+      }
+      const geometry = measureSpread(renderer)
+      const previous = spreadRef.current
+      spreadRef.current = geometry
+      // 拖窗口时每帧都会量一次；尺寸没变就别让 React 重渲染
+      const unchanged =
+        Boolean(previous) &&
+        Boolean(geometry) &&
+        previous!.columns === geometry!.columns &&
+        Math.round(previous!.spreadWidth) === Math.round(geometry!.spreadWidth) &&
+        Math.round(previous!.pageWidth) === Math.round(geometry!.pageWidth) &&
+        Math.round(previous!.height) === Math.round(geometry!.height) &&
+        Math.round(previous!.top) === Math.round(geometry!.top)
+      if (!unchanged) setSpread(geometry)
+      const signature = geometry
+        ? `${geometry.columns}:${Math.round(geometry.spreadWidth)}:${Math.round(geometry.height)}`
+        : ''
+      if (signature !== last) {
+        last = signature
+        recomputePage()
+        snapshotSchedulerRef.current()
+      }
+    }
+    const observer = new ResizeObserver(() => {
+      if (frame) return
+      frame = window.requestAnimationFrame(apply)
+    })
+    observer.observe(host)
+    apply()
+    return () => {
+      observer.disconnect()
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [ready, style.flow, recomputePage])
 
   // ---- 样式与排版方式热更新：改字号/行距/段距/字体/主题/翻页方式都不需要重开书 ----
   useEffect(() => {
     const view = viewRef.current
     if (!view || !ready) return
+    // StrictMode 双挂载 / 换书过渡时 renderer 可能还没建好；不能在这里崩掉
+    const renderer = view.renderer
+    if (!renderer) return
     const previous = appliedStyleRef.current
     appliedStyleRef.current = style
 
     try {
       // flow 切换会让 paginator 自己重排，先设属性再注入样式
-      view.renderer.setAttribute('flow', style.flow)
-      view.renderer.setStyles?.(buildReaderCss(style))
+      renderer.setAttribute('flow', style.flow)
+      renderer.setStyles?.(readerCssFor(style))
       // 首次挂载时不要额外重排：init() 已经排好版，此时再排会和书页加载抢时序
       // （foliate-js 在文档 body 还没解析完时被重排会抛 TypeError）
-      if (previous) view.renderer.render?.()
+      if (previous) renderer.render?.()
     } catch (e) {
       console.warn('重新排版失败', e)
+    }
+
+    // Literata 是异步加载的：字体就绪后再排一次，否则第一次会按 Georgia 的宽度分页
+    let cancelled = false
+    const fontDoc = renderer.document
+    if (fontDoc?.fonts) {
+      void fontDoc.fonts.ready.then(() => {
+        if (cancelled) return
+        try {
+          renderer.render?.()
+        } catch {
+          // 文档已换章/销毁时忽略
+        }
+      })
     }
 
     // 连点字号时不要每次都写两次库（本书 + 全局）
@@ -867,6 +1252,11 @@ export default function Reader({
       pendingStyleRef.current = null
       if (pending) void window.api.settings.saveReaderStyle(pending.style, pending.bookId)
     }, STYLE_SAVE_DELAY)
+
+    snapshotSchedulerRef.current()
+    return () => {
+      cancelled = true
+    }
   }, [style, ready, bookId])
 
   // 卸载前把还在节流里的排版补写掉，否则改完字号立刻回书库会丢
@@ -912,6 +1302,12 @@ export default function Reader({
 
   useEffect(() => {
     if (!ready) return
+    // 视口尺寸变了：重新预取；旧图靠 key 不匹配自然失效，不必主动清掉
+    snapshotSchedulerRef.current()
+  }, [ready, viewportTick])
+
+  useEffect(() => {
+    if (!ready) return
     const view = viewRef.current
     if (!view) return
     // 滚动模式没有"页"，不必测量
@@ -924,7 +1320,9 @@ export default function Reader({
     const rect = renderer.getBoundingClientRect()
     if (rect.width < 100 || rect.height < 100) return
 
-    const signature = `${style.fontSize}|${style.lineHeight}|${style.paragraphSpacing}|${style.fontFamily}|${style.justify}`
+    // 栏数也是排版的一部分：单页和双页量出来的页数完全不同，必须进 key
+    const columns = spreadConfigRef.current.columns
+    const signature = `${style.fontSize}|${style.lineHeight}|${style.paragraphSpacing}|${style.fontFamily}|${style.latinFont}|${style.justify}|c${columns}`
     const key = pageCacheKey(bookId, signature, rect.width, rect.height)
     const cached = cachedPageMap(key)
     if (cached) {
@@ -953,10 +1351,11 @@ export default function Reader({
           measured = await measureBookPages({
             key,
             book: view.book,
-            css: buildReaderCss(style),
+            css: readerCssFor(style),
             width: rect.width,
             height: rect.height,
-            signal: controller.signal
+            signal: controller.signal,
+            spread: spreadConfigRef.current
           })
           if (measured) void window.api.settings.savePageMap(bookId, measured)
         }
@@ -990,6 +1389,7 @@ export default function Reader({
     style.lineHeight,
     style.paragraphSpacing,
     style.fontFamily,
+    style.latinFont,
     style.justify,
     recomputePage
   ])
@@ -999,80 +1399,275 @@ export default function Reader({
     return () => window.removeEventListener('keydown', onKeydown)
   }, [onKeydown])
 
-  /** 结束一次翻页动画：清计时器、解锁、撤掉纸页层 */
+    /** 结束一次翻页：清计时器、解锁、撤掉覆盖层与临时合成层 */
   const releaseTurn = useCallback(() => {
     if (turnTimerRef.current) {
       window.clearTimeout(turnTimerRef.current)
       turnTimerRef.current = null
     }
     turningRef.current = false
-    setTurn(null)
+    hostRef.current?.classList.remove('reader__host--turning')
+  }, [])
+
+  /** 当前页截图的 key：书 + 章节 + 页 + 排版 + 主题 + 视口，任何一项变了都不复用 */
+  const pageTurnKey = useCallback((): string => {
+    const view = viewRef.current
+    const host = hostRef.current
+    if (!view || !host) return ''
+    const renderer = view.renderer
+    if (!renderer) return ''
+    const rect = host.getBoundingClientRect()
+    const s = styleRef.current
+    const page = Number(renderer.page) || 1
+    return [
+      bookId,
+      pageLocRef.current.index,
+      page,
+      s.fontSize,
+      s.lineHeight,
+      s.paragraphSpacing,
+      s.fontFamily,
+      s.latinFont,
+      s.justify,
+      s.theme,
+      s.flow,
+      Math.round(rect.width),
+      Math.round(rect.height)
+    ].join('|')
+  }, [bookId])
+
+  /** 这一页需不需要预取截图：只有「平滑 / 仿真」要用，直接翻页完全不截图 */
+  const snapshotWanted = useCallback((): boolean => {
+    const s = styleRef.current
+    return s.flow === 'paginated' && s.pageTurn !== 'instant' && Boolean(window.api.reader?.capturePage)
   }, [])
 
   /**
-   * 翻页动画。
+   * 页面停稳后预取一张截图。
    *
-   * foliate 的书页在 iframe 里，拿不到“上一页的截图”，所以不做假 3D 卷曲，
-   * 而是做“旧页被推走 → 新页落定”的纸页过场：页面轻微位移/旋转，
-   * 再叠一张带折痕高光的纸。观感上像翻过去一页，而且不会挡阅读。
+   * 不能每页都截：只留最近一页，条件不满足（面板打开、正在翻页、窗口不可见）
+   * 就跳过。首翻没有截图时会现截一张，或者退回纸色扫过，翻页永不卡住。
+   */
+  const scheduleSnapshot = useCallback(() => {
+    if (snapshotTimerRef.current) window.clearTimeout(snapshotTimerRef.current)
+    if (!snapshotWanted()) return
+    snapshotTimerRef.current = window.setTimeout(() => {
+      snapshotTimerRef.current = null
+      void (async () => {
+        const view = viewRef.current
+        const host = hostRef.current
+        if (!view || !host) return
+        if (!window.api.reader?.capturePage) return
+        if (styleRef.current.flow !== 'paginated' || turningRef.current) return
+        if (overlayRef.current || menuOpenRef.current) return
+        if (document.visibilityState !== 'visible') return
+        // 开书过场还盖在书页上：现在截会把“正在打开”截进上一页
+        if (document.querySelector('.book-stage')) {
+          // 已经截到的也可能是过场画面，作废后等它退场再重截
+          snapshotRef.current?.bitmap.close()
+          snapshotRef.current = null
+          snapshotSchedulerRef.current()
+          return
+        }
+        if (inkDocRef.current) return
+        const liveDoc = view.renderer?.getContents?.()[0]?.doc
+        const liveSelection = liveDoc?.getSelection()
+        if (liveSelection && !liveSelection.isCollapsed) return
+        const key = pageTurnKey()
+        if (!key || snapshotRef.current?.key === key) return
+
+        // 悬停高亮只是一时的提示，不能被截进“这一页”里；下一次 mousemove 会重新点亮
+        dropHover()
+
+        const request = ++snapshotRequestRef.current
+        const bitmap = await captureStage(host)
+        if (!bitmap) return
+        if (request !== snapshotRequestRef.current) {
+          bitmap.close()
+          return
+        }
+        snapshotRef.current?.bitmap.close()
+        snapshotRef.current = { key, bitmap }
+      })()
+    }, 420)
+  }, [dropHover, pageTurnKey, snapshotWanted])
+
+  useEffect(() => {
+    snapshotSchedulerRef.current = scheduleSnapshot
+  }, [scheduleSnapshot])
+
+  /**
+   * 翻页。
+   *
+   *   直接：调用 goRight/goLeft，不播任何动画（默认；不截图、不耗合成层）
+   *   平滑：整屏纸页推走（截图贴在上面滑出去）
+   *   仿真：只有被翻走的那一页绕书脊转走，带投影、折光和纸背
+   *
+   * 跨章时（本章到头）整屏都会变，单页纸页盖不住，改用"纸幕等新章节排好"的过渡。
+   * 没有截图（web/iOS、窗口不可见、首翻截失败）时退回一层纸色扫过——
+   * 只动 transform/opacity，任何机器都翻得动。
    */
   const turnPage = useCallback(
     (dir: 1 | -1) => {
       const view = viewRef.current
       if (!view) return
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-      if (styleRef.current.flow !== 'paginated' || reduced) {
-        void (dir > 0 ? view.goRight() : view.goLeft())
+      const mode = styleRef.current.pageTurn
+      const nav = (): Promise<void> => (dir > 0 ? view.goRight() : view.goLeft())
+
+      if (styleRef.current.flow !== 'paginated' || prefersReducedMotion()) {
+        void nav().catch(() => undefined)
+        return
+      }
+      // 直接翻页：不锁、不截图，立刻换页
+      if (mode === 'instant') {
+        dropHover()
+        void nav().catch(() => undefined)
+        snapshotSchedulerRef.current()
         return
       }
       if (turningRef.current) return
       turningRef.current = true
-      const id = ++turnSeqRef.current
-      setTurn({ id, dir })
 
       const host = hostRef.current
-      const out = host?.animate?.(
-        [
-          { transform: 'translateX(0) rotateY(0deg) scale(1)', filter: 'brightness(1)' },
-          {
-            transform: `translateX(${dir * -13}px) rotateY(${dir * -1.1}deg) scale(0.998)`,
-            filter: 'brightness(0.965)'
-          }
-        ],
-        { duration: 120, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
-      )
+      const layer = turnLayerRef.current
+      const renderer = view.renderer
+      const geometry = spreadRef.current
+      const width = host?.clientWidth ?? 0
+      const height = host?.clientHeight ?? 0
+      // 本章是否到头：到头就要换章，整屏都会变
+      const crossSection = dir > 0 ? Boolean(renderer?.atEnd) : Boolean(renderer?.atStart)
 
-      const started = performance.now()
-      const nav = dir > 0 ? view.goRight() : view.goLeft()
-      if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
-      // 兜底：排版异常时别让“正在翻页”的锁一直卡着
-      turnTimerRef.current = window.setTimeout(releaseTurn, 900)
+      const finish = (): void => {
+        releaseTurn()
+        snapshotSchedulerRef.current()
+      }
 
-      Promise.resolve(nav)
-        .catch(() => undefined)
-        .then(() => {
-          const wait = Math.max(0, 90 - (performance.now() - started))
-          const timer = window.setTimeout(() => {
-            out?.cancel()
-            host?.animate?.(
-              [
-                {
-                  transform: `translateX(${dir * 17}px) rotateY(${dir * 1.2}deg) scale(0.999)`,
-                  filter: 'brightness(1.03)'
-                },
-                { transform: 'translateX(0) rotateY(0deg) scale(1)', filter: 'brightness(1)' }
-              ],
-              { duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
-            )
-            if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
-            turnTimerRef.current = window.setTimeout(releaseTurn, 300)
-          }, wait)
-          turnTimersRef.current.push(timer)
+      const play = (bitmap: ImageBitmap | null): void => {
+        if (!turningRef.current || viewRef.current !== view || !layer || !host) {
+          bitmap?.close()
+          releaseTurn()
+          snapshotSchedulerRef.current()
+          return
+        }
+        // 悬停层不能被截进翻页动画里
+        dropHover()
+
+        /*
+         * 没有截图（网页 / iOS / 窗口被遮挡）：整块书页横向滑一下，内容在中途切换。
+         * 只动 transform / opacity——iframe 不进滤镜，任何机器都翻得动。
+         */
+        if (!bitmap && !crossSection) {
+          host.classList.add('reader__host--turning')
+          if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
+          turnTimerRef.current = window.setTimeout(finish, 1200)
+          const out = host.animate(
+            [
+              { transform: 'translateX(0)', opacity: 1 },
+              { transform: `translateX(${dir * -7}%)`, opacity: 0.06 }
+            ],
+            { duration: 150, easing: 'cubic-bezier(0.4, 0, 1, 1)', fill: 'forwards' }
+          )
+          void out.finished
+            .then(() => nav())
+            .catch(() => undefined)
+            .then(() => {
+              const back = host.animate(
+                [
+                  { transform: `translateX(${dir * 7}%)`, opacity: 0.06 },
+                  { transform: 'translateX(0)', opacity: 1 }
+                ],
+                { duration: 250, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' }
+              )
+              return back.finished.then(() => {
+                out.cancel()
+                back.cancel()
+                finish()
+              })
+            })
+            .catch(() => finish())
+          return
+        }
+
+        if (!turnPlayerRef.current) turnPlayerRef.current = new PageTurnPlayer(layer)
+        const player = turnPlayerRef.current
+
+        let kind: 'veil' | 'sheet' | 'slide' | 'curl'
+        if (!bitmap) kind = 'veil'
+        else if (crossSection) kind = 'sheet'
+        else kind = mode === 'curl' ? 'curl' : 'slide'
+
+
+        // 单页模式：整块舞台就是一页，翻页纸页就是整个宽度
+        const columns = geometry?.columns ?? 2
+        const leafWidth = columns === 2 ? Math.round(width / 2) : Math.round(width)
+        const leafLeft = dir > 0 ? width - leafWidth : 0
+        const leafSide: 'left' | 'right' = dir > 0 ? 'right' : 'left'
+
+        if (kind === 'curl' || kind === 'slide' || kind === 'sheet') {
+          // 有截图的三种都在舞台上操作，先把 iframe 提成合成层，翻完就摘掉
+          host.classList.add('reader__host--turning')
+        }
+
+        if (turnTimerRef.current) window.clearTimeout(turnTimerRef.current)
+        // 兜底：排版异常/动画被取消时别让“正在翻页”的锁一直卡着
+        turnTimerRef.current = window.setTimeout(finish, 1600)
+
+        const playing = player.play({
+          kind,
+          dir,
+          bitmap,
+          width,
+          height,
+          leaf: { left: leafLeft, width: leafWidth, side: leafSide },
+          nav: () => nav(),
+          crossSection
         })
-    },
-    [releaseTurn]
-  )
+        void playing.catch(() => undefined).then(finish)
+      }
 
+      // 有预取：直接播
+      const key = pageTurnKey()
+      const cached = snapshotRef.current
+      const canCapture =
+        Boolean(host) &&
+        Boolean(layer) &&
+        Boolean(window.api.reader?.capturePage) &&
+        !overlayRef.current &&
+        !menuOpenRef.current &&
+        !inkDocRef.current &&
+        !document.querySelector('.book-stage')
+
+      if (canCapture && cached && key && cached.key === key) {
+        snapshotRef.current = null
+        play(cached.bitmap)
+        return
+      }
+
+      // 没预取：不能截就退回纸色扫过
+      if (!canCapture) {
+        play(null)
+        return
+      }
+
+      // 能截：现截一张（首翻多等几十毫秒），失败就退回纸色扫过
+      dropHover()
+      turnTimerRef.current = window.setTimeout(finish, 2000)
+      const stage = host
+      if (!stage) {
+        releaseTurn()
+        return
+      }
+      void (async () => {
+        const bitmap = await captureStage(stage)
+        if (!turningRef.current || viewRef.current !== view) {
+          bitmap?.close()
+          return
+        }
+        play(bitmap)
+      })()
+    },
+    [dropHover, pageTurnKey, releaseTurn]
+  )
   useEffect(() => {
     turnPageRef.current = turnPage
   }, [turnPage])
@@ -1116,10 +1711,9 @@ export default function Reader({
 
   const closeAi = (): void => {
     setAiTarget(null)
-    if (highlightViewRef.current) {
-      clearAllHighlights(highlightViewRef.current)
-      highlightViewRef.current = null
-    }
+    clearSelectionInk(inkDocRef.current)
+    inkDocRef.current = null
+    dropHover()
   }
 
   const closeOverlays = useCallback(() => {
@@ -1127,12 +1721,10 @@ export default function Reader({
     setShowToc(false)
     setShowSettings(false)
     setAiTarget(null)
-    setDictTarget(null)
-    if (highlightViewRef.current) {
-      clearAllHighlights(highlightViewRef.current)
-      highlightViewRef.current = null
-    }
-  }, [])
+    clearSelectionInk(inkDocRef.current)
+    inkDocRef.current = null
+    dropHover()
+  }, [dropHover])
 
   useEffect(() => {
     closeOverlaysRef.current = closeOverlays
@@ -1140,14 +1732,19 @@ export default function Reader({
 
   // ---- 划词菜单的动作 ----
 
-  const openDict = useCallback(
-    (word: string) => {
-      setDictTarget(word)
-      setAiTarget(null)
-      closeMenu()
-    },
-    [closeMenu]
-  )
+  const lookupInEudic = useCallback(async () => {
+    if (!menu?.word) return
+    const word = menu.word
+    closeMenu()
+    try {
+      const result = await window.api.eudic.open(word)
+      if (!result.ok) {
+        showToast(result.message ?? `未找到欧路词典，已复制「${word}」`, 'info')
+      }
+    } catch (e) {
+      showToast(`打开欧路词典失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
+    }
+  }, [menu, closeMenu, showToast])
 
   const sendToAi = useCallback(() => {
     if (!menu) return
@@ -1160,43 +1757,8 @@ export default function Reader({
       before: menu.before,
       after: menu.after
     })
-    setDictTarget(null)
     closeMenu()
   }, [menu, closeMenu])
-
-  const collectFromMenu = useCallback(async () => {
-    if (!menu) return
-    let definition: string | null = null
-    if (menu.word) {
-      try {
-        const result = await window.api.dict.lookup(menu.word)
-        const html = result.entries[0]?.html
-        if (html) definition = htmlToText(html).slice(0, 300)
-      } catch {
-        definition = null
-      }
-    }
-    const term = menu.word ?? menu.text
-    try {
-      const added = await window.api.vocab.add({
-        term,
-        definition,
-        sentence: menu.sentence,
-        bookId,
-        bookTitle: title,
-        cfi: menu.cfi,
-        source: 'manual'
-      })
-      showToast(
-        added.duplicate ? `已在生词本里：${term.slice(0, 24)}` : `已加入生词本：${term.slice(0, 24)}`,
-        added.duplicate ? 'info' : 'ok'
-      )
-    } catch (e) {
-      showToast(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
-    } finally {
-      closeMenu()
-    }
-  }, [menu, bookId, title, showToast, closeMenu])
 
   const copyFromMenu = useCallback(async () => {
     if (!menu) return
@@ -1210,30 +1772,15 @@ export default function Reader({
     }
   }, [menu, showToast, closeMenu])
 
-  const speakFromMenu = useCallback(async () => {
+  const speakFromMenu = useCallback(() => {
     if (!menu) return
     const text = menu.word ?? menu.text
     closeMenu()
 
-    // 优先用词典自带的真人发音，取不到再退回系统 TTS
-    if (menu.word) {
-      try {
-        const result = await window.api.dict.lookup(menu.word)
-        const sound = result.entries[0]?.html.match(/data-sound="([^"]+)"/)?.[1]
-        if (sound) {
-          const dataUrl = await window.api.dict.audio(sound)
-          if (dataUrl) {
-            await new Audio(dataUrl).play()
-            return
-          }
-        }
-      } catch {
-        // 落回系统 TTS
-      }
-    }
-
+    // 本地词典的真人发音随词典一起移除；这里用系统 TTS
     const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = 'en-US'
+    utterance.lang = menu.word ? 'en-US' : /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US'
+    utterance.rate = 0.92
     window.speechSynthesis.speak(utterance)
   }, [menu, closeMenu])
 
@@ -1243,9 +1790,16 @@ export default function Reader({
     interaction.sentenceModifier === 'Control' ? 'Ctrl' : interaction.sentenceModifier
 
   return (
-    <div className="reader" data-theme={style.theme}>
+    <div
+      className={`reader${entering ? ' reader--entering' : ''}${leaving ? ' reader--leaving' : ''}`}
+      data-theme={style.theme}
+    >
       <header className="reader__bar">
-        <button className="btn btn--ghost btn--small reader__back" onClick={onBack} title="返回书库">
+        <button
+          className="btn btn--ghost btn--small reader__back"
+          onClick={requestBack}
+          title="返回书库"
+        >
           <Icon name="arrow-left" size={15} />
           书库
         </button>
@@ -1295,15 +1849,42 @@ export default function Reader({
       <div className="reader__stage">
         <div className="reader__host" ref={hostRef} />
 
-        {turn && (
-          <div
-            key={turn.id}
-            className={`reader__turn reader__turn--${turn.dir > 0 ? 'next' : 'prev'}`}
-            aria-hidden="true"
+        {/* 双页摊开的书：中缝 + 两侧纸边 + 左右页码。只做覆盖，不参与排版 */}
+        <div
+          className={`reader__spread${spread && style.flow !== 'scrolled' ? ' is-ready' : ''}`}
+          style={
+            {
+              '--spread-w': `${spread?.spreadWidth ?? 0}px`,
+              '--spread-h': `${spread?.height ?? 0}px`,
+              '--spread-top': `${spread?.top ?? 0}px`,
+              '--page-w': `${spread?.pageWidth ?? 0}px`
+            } as React.CSSProperties
+          }
+          aria-hidden="true"
+        >
+          {spread && spread.columns === 2 && (
+            <>
+              <span className="reader__spread-gutter" />
+              <span className="reader__spread-edge reader__spread-edge--left" />
+              <span className="reader__spread-edge reader__spread-edge--right" />
+            </>
+          )}
+          <span
+            className={`reader__folio reader__folio--left${
+              spread && spread.columns === 1 ? ' reader__folio--single' : ''
+            }`}
           >
-            <span className="reader__turn-sheet" />
-          </div>
-        )}
+            <b key={`l${pageState.left}`}>{pageState.left}</b>
+          </span>
+          {spread && spread.columns === 2 && (
+            <span className="reader__folio reader__folio--right">
+              <b key={`r${pageState.right}`}>{pageState.right}</b>
+            </span>
+          )}
+        </div>
+
+        {/* 翻页覆盖层；内容由 PageTurnPlayer 在翻页时创建 */}
+        <div className="reader__turn-layer" ref={turnLayerRef} aria-hidden="true" />
 
         {!ready && !error && (
           <div className="reader__overlay reader__overlay--loading">
@@ -1321,7 +1902,7 @@ export default function Reader({
             </span>
             <p className="reader__overlay-title">这本书打不开</p>
             <p className="reader__error-detail">{error}</p>
-            <button className="btn" onClick={onBack}>
+            <button className="btn" onClick={requestBack}>
               <Icon name="arrow-left" size={14} />
               返回书库
             </button>
@@ -1396,7 +1977,7 @@ export default function Reader({
                       }))
                     }
                   >
-                    −
+                    A−
                   </button>
                   <span className="setting__value">{style.lineHeight.toFixed(1)}</span>
                   <button
@@ -1425,7 +2006,7 @@ export default function Reader({
                       }))
                     }
                   >
-                    −
+                    A−
                   </button>
                   <span className="setting__value">
                     {style.paragraphSpacing === 0 ? '书' : style.paragraphSpacing.toFixed(1)}
@@ -1445,13 +2026,28 @@ export default function Reader({
               </div>
 
               <div className="setting">
-                <span className="setting__label">字体</span>
+                <span className="setting__label">中文字体</span>
                 <div className="setting__control setting__control--wrap">
                   {FONTS.map((font) => (
                     <button
                       key={font.key}
                       className={`btn btn--small font-option font-option--${font.key}${style.fontFamily === font.key ? ' is-active' : ''}`}
                       onClick={() => setStyle((s) => ({ ...s, fontFamily: font.key }))}
+                    >
+                      {font.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="setting">
+                <span className="setting__label">英文字体</span>
+                <div className="setting__control setting__control--wrap">
+                  {LATIN_FONT_OPTIONS.map((font) => (
+                    <button
+                      key={font.value}
+                      className={`btn btn--small font-option font-option--latin-${font.value}${style.latinFont === font.value ? ' is-active' : ''}`}
+                      onClick={() => setStyle((s) => ({ ...s, latinFont: font.value }))}
                     >
                       {font.label}
                     </button>
@@ -1494,6 +2090,23 @@ export default function Reader({
               </div>
 
               <div className="setting">
+                <span className="setting__label">翻页动画</span>
+                <div className="setting__control setting__control--wrap">
+                  {TURN_MODES.map((mode) => (
+                    <button
+                      key={mode.key}
+                      className={`btn btn--small${style.pageTurn === mode.key ? ' is-active' : ''}`}
+                      onClick={() => setStyle((s) => ({ ...s, pageTurn: mode.key }))}
+                      disabled={style.flow === 'scrolled'}
+                      title={mode.hint}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="setting">
                 <span className="setting__label">两端对齐</span>
                 <div className="setting__control">
                   <button
@@ -1523,15 +2136,6 @@ export default function Reader({
           />
         )}
 
-        {dictTarget && (
-          <DictPanel
-            word={dictTarget}
-            onClose={() => setDictTarget(null)}
-            onOpenSettings={() => setShowAiSettings(true)}
-            onPickWord={(next) => setDictTarget(next)}
-          />
-        )}
-
         {menu && (
           <SelectionMenu
             x={menu.x}
@@ -1540,13 +2144,10 @@ export default function Reader({
             text={menu.text}
             canLookup={Boolean(menu.word)}
             onClose={closeMenu}
-            onLookup={() => {
-              if (menu.word) openDict(menu.word)
-            }}
+            onLookup={() => void lookupInEudic()}
             onAskAi={sendToAi}
-            onCollect={() => void collectFromMenu()}
             onCopy={() => void copyFromMenu()}
-            onSpeak={() => void speakFromMenu()}
+            onSpeak={speakFromMenu}
           />
         )}
       </div>
@@ -1567,7 +2168,7 @@ export default function Reader({
           className="btn btn--ghost btn--icon reader__nav"
           onClick={() => step(-1)}
           title="上一页（←）"
-          aria-label="上一页"
+          aria-label="上一页（←）"
         >
           <Icon name="arrow-left" size={16} />
         </button>
@@ -1585,13 +2186,22 @@ export default function Reader({
           />
         </div>
         {/* 右下角：第几页 / 共几页 + 百分比。
+            摊开时显示「第 21–22 页」，单页时只有"第 21 页"。
             总页数要等后台逐章排完才准，没算完先只显示当前页，避免给出错的数字。 */}
         {showPages && (
           <span className="reader__pages" aria-label="页码">
             第{' '}
-            <b key={pageState.current} className="reader__page-num">
-              {pageState.current}
+            <b key={`l${pageState.left}`} className="reader__page-num">
+              {pageState.left}
             </b>
+            {pageState.right !== pageState.left && (
+              <>
+                –
+                <b key={`r${pageState.right}`} className="reader__page-num">
+                  {pageState.right}
+                </b>
+              </>
+            )}
             {pageState.total ? ` / ${pageState.total} 页` : ' 页'}
             {pageState.measuring && !pageState.total && (
               <em className="reader__pages-tip"> · 计算页数…</em>
@@ -1606,7 +2216,7 @@ export default function Reader({
           className="btn btn--ghost btn--icon reader__nav"
           onClick={() => step(1)}
           title="下一页（→）"
-          aria-label="下一页"
+          aria-label="下一页（→）"
         >
           <Icon name="arrow-right" size={16} />
         </button>

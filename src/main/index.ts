@@ -20,8 +20,8 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    // 首次渲染前露出的窗口底色：跟开屏的深墨一致，避免一闪而过的白屏
-    backgroundColor: '#171310',
+    // 首次渲染前露出的窗口底色：和开屏、书库同一张纸，避免一闪而过的深色/白色
+    backgroundColor: '#f7f1e6',
     title: 'AYreader',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

@@ -89,14 +89,6 @@
   animation-delay: 60ms;
 }
 
-.sel-menu__item:nth-of-type(5) {
-  animation-delay: 80ms;
-}
-
-.sel-menu__item:nth-of-type(6) {
-  animation-delay: 100ms;
-}
-
 @keyframes sel-item-in {
   from {
     opacity: 0;

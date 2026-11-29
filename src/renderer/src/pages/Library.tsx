@@ -1,17 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Book } from '@core/types'
 import { bytesToBlob, makeBook } from '../lib/foliate'
 import { normalizeMeta } from '@core/epub/metadata'
 import SettingsDialog from '../components/SettingsDialog'
-import { BrandMark, Wordmark } from '../components/Brand'
+import { Wordmark } from '../components/Brand'
 import { Icon } from '../components/Icon'
 import type { BookOpenOrigin } from '../components/BookOpening'
 import '../styles/library.css'
 
 interface LibraryProps {
   onOpen: (book: Book, origin: BookOpenOrigin) => void
-  onOpenVocab: () => void
-  onOpenReview: () => void
+  /** 从阅读器返回时跳过页头/书卡的入场动画，方便关书动画量到稳定的卡片位置 */
+  returning?: boolean
+  /** 正在被"拿起来"的那本书：书卡封面先藏起来，由开书过场的替身接手 */
+  openingId?: string | null
+  /** 正在飞回来落位的那本书：书卡封面先藏起来，等飞行落位当帧再换回真实书卡 */
+  closingId?: string | null
 }
 
 interface ImportMessage {
@@ -23,6 +27,12 @@ const SUPPORTED = 'EPUB / PDF / MOBI / AZW3 / FB2 / CBZ / TXT'
 
 /** 封面延迟回收：开书过场会在书库卸载之后继续用同一个 blob URL */
 const COVER_REVOKE_DELAY = 30_000
+
+/** 从阅读器回来时恢复书架滚动位置：关书动画要飞回用户离开时看到的那一格 */
+let lastGridScrollTop = 0
+
+/** 缓存最近一次书库列表：从阅读器返回时首帧就能渲染书卡，关书动画无需等异步查库即可量到目标格 */
+let lastBooksCache: Book[] = []
 
 /**
  * Uint8Array → 独立 ArrayBuffer。
@@ -40,9 +50,20 @@ interface BookCardProps {
   index: number
   onOpen: (book: Book, origin: BookOpenOrigin) => void
   onRemove: (book: Book) => void
+  /** 这本书正在被开书过场接管：封面先隐身，避免和替身叠成两层 */
+  opening?: boolean
+  /** 这本书正在等合书过场飞回来：封面先隐身，落位当帧再出现 */
+  closing?: boolean
 }
 
-function BookCard({ book, index, onOpen, onRemove }: BookCardProps): React.JSX.Element {
+function BookCard({
+  book,
+  index,
+  onOpen,
+  onRemove,
+  opening = false,
+  closing = false
+}: BookCardProps): React.JSX.Element {
   const [url, setUrl] = useState<string | null>(null)
   const [loaded, setLoaded] = useState(false)
   const coverRef = useRef<HTMLElement | null>(null)
@@ -102,22 +123,13 @@ function BookCard({ book, index, onOpen, onRemove }: BookCardProps): React.JSX.E
     const card = cardRef.current
     if (!card) return
     const rect = card.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
+    if (!rect.width) return
     const px = (event.clientX - rect.left) / rect.width
-    const py = (event.clientY - rect.top) / rect.height
-    card.style.setProperty('--ry', `${(px - 0.5) * 9}deg`)
-    card.style.setProperty('--rx', `${(0.5 - py) * 7}deg`)
     card.style.setProperty('--mx', `${px * 100}%`)
-    card.style.setProperty('--my', `${py * 100}%`)
   }
 
-  const resetTilt = (): void => {
-    const card = cardRef.current
-    if (!card) return
-    card.style.setProperty('--ry', '0deg')
-    card.style.setProperty('--rx', '0deg')
-    card.style.setProperty('--mx', '50%')
-    card.style.setProperty('--my', '40%')
+  const resetSheen = (): void => {
+    cardRef.current?.style.setProperty('--mx', '50%')
   }
 
   const percent = Math.round(book.percent * 100)
@@ -128,10 +140,11 @@ function BookCard({ book, index, onOpen, onRemove }: BookCardProps): React.JSX.E
   return (
     <li
       ref={cardRef}
-      className="book-card"
+      className={`book-card${opening ? ' is-opening' : ''}${closing ? ' is-closing' : ''}`}
+      data-book-id={book.id}
       style={{ '--i': index } as React.CSSProperties}
       onMouseMove={onPointerMove}
-      onMouseLeave={resetTilt}
+      onMouseLeave={resetSheen}
     >
       <button
         className="book-card__open"
@@ -197,32 +210,36 @@ function BookCard({ book, index, onOpen, onRemove }: BookCardProps): React.JSX.E
   )
 }
 
-export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryProps): React.JSX.Element {
-  const [books, setBooks] = useState<Book[]>([])
+export default function Library({
+  onOpen,
+  returning = false,
+  openingId = null,
+  closingId = null
+}: LibraryProps): React.JSX.Element {
+  const [books, setBooks] = useState<Book[]>(() => lastBooksCache)
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<ImportMessage | null>(null)
   const [version, setVersion] = useState('')
   const [showSettings, setShowSettings] = useState(false)
-  const [reviewStats, setReviewStats] = useState<{ total: number; dueToday: number } | null>(null)
-  const [vocabCount, setVocabCount] = useState(0)
   const [query, setQuery] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const gridRef = useRef<HTMLUListElement | null>(null)
   const dragDepthRef = useRef(0)
+  /** 从阅读器返回后，本次挂载不再播放入场动画（否则关书一结束书卡又弹一次） */
+  const returnedRef = useRef(returning)
+  if (returning) returnedRef.current = true
+
+  // 回到书库的第一帧就恢复滚动：后面的关书动画要量目标卡的 rect
+  useLayoutEffect(() => {
+    const grid = gridRef.current
+    if (grid) grid.scrollTop = lastGridScrollTop
+  }, [])
 
   const refresh = useCallback(async () => {
     const list = await window.api.books.list()
+    lastBooksCache = list
     setBooks(list)
-  }, [])
-
-  const refreshStats = useCallback(async () => {
-    const [stats, vocab] = await Promise.all([
-      window.api.review.stats().catch(() => null),
-      window.api.vocab.list().catch(() => [])
-    ])
-    if (stats) setReviewStats({ total: stats.total, dueToday: stats.dueToday })
-    else setReviewStats(null)
-    setVocabCount(vocab.length)
   }, [])
 
   useEffect(() => {
@@ -230,8 +247,7 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
       setMessage({ text: `读取书库失败：${String(e)}`, kind: 'bad' })
     )
     window.api.app.getVersion().then(setVersion).catch(() => setVersion(''))
-    void refreshStats()
-  }, [refresh, refreshStats])
+  }, [refresh])
 
   /**
    * 导入流程：主进程只管存字节，元数据由渲染层用 foliate-js 解析后回填。
@@ -285,7 +301,6 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
       }
 
       await refresh()
-      await refreshStats()
       setBusy(false)
 
       const parts: string[] = []
@@ -297,7 +312,7 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
         kind: failures.length ? 'bad' : imported ? 'ok' : 'info'
       })
     },
-    [refresh, refreshStats]
+    [refresh]
   )
 
   /**
@@ -333,14 +348,13 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
 
   const removeBook = useCallback(
     async (book: Book) => {
-      if (!window.confirm(`从书库删除《${book.title}》？\n文件会一并删除，生词与笔记也一起清除。`)) {
+      if (!window.confirm(`从书库删除《${book.title}》？\n文件会一并删除。`)) {
         return
       }
       await window.api.books.remove(book.id)
       await refresh()
-      await refreshStats()
     },
-    [refresh, refreshStats]
+    [refresh]
   )
 
   const normalizedQuery = query.trim().toLowerCase()
@@ -353,7 +367,7 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
 
   return (
     <div
-      className={`library${dragging ? ' library--dragging' : ''}`}
+      className={`library${dragging ? ' library--dragging' : ''}${returning || returnedRef.current ? ' library--returning' : ''}`}
       onDragOver={(e) => {
         e.preventDefault()
         setDragging(true)
@@ -372,61 +386,22 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
       onDrop={onDrop}
     >
       <header className="library__hero">
-        <div className="library__brand">
-          <BrandMark size={46} />
-          <div className="library__brand-text">
-            <h1 className="library__title">
-              <Wordmark size="md" />
-            </h1>
-            <p className="library__subtitle">本地图书 · 划词 AI 解释 · 生词复习</p>
-          </div>
-        </div>
-
-        <div className="library__stats" aria-label="书库统计">
-          <div className="library-stat">
-            <span className="library-stat__label">藏书</span>
-            <span className="library-stat__value">
-              {books.length}
-              <em>本</em>
+        <div className="library__masthead">
+          <h1 className="library__title">
+            <Wordmark size="md" />
+          </h1>
+          <p className="library__meta" aria-label="书库统计">
+            <span>
+              藏书 <b>{books.length}</b> 本
             </span>
-          </div>
-          <span className="library__stats-sep" aria-hidden="true" />
-          <div className="library-stat">
-            <span className="library-stat__label">在读</span>
-            <span className="library-stat__value">
-              {readingCount}
-              <em>本</em>
+            <span className="library__meta-sep" aria-hidden="true">·</span>
+            <span>
+              在读 <b>{readingCount}</b> 本
             </span>
-          </div>
-          <span className="library__stats-sep" aria-hidden="true" />
-          <div className="library-stat">
-            <span className="library-stat__label">生词</span>
-            <span className="library-stat__value">
-              {vocabCount}
-              <em>条</em>
-            </span>
-          </div>
-          <span className="library__stats-sep" aria-hidden="true" />
-          <div className={`library-stat${reviewStats?.dueToday ? ' is-due' : ''}`}>
-            <span className="library-stat__label">待复习</span>
-            <span className="library-stat__value">
-              {reviewStats?.dueToday ?? 0}
-              <em>条</em>
-            </span>
-          </div>
+          </p>
         </div>
 
         <div className="library__header-actions">
-          <button className="btn btn--ghost" onClick={onOpenVocab}>
-            <Icon name="bookmark" size={15} />
-            生词本
-            {vocabCount > 0 && <span className="btn__badge">{vocabCount}</span>}
-          </button>
-          <button className="btn btn--ghost" onClick={onOpenReview}>
-            <Icon name="review" size={15} />
-            复习
-            {reviewStats?.dueToday ? <span className="btn__badge">{reviewStats.dueToday}</span> : null}
-          </button>
           <button className="btn btn--ghost" onClick={() => setShowSettings(true)}>
             <Icon name="settings" size={15} />
             设置
@@ -523,7 +498,13 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
           </button>
         </div>
       ) : (
-        <ul className="library__grid">
+        <ul
+          className="library__grid"
+          ref={gridRef}
+          onScroll={(e) => {
+            lastGridScrollTop = e.currentTarget.scrollTop
+          }}
+        >
           {visibleBooks.map((book, index) => (
             <BookCard
               key={book.id}
@@ -531,6 +512,8 @@ export default function Library({ onOpen, onOpenVocab, onOpenReview }: LibraryPr
               index={index}
               onOpen={onOpen}
               onRemove={removeBook}
+              opening={book.id === openingId}
+              closing={book.id === closingId}
             />
           ))}
           <li className="library__add-card" style={{ '--i': visibleBooks.length } as React.CSSProperties}>

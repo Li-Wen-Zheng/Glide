@@ -1,7 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Book } from '@core/types'
-import { BrandMark } from './Brand'
-import '../styles/book-opening.css'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import type { Book, ReaderTheme } from '@core/types'
+import BookStage from './BookStage'
+import { bookGeometry } from '../lib/book-stage'
+import {
+  OPEN_TIMING,
+  cancelAll,
+  playOpenStage,
+  readStageElements,
+  revealStage
+} from '../lib/book-motion'
 
 export interface BookOpenOrigin {
   left: number
@@ -14,169 +21,142 @@ export interface BookOpenOrigin {
 interface BookOpeningProps {
   book: Book
   origin: BookOpenOrigin
-  /** 阅读器是否已经渲染出第一页；没就绪时保持“正在打开”，避免露出白屏 */
+  /** 阅读器是否已经渲染出第一页；没有就绪时留在满屏纸幕上等它 */
   ready: boolean
+  /** 书本身的阅读主题：纸张展开过程中平滑对齐它，揭幕时不闪色 */
+  targetTheme?: ReaderTheme
+  /** 纸张已经铺满全屏（书库可以卸载、阅读器切为前台了） */
+  onCovered: () => void
+  /** 幕布开始揭开：让阅读器舞台同步做一次轻弹落位 */
+  onRevealing?: () => void
   onDone: () => void
 }
 
-const EXIT_MS = 540
-const MIN_TOTAL_MS = 1150
+/** 阅读器再慢也不能让幕布一直挂着；到点直接揭幕 */
 const FALLBACK_MS = 8000
+/** 减少动效时，纸幕几乎立刻铺上，只留一帧给阅读器挂载 */
+const REDUCED_COVER_AT = 40
+const REDUCED_REVEAL_MS = 80
 
 /**
- * 点击书卡后的过场：封面从书架上飞起来 → 书页向两侧展开 → 淡出到阅读器。
- * 这层同时盖住阅读器的加载时间，避免“点开—白屏—跳一下”。
+ * 开书过场：点中一本书之后，一口气从书架卡片位置弹起、飞到正中掀开封面，
+ * 再由这页纸自己摊开铺满全屏。整段是一条连续的 iOS 弹簧曲线，中间没有分段停顿。
+ *
+ * 时间线在 lib/book-motion.ts，合书是它的反放——两段共用一个舞台，改一边就是改两边。
  */
-export default function BookOpening({
+function BookOpening({
   book,
   origin,
   ready,
+  targetTheme = 'light',
+  onCovered,
+  onRevealing,
   onDone
 }: BookOpeningProps): React.JSX.Element {
   const reduced = useMemo(
     () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
     []
   )
-  const [phase, setPhase] = useState<'fly' | 'open' | 'leave'>('fly')
-  const leavingRef = useRef(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
+  const animsRef = useRef<Animation[]>([])
   const timersRef = useRef<number[]>([])
+  const filledRef = useRef(false)
+  const leavingRef = useRef(false)
+  const readyRef = useRef(ready)
+  readyRef.current = ready
+  const onCoveredRef = useRef(onCovered)
+  onCoveredRef.current = onCovered
+  const onRevealingRef = useRef(onRevealing)
+  onRevealingRef.current = onRevealing
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
-  const startedAtRef = useRef(performance.now())
 
-  const geometry = useMemo(() => {
-    const vw = window.innerWidth
-    const vh = window.innerHeight
-    const toW = Math.max(196, Math.min(292, vw * 0.22))
-    const toH = toW * 1.5
-    const pageW = toW * 0.9
-    const bookW = toW + pageW - 2
-    const left = Math.round((vw - bookW) / 2)
-    const top = Math.round((vh - toH) / 2)
-    return {
-      fromLeft: origin.left,
-      fromTop: origin.top,
-      fromWidth: origin.width,
-      fromHeight: origin.height,
-      coverLeft: left,
-      coverTop: top,
-      coverW: toW,
-      coverH: toH,
-      pageLeft: left + toW - 2,
-      pageTop: top,
-      pageW,
-      pageH: toH
-    }
-  }, [origin])
-
-  const schedule = (fn: () => void, ms: number): void => {
-    const id = window.setTimeout(fn, ms)
-    timersRef.current.push(id)
-  }
-
-  useEffect(() => {
-    schedule(() => setPhase('open'), reduced ? 20 : 500)
-    schedule(
-      () => {
-        // 兜底：无论阅读器有没有回调，过场都不能把用户关在外面
-        if (!leavingRef.current) leave()
-      },
-      reduced ? 600 : FALLBACK_MS
+  const leave = useCallback(() => {
+    if (leavingRef.current) return
+    leavingRef.current = true
+    onRevealingRef.current?.()
+    const duration = reduced ? REDUCED_REVEAL_MS : OPEN_TIMING.revealFor
+    const root = rootRef.current
+    const els = root ? readStageElements(root) : null
+    if (els) revealStage(els, duration)
+    // 揭幕用定时器收尾：动画被节流 / 取消时也不会把舞台卡在屏幕上
+    timersRef.current.push(
+      window.setTimeout(() => onDoneRef.current(), duration + 48)
     )
+  }, [reduced])
+
+  const cover = useCallback(() => {
+    if (filledRef.current) return
+    filledRef.current = true
+    onCoveredRef.current()
+    if (readyRef.current) {
+      leave()
+      return
+    }
+    timersRef.current.push(
+      window.setTimeout(() => {
+        if (!leavingRef.current) leave()
+      }, FALLBACK_MS)
+    )
+  }, [leave])
+
+  useLayoutEffect(() => {
+    const root = rootRef.current
+    if (!root) return
+    const card = {
+      left: origin.left,
+      top: origin.top,
+      width: Math.max(1, origin.width),
+      height: Math.max(1, origin.height)
+    }
+    const geometry = bookGeometry(card)
+    // 舞台里的书始终按书卡尺寸排版，只靠 transform 缩放；字号跟着 --book-w 走
+    root.style.setProperty('--bw', `${geometry.cardWidth}px`)
+    root.style.setProperty('--bh', `${geometry.cardHeight}px`)
+    root.style.setProperty('--book-w', `${geometry.cardWidth}px`)
+    // 位移取整到整像素（保持合成层锐利），余量用布局补：起飞那一帧正好压在书卡上
+    root.style.setProperty('--book-shift-x', `${geometry.shiftX}px`)
+    root.style.setProperty('--book-shift-y', `${geometry.shiftY}px`)
+
+    const els = readStageElements(root)
+    // 减少动效时舞台走纯 CSS 分支（纸色直接铺满），不需要 WAAPI 时间线
+    if (els && !reduced) animsRef.current = playOpenStage(els, geometry)
+
+    timersRef.current.push(
+      window.setTimeout(cover, reduced ? REDUCED_COVER_AT : OPEN_TIMING.filledAt)
+    )
+
     return () => {
       for (const id of timersRef.current) window.clearTimeout(id)
       timersRef.current = []
+      cancelAll(animsRef.current)
+      animsRef.current = []
+      // StrictMode 会把 effect 跑两遍：第一遍的动画会被上面取消，所以标记必须复位，
+      // 否则第二遍会以为"已经铺满了"，整段过场就变成一张静止的纸
+      filledRef.current = false
+      leavingRef.current = false
     }
-    // 只在挂载时执行一次；leave 通过 ref 语义保持最新即可
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
-
-  const leave = (): void => {
-    if (leavingRef.current) return
-    leavingRef.current = true
-    setPhase('leave')
-    schedule(
-      () => {
-        onDoneRef.current()
-      },
-      reduced ? 160 : EXIT_MS
-    )
-  }
+  }, [origin, cover, reduced])
 
   useEffect(() => {
-    if (!ready) return
-    const elapsed = performance.now() - startedAtRef.current
-    const wait = Math.max(0, (reduced ? 120 : MIN_TOTAL_MS) - elapsed)
-    schedule(() => leave(), wait)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, reduced])
-
-  const style = {
-    '--from-left': `${geometry.fromLeft}px`,
-    '--from-top': `${geometry.fromTop}px`,
-    '--from-w': `${geometry.fromWidth}px`,
-    '--from-h': `${geometry.fromHeight}px`,
-    '--cover-left': `${geometry.coverLeft}px`,
-    '--cover-top': `${geometry.coverTop}px`,
-    '--cover-w': `${geometry.coverW}px`,
-    '--cover-h': `${geometry.coverH}px`,
-    '--page-left': `${geometry.pageLeft}px`,
-    '--page-top': `${geometry.pageTop}px`,
-    '--page-w': `${geometry.pageW}px`,
-    '--page-h': `${geometry.pageH}px`
-  } as React.CSSProperties
+    if (ready && filledRef.current) leave()
+  }, [ready, leave])
 
   return (
-    <div
-      className={`book-open book-open--${phase}`}
-      style={style}
-      role="status"
-      aria-live="polite"
-      aria-label={`正在打开《${book.title}》`}
+    <BookStage
+      title={book.title}
+      author={book.author}
+      coverSrc={origin.coverSrc}
+      theme={targetTheme}
+      label={`正在打开《${book.title}》`}
+      rootRef={rootRef}
+      reduced={reduced}
       onPointerDown={() => {
-        if (ready) leave()
+        // 阅读器已经就绪、只是还在等铺满时，点一下可以提前揭幕
+        if (readyRef.current && filledRef.current) leave()
       }}
-    >
-      <div className="book-open__veil" />
-
-      <div className="book-open__glow" aria-hidden="true">
-        <BrandMark size={128} variant="line" animated />
-      </div>
-
-      <div className="book-open__page" aria-hidden="true">
-        <div className="book-open__page-inner">
-          <span className="book-open__eyebrow">AYREADER · 正在打开</span>
-          <p className="book-open__book-title">{book.title}</p>
-          <p className="book-open__book-author">{book.author ?? '未知作者'}</p>
-          <span className="book-open__rule" />
-          <p className="book-open__loading">
-            正在铺开书页
-            <i />
-            <i />
-            <i />
-          </p>
-          {book.percent > 0 && (
-            <p className="book-open__resume">
-              将回到上次读到的 {Math.max(1, Math.round(book.percent * 100))}%
-            </p>
-          )}
-        </div>
-        <span className="book-open__page-edge" />
-      </div>
-
-      <div className={`book-open__cover${origin.coverSrc ? '' : ' book-open__cover--empty'}`}>
-        {origin.coverSrc ? (
-          <img src={origin.coverSrc} alt="" draggable={false} />
-        ) : (
-          <span className="book-open__initial">{book.title.slice(0, 1)}</span>
-        )}
-        <span className="book-open__cover-shine" />
-        <span className="book-open__spine" />
-      </div>
-
-      <span className="book-open__footnote">
-        {ready ? '书页已就绪 · 点击任意处进入' : '书页正在展开'}
-      </span>
-    </div>
+    />
   )
 }
+
+export default BookOpening

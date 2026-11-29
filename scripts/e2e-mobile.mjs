@@ -465,33 +465,6 @@ try {
     return `${early} → ${later} 字`
   })
 
-  // ---- E 数据 ----
-  await test('E11 加入生词本', async () => {
-    const before = await cdp.evaluate(`(async () => (await window.api.vocab.list()).length)()`)
-    await cdp.evaluate(clickByText('关闭'))
-    await sleep(400)
-    const added = await cdp.evaluate(`(async () => {
-      const word = await window.api.vocab.add({ term: 'threshold-e2e', definition: '门槛' });
-      return word.duplicate ? 'duplicate' : 'added';
-    })()`)
-    const after = await cdp.evaluate(`(async () => (await window.api.vocab.list()).length)()`)
-    if (after <= before) throw new Error(`生词数没变：${before} → ${after}`)
-    return `${before} → ${after}（${added}）`
-  })
-
-  await test('E12 导出 CSV 落到文件', async () => {
-    const report = await cdp.evaluate(`(async () => {
-      const written = await window.api.vocab.exportCsv();
-      const fs = window.Capacitor?.Plugins?.Filesystem;
-      const file = await fs.readFile({ path: written.path, directory: 'DOCUMENTS' });
-      const text = typeof file.data === 'string' ? file.data : '';
-      return { path: written.path, count: written.count, head: text.slice(0, 40), hasTerm: text.includes('threshold-e2e') };
-    })()`)
-    if (!report.head.startsWith('\ufeff')) throw new Error('CSV 没有 BOM，Excel 会乱码')
-    if (!report.hasTerm) throw new Error('CSV 里没有刚加的测试词条')
-    return `${report.count} 条 → ${report.path}`
-  })
-
   // ---- 截图存档 ----
   const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' })
   const shotPath = join(tmpdir(), 'ayreader-e2e.png')

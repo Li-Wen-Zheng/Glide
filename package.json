@@ -1,7 +1,7 @@
 {
   "name": "ayreader",
   "version": "0.1.0",
-  "description": "本地图书阅读器 · 划词 AI 解释 · 生词本与复习",
+  "description": "本地图书阅读器 · 划词 AI 解释",
   "author": "AYreader",
   "main": "./out/main/index.js",
   "license": "MIT",
@@ -23,7 +23,6 @@
     "smoke": "node scripts/e2e-smoke.mjs",
     "e2e:mobile": "node scripts/e2e-mobile.mjs",
     "smoke:ai": "node scripts/ai-smoke.mjs",
-    "smoke:m3": "node scripts/m3-smoke.mjs",
     "smoke:selection": "node scripts/selection-smoke.mjs"
   },
   "dependencies": {
@@ -31,12 +30,10 @@
     "@capacitor/filesystem": "^8.1.6",
     "@capacitor/ios": "^8.6.3",
     "@capawesome/capacitor-file-picker": "^8.1.1",
-    "js-mdict": "6.0.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "ts-fsrs": "^6.0.1"
+    "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
     "@capacitor/cli": "^8.6.3",

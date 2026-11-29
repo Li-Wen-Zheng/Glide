@@ -7,9 +7,8 @@ import { foliatePdfPath } from './vite.plugin.foliate-pdf'
 // core/ 是平台无关层，三层都可以引用（用 @core 别名）。
 export default defineConfig({
   main: {
-    // js-mdict 是 CommonJS 的词典解析库：直接打包进主进程产物，
-    // 免去把 node_modules 塞进 asar 的麻烦（electron-builder 的 files 只含 out/）
-    plugins: [externalizeDepsPlugin({ exclude: ['js-mdict'] })],
+    // 主进程依赖都从 node_modules 外部化；词典解析库移除后不再需要例外
+    plugins: [externalizeDepsPlugin()],
     resolve: {
       alias: {
         '@core': resolve('src/core')

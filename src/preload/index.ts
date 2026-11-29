@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AiStreamEvent, AppApi, DictProgress } from '../core/types'
+import type { AiStreamEvent, AppApi, CaptureRect } from '../core/types'
 
 /**
  * 预加载层只做白名单转发，不写业务逻辑。
@@ -29,10 +29,16 @@ const api: AppApi = {
       ipcRenderer.invoke('settings:save-reader-style', style, bookId ?? null),
     getInteraction: () => ipcRenderer.invoke('settings:get-interaction'),
     saveInteraction: (settings) => ipcRenderer.invoke('settings:save-interaction', settings),
-    getOnlineDict: () => ipcRenderer.invoke('settings:get-online-dict'),
-    saveOnlineDict: (enabled) => ipcRenderer.invoke('settings:save-online-dict', enabled),
     getPageMap: (bookId) => ipcRenderer.invoke('settings:get-page-map', bookId),
     savePageMap: (bookId, map) => ipcRenderer.invoke('settings:save-page-map', bookId, map)
+  },
+  eudic: {
+    // force 用于设置页「重新检测」：绕过主进程缓存
+    detect: (force?: boolean) => ipcRenderer.invoke('eudic:detect', force ?? false),
+    open: (word) => ipcRenderer.invoke('eudic:open', word)
+  },
+  reader: {
+    capturePage: (rect: CaptureRect) => ipcRenderer.invoke('reader:capture-page', rect)
   },
   ai: {
     getConfig: () => ipcRenderer.invoke('ai:get-config'),
@@ -48,33 +54,6 @@ const api: AppApi = {
       ipcRenderer.on('ai:event', handler)
       return () => {
         ipcRenderer.removeListener('ai:event', handler)
-      }
-    }
-  },
-  vocab: {
-    add: (input) => ipcRenderer.invoke('vocab:add', input),
-    list: (query) => ipcRenderer.invoke('vocab:list', query),
-    update: (id, patch) => ipcRenderer.invoke('vocab:update', id, patch),
-    remove: (id) => ipcRenderer.invoke('vocab:remove', id),
-    exportCsv: (targetPath) => ipcRenderer.invoke('vocab:export-csv', targetPath)
-  },
-  review: {
-    due: (limit) => ipcRenderer.invoke('review:due', limit),
-    grade: (wordId, rating) => ipcRenderer.invoke('review:grade', wordId, rating),
-    stats: () => ipcRenderer.invoke('review:stats')
-  },
-  dict: {
-    getInfo: () => ipcRenderer.invoke('dict:get-info'),
-    install: (sourceDir) => ipcRenderer.invoke('dict:install', sourceDir),
-    lookup: (word) => ipcRenderer.invoke('dict:lookup', word),
-    lookupOnline: (word) => ipcRenderer.invoke('dict:lookup-online', word),
-    audio: (soundKey) => ipcRenderer.invoke('dict:audio', soundKey),
-    getStylesheet: () => ipcRenderer.invoke('dict:get-stylesheet'),
-    onProgress: (listener) => {
-      const handler = (_event: unknown, progress: DictProgress): void => listener(progress)
-      ipcRenderer.on('dict:progress', handler)
-      return () => {
-        ipcRenderer.removeListener('dict:progress', handler)
       }
     }
   }

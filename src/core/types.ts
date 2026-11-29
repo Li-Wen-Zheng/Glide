@@ -46,24 +46,21 @@ export interface AppApi {
     saveReaderStyle(style: ReaderStyle, bookId?: string | null): Promise<void>
     getInteraction(): Promise<InteractionSettings>
     saveInteraction(settings: InteractionSettings): Promise<InteractionSettings>
-    getOnlineDict(): Promise<boolean>
-    saveOnlineDict(enabled: boolean): Promise<boolean>
     /** 全书页数缓存：key 对不上（换了排版/窗口大小）就当没有 */
     getPageMap(bookId: string): Promise<BookPageMap | null>
     savePageMap(bookId: string, map: BookPageMap): Promise<void>
   }
-  dict: {
-    getInfo(): Promise<DictInfo>
-    /** sourceDir 为空时用默认路径；成功后词典已复制进数据目录 */
-    install(sourceDir?: string): Promise<DictInfo>
-    lookup(word: string): Promise<DictLookupResult>
-    /** 联网查词：只把被查的那一个词发出去，不带书的内容 */
-    lookupOnline(word: string): Promise<OnlineDictResult>
-    /** 取发音音频（data URL），没有音频时返回 null */
-    audio(soundKey: string): Promise<string | null>
-    /** 词典自带的样式表（oalecd8e.css），用于在面板里原样排版词条 */
-    getStylesheet(): Promise<string>
-    onProgress(listener: (progress: DictProgress) => void): () => void
+  /** 外部词典联动：只把被查的词交给欧路词典，不读回释义 */
+  eudic: {
+    detect(): Promise<EudicInfo>
+    open(word: string): Promise<EudicOpenResult>
+  }
+  /**
+   * 仿真翻页用的屏幕截图。只有 Electron 提供；web / iOS 拿不到，
+   * 调用方必须自己退回到纯 CSS 纸页动画。
+   */
+  reader?: {
+    capturePage(rect: CaptureRect): Promise<Uint8Array | null>
   }
   ai: {
     /** 永远不返回 Key 本身，只返回"有没有配" */
@@ -74,19 +71,6 @@ export interface AppApi {
     cancel(requestId: string): Promise<void>
     /** 订阅流式事件，返回取消订阅的函数 */
     onEvent(listener: (requestId: string, event: AiStreamEvent) => void): () => void
-  }
-  vocab: {
-    add(input: VocabInput): Promise<VocabAddResult>
-    list(query?: string): Promise<VocabWord[]>
-    update(id: string, patch: VocabPatch): Promise<void>
-    remove(id: string): Promise<void>
-    /** 导出 CSV 到用户选择的位置，返回路径与条数；传 targetPath 则跳过对话框 */
-    exportCsv(targetPath?: string): Promise<{ path: string | null; count: number }>
-  }
-  review: {
-    due(limit?: number): Promise<VocabWord[]>
-    grade(wordId: string, rating: ReviewRating): Promise<ReviewGradeResult>
-    stats(): Promise<ReviewStats>
   }
 }
 
@@ -138,8 +122,19 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark'
 /** 排版方式：分页（左右翻）或滚动（上下连续） */
 export type ReaderFlow = 'paginated' | 'scrolled'
 
-/** 正文字体：只用系统自带字体，不打包字体文件 */
+/**
+ * 翻页动画。三种都是市面上的常见做法：
+ *   - instant：直接换页，不播动画（默认；最省电，老机器也不卡）
+ *   - slide：整屏纸页横向推走，新页在下面就位（平滑）
+ *   - curl：只翻被翻走的那一页，绕书脊转走、带投影与纸背（仿真）
+ */
+export type PageTurnMode = 'instant' | 'slide' | 'curl'
+
+/** 正文字体：中文/日文字体只用系统自带的，不打包 */
 export type ReaderFont = 'serif' | 'sans' | 'kai' | 'fangsong' | 'system'
+
+/** 英文字体：literata 随包内置，其余走系统字体 */
+export type LatinFont = 'literata' | 'georgia' | 'palatino' | 'charter' | 'system'
 
 export interface ReaderStyle {
   /** 正文字号，px */
@@ -148,10 +143,15 @@ export interface ReaderStyle {
   lineHeight: number
   /** 段间距，em。0 表示不覆盖书籍自带的段距 */
   paragraphSpacing: number
+  /** 中文/日文字体栈 */
   fontFamily: ReaderFont
+  /** 英文（拉丁）字体栈；与 fontFamily 组合成 "拉丁字体, 中文字体" */
+  latinFont: LatinFont
   theme: ReaderTheme
   justify: boolean
   flow: ReaderFlow
+  /** 翻页动画；旧数据没有这个字段时按 instant 处理（见 sanitizeStyle） */
+  pageTurn: PageTurnMode
 }
 
 export const DEFAULT_READER_STYLE: ReaderStyle = {
@@ -159,9 +159,11 @@ export const DEFAULT_READER_STYLE: ReaderStyle = {
   lineHeight: 1.7,
   paragraphSpacing: 0.6,
   fontFamily: 'serif',
+  latinFont: 'literata',
   theme: 'light',
   justify: true,
-  flow: 'paginated'
+  flow: 'paginated',
+  pageTurn: 'instant'
 }
 
 // ---------------------------------------------------------------- AI
@@ -229,76 +231,7 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
   thinking: false
 }
 
-// ---------------------------------------------------------------- 生词本 / 复习
-
-/** 收藏一条生词。term 是我们的"句子"（Ctrl+点击选中的那一句），也可以是手动输入的短语 */
-export interface VocabInput {
-  term: string
-  definition?: string | null
-  sentence?: string | null
-  contextBefore?: string | null
-  contextAfter?: string | null
-  bookId?: string | null
-  bookTitle?: string | null
-  cfi?: string | null
-  /** AI 的完整答案（Markdown），复习时展开看 */
-  note?: string | null
-  source?: 'ai' | 'manual'
-}
-
-export interface VocabAddResult {
-  id: string
-  /** 同一句话重复收藏时为 true，不会新建记录 */
-  duplicate: boolean
-}
-
-export interface VocabPatch {
-  definition?: string | null
-  note?: string | null
-}
-
-export interface VocabWord {
-  id: string
-  term: string
-  definition: string | null
-  sentence: string | null
-  bookId: string | null
-  bookTitle: string | null
-  cfi: string | null
-  note: string | null
-  source: string
-  createdAt: number
-  /** 下次复习时间（unix ms），新词为导入时间 */
-  dueAt: number
-  /** FSRS 状态：0 新 / 1 学习中 / 2 复习 / 3 重学 */
-  state: number
-  reps: number
-}
-
-/** 与 ts-fsrs 的 Rating 对齐：1 Again / 2 Hard / 3 Good / 4 Easy */
-export type ReviewRating = 1 | 2 | 3 | 4
-
-export interface ReviewGradeResult {
-  wordId: string
-  dueAt: number
-  state: number
-  /** 本次评价后的间隔天数 */
-  scheduledDays: number
-}
-
-export interface ReviewStats {
-  total: number
-  /** 今天（含已过期）待复习 */
-  dueToday: number
-  /** 明天待复习 */
-  dueTomorrow: number
-  /** 已进入复习阶段（state >= 2）的词数 */
-  learned: number
-  /** 今天已复习次数 */
-  reviewedToday: number
-}
-
-// ---------------------------------------------------------------- 划词交互 / 词典
+// ---------------------------------------------------------------- 划词交互 / 欧路词典
 
 /**
  * 按住哪个键把选区从"词"扩成"整句"。
@@ -315,32 +248,28 @@ export const DEFAULT_INTERACTION: InteractionSettings = {
   sentenceModifier: 'Shift'
 }
 
-export interface DictInfo {
-  installed: boolean
-  /** .mdx 字节数，用来显示"已安装" */
-  entryBytes: number
-  sourcePath: string | null
+/** 本机欧路词典的探测结果；找不到时前端会自动退到剪贴板 */
+export interface EudicInfo {
+  found: boolean
+  exePath: string | null
+  /** 系统是否注册了 eudic:// 协议 */
+  protocol: boolean
+  source: 'exe' | 'protocol' | null
 }
 
-export interface DictEntry {
-  headword: string
-  /** 已清洗、图片已内联的 HTML 片段 */
-  html: string
+export interface EudicOpenResult {
+  ok: boolean
+  method: 'exe' | 'protocol' | 'clipboard' | 'failed'
+  /** 没打开时给用户看的一句话（例如已复制到剪贴板） */
+  message?: string
 }
 
-export interface DictLookupResult {
-  word: string
-  entries: DictEntry[]
-  /** 没命中时的近似词 */
-  suggestions: string[]
-  /** 词形还原后的查询词（running → run），未还原为 null */
-  lemmatized: string | null
-}
-
-export interface DictProgress {
-  stage: 'copying' | 'opening' | 'done'
-  file?: string
-  percent: number
+/** 截图用的舞台矩形（CSS 像素，和 getBoundingClientRect 一致） */
+export interface CaptureRect {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 /** 全书页数表：只对得上的 key（书 + 排版 + 视口）才用 */
@@ -353,28 +282,3 @@ export interface BookPageMap {
 
 /** 划词的单位：单词 / 一句话 / 用户自己拖出来的选区 */
 export type SelectionUnit = 'word' | 'sentence' | 'selection'
-
-// ---------------------------------------------------------------- 在线查词典
-
-export interface OnlineDictSense {
-  partOfSpeech: string
-  definitions: Array<{ definition: string; example?: string }>
-}
-
-export interface OnlineDictEntry {
-  word: string
-  phonetic: string | null
-  /** 远程音频地址（https），有就交给 <audio> 直接播 */
-  audio: string | null
-  senses: OnlineDictSense[]
-}
-
-export interface OnlineDictResult {
-  word: string
-  entries: OnlineDictEntry[]
-  /** 数据来源，界面上必须显示（CC BY-SA 要求署名） */
-  source: string
-  sourceUrl: string
-  /** 失败原因（没收录 / 网络不通 / 服务异常）；成功时为 null */
-  error: string | null
-}

@@ -8,12 +8,11 @@ interface SelectionMenuProps {
   y: number
   unit: SelectionUnit
   text: string
-  /** 只有选中单词时才能查词典 */
+  /** 只有选中单词时才能交给欧路词典查（整句/选区不查） */
   canLookup: boolean
   onClose: () => void
   onLookup: () => void
   onAskAi: () => void
-  onCollect: () => void
   onCopy: () => void
   onSpeak: () => void
 }
@@ -53,7 +52,7 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
 
   // 防止菜单超出窗口
   const width = 194
-  const estimatedHeight = 238
+  const estimatedHeight = 200
   const left = Math.min(x, window.innerWidth - width - 12)
   const above = y + estimatedHeight > window.innerHeight
   const top = above ? Math.max(12, y - estimatedHeight - 8) : y + 8
@@ -78,7 +77,7 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
         <span className="sel-menu__icon">
           <Icon name="dict" size={14} />
         </span>
-        查词典
+        欧路词典
         {!canLookup && <span className="sel-menu__note">仅单词</span>}
       </button>
       <button className="sel-menu__item" onClick={props.onAskAi}>
@@ -86,12 +85,6 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
           <Icon name="sparkles" size={14} />
         </span>
         问 AI{unit === 'word' ? '（此处意思）' : ''}
-      </button>
-      <button className="sel-menu__item" onClick={props.onCollect}>
-        <span className="sel-menu__icon">
-          <Icon name="bookmark" size={14} />
-        </span>
-        加入生词本
       </button>
       <button className="sel-menu__item" onClick={props.onCopy}>
         <span className="sel-menu__icon">

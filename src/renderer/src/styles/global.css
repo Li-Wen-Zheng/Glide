@@ -203,7 +203,35 @@ img {
   height: 100%;
   /* 手机上把内容让开刘海与 Home 指示条；桌面端这四个值都是 0，不影响现有布局 */
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-  animation: route-in 360ms var(--ease-out) both;
+  animation: route-in 320ms var(--ease-out) both;
+}
+
+.route--returning {
+  animation: none;
+}
+
+.route--reader {
+  position: fixed;
+  inset: 0;
+  animation: none;
+}
+
+.route--reader.is-preloading {
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.route--reader.is-active {
+  z-index: 2;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.route--reader.is-leaving {
+  z-index: 94;
+  opacity: 1;
+  pointer-events: none;
 }
 
 /* ---- 通用短动效 ---- */

@@ -16,6 +16,8 @@
  */
 
 import type { BookPageMap } from '@core/types'
+import type { SpreadConfig } from './page-spread'
+import { applySpreadConfig } from './page-spread'
 
 /** 全书页数表：带 key，便于和持久化下来的那一份比对 */
 export type PageMap = BookPageMap
@@ -25,6 +27,16 @@ interface PageCounter extends HTMLElement {
   setStyles(css: string): void
   goTo(target: { index: number }): Promise<void>
   readonly pages: number
+  /**
+   * 分页器内部 iframe 的 document（章节内容和字体都在里面）。
+   *
+   * 是可选属性：不是所有 foliate 内核版本都把这个文档暴露到自定义元素上。
+   * 拿不到时退到 `getContents()`，再拿不到就跳过字体等待——测量有 `nextFrames`
+   * + `settledPages` 兜底，不能因为等不到 document 而让全书页数永远"测量中"。
+   */
+  readonly document?: Document
+  /** 有些 foliate 版本不暴露 document，但会通过 getContents() 给出当前章节文档 */
+  getContents?(): ReadonlyArray<{ readonly doc?: Document }>
   destroy(): void
 }
 
@@ -51,6 +63,43 @@ export function rememberPageMap(key: string, map: PageMap): void {
 }
 
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+/**
+ * 取分页器当前章节的文档。
+ *
+ * 现在的 vendor 版 foliate-paginator 没有公开 `document`，但 `getContents()`
+ * 会返回当前视图的 doc；两条路都试，拿不到就返回 undefined（等待直接跳过）。
+ */
+function measurementDocument(counter: PageCounter): Document | undefined {
+  if (counter.document) return counter.document
+  try {
+    return counter.getContents?.()[0]?.doc
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 等测量文档的字体加载完（最多 1500ms）。返回是否真的拿到了文档去等。
+ *
+ * 为什么必须等：内嵌的 Literata 走 `?inline` data URL，@font-face 是异步就绪的。
+ * 字体没到就量页，会按 fallback 字体（Georgia / 宋体）的行高量出一版页数，等
+ * 真字体到了再重排——页码会跳号，和"按字数估算"一个毛病。
+ *
+ * 为什么必须带超时：`fonts.ready` 正常几十毫秒就 resolve，但字体源异常、老内核
+ * 或文档被回收时它可能一直悬着。宁可量得糙一点（后面 settledPages 还会等稳定），
+ * 也不能让全书页数永远卡在"测量中"。
+ */
+async function waitFontsReady(counter: PageCounter): Promise<boolean> {
+  const fonts = measurementDocument(counter)?.fonts
+  if (!fonts?.ready) return false
+  try {
+    await Promise.race([fonts.ready, wait(1500)])
+  } catch {
+    // 字体加载失败也只影响字形，不影响页数能不能测；继续量
+  }
+  return true
+}
 
 /** 分页器是自定义元素，只有打开过一本书之后才注册；没注册就放弃（只显示当前页） */
 async function paginatorReady(): Promise<boolean> {
@@ -122,11 +171,13 @@ export interface MeasureOptions {
   width: number
   height: number
   signal: AbortSignal
+  /** 和阅读区完全一致的栏数/版心宽度；栏数不同页数就不同 */
+  spread?: SpreadConfig
   onProgress?: (done: number, total: number) => void
 }
 
 export async function measureBookPages(options: MeasureOptions): Promise<PageMap | null> {
-  const { key, book, css, width, height, signal, onProgress } = options
+  const { key, book, css, width, height, signal, spread, onProgress } = options
   const sections = (book as { sections?: unknown[] } | null)?.sections
   if (!sections?.length || !width || !height) return null
   if (!(await paginatorReady())) return null
@@ -148,16 +199,23 @@ export async function measureBookPages(options: MeasureOptions): Promise<PageMap
   const counter = document.createElement('foliate-paginator') as PageCounter
   counter.setAttribute('flow', 'paginated')
   counter.style.cssText = 'display:block;width:100%;height:100%'
+  // 栏数必须和阅读区一致：两栏一屏和单栏一屏量出来的页数完全不同
+  if (spread) applySpreadConfig(counter, spread)
   host.append(counter)
   document.body.append(host)
 
   const perSection: number[] = []
+  let fontsWaited = false
   try {
     // 不去复制 book.transformTarget：分页器 open() 会往它身上挂一个改 CSS 的监听器，
     // 挂第二次等于给每个章节多跑一遍（而且永远不会被移除）。阅读区那个分页器
     // 已经挂过了，CSS 转换是共享的，这里只要 sections 和 dir 就够。
     counter.open({ dir: (book as { dir?: string }).dir, sections })
     counter.setStyles(css)
+    // 样式就位后、逐章测量前等字体：字体没就绪时量出来的页数会偏（见 waitFontsReady）。
+    // 注意分页器是懒创建 iframe 的，第一次 goTo 之前往往还拿不到文档，这一步
+    // 可能是空跑，下面首章加载后会补等一次。
+    fontsWaited = await waitFontsReady(counter)
 
     for (let index = 0; index < sections.length; index += 1) {
       if (signal.aborted) return null
@@ -167,6 +225,10 @@ export async function measureBookPages(options: MeasureOptions): Promise<PageMap
         wait(5000).then(() => 'timeout' as const)
       ])
       if (guarded === 'timeout') return null
+      // 首章加载后分页器才真正有 iframe 文档；前面如果空跑，这里补一次字体等待。
+      // 只补首章：字体随后已解码/缓存，后面章节由 nextFrames + settledPages 兜底，
+      // 没必要每章都多等一次。
+      if (!fontsWaited) fontsWaited = await waitFontsReady(counter)
       // 等两帧给排版一个起点，再读到稳定值
       await nextFrames()
       const pages = await settledPages(counter)

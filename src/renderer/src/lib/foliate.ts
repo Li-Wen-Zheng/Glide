@@ -24,10 +24,20 @@ export interface RelocateDetail {
 export interface FoliateRenderer extends HTMLElement {
   setStyles?: (css: string) => void
   render?: () => void
+  /** 当前章节的 iframe document；字体加载/测量时要用 */
+  readonly document?: Document
   /** 翻页模式下当前是本章第几页（1 起） */
   readonly page?: number
   /** 本章总列数，含首尾两个虚拟页，正文页数是 pages - 2 */
   readonly pages?: number
+  /** 翻页视口的宽度（CSS px）：一屏两栏时就是两页的总宽 */
+  readonly size?: number
+  /** 本章已经翻到头（再往前就换章） */
+  readonly atEnd?: boolean
+  /** 本章已经翻到头（再往前就换章，往回走） */
+  readonly atStart?: boolean
+  /** 本章的 iframe 文档；`document` 拿不到时的兜底 */
+  getContents?(): ReadonlyArray<{ doc?: Document; index?: number }>
 }
 
 /** <foliate-view> 的可用方法（只列出本项目用到的） */

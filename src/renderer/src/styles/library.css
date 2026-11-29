@@ -6,34 +6,59 @@
   padding: 20px 26px 10px;
   gap: 14px;
   overflow: hidden;
+  transform-origin: center 42%;
 }
 
-/* ---------------- 页头 ---------------- */
+/* 配合开屏穿幕退场：书库从后方轻柔迎面舒展到正位 */
+.app--splashing .library {
+  transform: scale(0.945);
+  opacity: 0.78;
+}
+
+.app--splash-revealing .library {
+  transform: scale(1);
+  opacity: 1;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1) 70ms,
+    opacity 360ms ease 70ms;
+}
+
+.app--splashing .library__hero,
+.app--splashing .library__toolbar,
+.app--splashing .book-card,
+.app--splashing .library__add-card {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app--splashing .library,
+  .app--splash-revealing .library {
+    transform: none;
+    opacity: 1;
+    transition: none;
+  }
+}
+
+/* ---------------- 页头 ----------------
+   不再是一张玻璃卡片：只留字标和一行安静的统计，
+   像一本书的扉页，而不是仪表盘。 */
 .library__hero {
   position: relative;
   flex: 0 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 20px;
-  padding: 15px 18px;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  border-radius: var(--radius-lg);
-  background:
-    radial-gradient(120% 180% at 100% 0%, rgba(217, 164, 65, 0.16), transparent 44%),
-    linear-gradient(180deg, rgba(255, 253, 248, 0.9), rgba(250, 244, 233, 0.74));
-  box-shadow:
-    inset 0 1px 0 #fff,
-    0 1px 2px rgba(71, 51, 28, 0.04),
-    0 18px 40px -34px rgba(71, 51, 28, 0.45);
-  backdrop-filter: blur(10px);
-  overflow: hidden;
-  animation: hero-in 620ms var(--ease-out) both;
+  padding: 4px 2px 2px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: hero-in 420ms var(--ease-out) both;
 }
 
 @keyframes hero-in {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
@@ -41,14 +66,7 @@
   }
 }
 
-.library__brand {
-  display: flex;
-  align-items: center;
-  gap: 13px;
-  min-width: 0;
-}
-
-.library__brand-text {
+.library__masthead {
   min-width: 0;
 }
 
@@ -60,81 +78,36 @@
 }
 
 .library__title .wordmark {
-  font-size: 24px;
+  font-size: 26px;
 }
 
-.library__subtitle {
-  margin-top: 7px;
-  font-size: 11.5px;
-  letter-spacing: 0.02em;
-  color: var(--ink-soft);
-  white-space: nowrap;
-}
-
-/* 统计条：4 个数字，像旧书版权页上的小字 */
-.library__stats {
+.library__meta {
   display: flex;
-  align-items: center;
-  gap: 14px;
-  margin-left: 2px;
-  padding: 6px 14px;
-  border-left: 1px solid var(--line);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.26);
-}
-
-.library__stats-sep {
-  width: 1px;
-  height: 24px;
-  background: linear-gradient(180deg, transparent, var(--line), transparent);
-}
-
-.library-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 42px;
-}
-
-.library-stat__label {
-  font-size: 10px;
-  letter-spacing: 0.12em;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.01em;
   color: var(--ink-faint);
-}
-
-.library-stat__value {
-  font-family: var(--font-serif);
-  font-size: 20px;
-  font-weight: 650;
-  line-height: 1.1;
   font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  transition: color 200ms ease;
 }
 
-.library-stat__value em {
-  margin-left: 2px;
-  font-family: var(--font-ui);
-  font-size: 9.5px;
-  font-style: normal;
-  font-weight: 400;
-  color: var(--ink-faint);
+.library__meta b {
+  margin: 0 2px;
+  font-weight: 600;
+  color: var(--ink-soft);
 }
 
-.library-stat.is-due .library-stat__value {
-  color: var(--accent);
+.library__meta-sep {
+  margin: 0 8px;
+  color: var(--line-strong);
 }
 
-.library-stat.is-due .library-stat__label::after {
-  content: '';
-  display: inline-block;
-  width: 4px;
-  height: 4px;
-  margin-left: 4px;
-  margin-bottom: 2px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px rgba(169, 79, 43, 0.12);
+/* 从阅读器返回：书卡/页头不再入场，关书动画量到的 rect 才是最终位置 */
+.library--returning .library__hero,
+.library--returning .book-card,
+.library--returning .library__add-card {
+  animation: none;
 }
 
 .library__header-actions {
@@ -318,7 +291,8 @@
   overflow-x: hidden;
   list-style: none;
   margin: 0;
-  padding: 6px 10px 22px 4px;
+  /* 顶部留 8px：书卡悬停上浮 8px 时，第一排的顶边不会被滚动容器裁切 */
+  padding: 8px 10px 22px 4px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
   gap: 30px 24px;
@@ -329,10 +303,8 @@
 .book-card {
   position: relative;
   min-width: 0;
-  --rx: 0deg;
-  --ry: 0deg;
+  /* 扫光带横向位置：0–100% 覆盖封面宽度，由 Library.tsx 按指针横向位置写入 */
   --mx: 50%;
-  --my: 40%;
   animation: card-in 620ms var(--ease-out) both;
   animation-delay: calc(var(--i, 0) * 42ms + 80ms);
 }
@@ -366,18 +338,21 @@
   display: block;
   width: 100%;
   border-radius: 5px 9px 9px 5px;
-  transform: perspective(1000px) rotateX(var(--rx)) rotateY(var(--ry)) translateY(0) scale(1);
-  transform-style: preserve-3d;
-  transition:
-    transform 380ms var(--ease-out),
-    filter 380ms var(--ease-out);
-  will-change: transform;
+  /* 悬停只做 2D 位移：任何 3D 旋转 / 非整数缩放都会让 Chromium 把整棵书卡离屏
+     光栅化再逐帧重采样，悬停全程封面就糊了；filter 还会额外加一层 filter surface。 */
+  transform: translateY(0);
+  isolation: isolate;
+  transition: transform 380ms var(--ease-out);
 }
 
 .book-card:hover .book-card__frame {
-  transform: perspective(1000px) rotateX(calc(var(--rx) * 0.82)) rotateY(calc(var(--ry) * 0.82))
-    translateY(-8px) scale(1.014);
-  filter: drop-shadow(0 22px 22px rgba(71, 51, 28, 0.16));
+  /* 整数 2D 上浮 8px：不倾斜、不缩放 */
+  transform: translateY(-8px);
+}
+
+.book-card__open:active .book-card__frame {
+  transform: translateY(-2px);
+  transition-duration: 90ms;
 }
 
 .book-card__open:focus-visible .book-card__frame {
@@ -396,7 +371,6 @@
   border-radius: 0 5px 5px 0;
   background: repeating-linear-gradient(180deg, #faf4e7 0 3px, #dbcdb6 3px 4px);
   box-shadow: 3px 0 7px rgba(71, 51, 28, 0.14);
-  transform: translateZ(-2px);
 }
 
 .book-cover {
@@ -416,12 +390,24 @@
   transform: scale(1.012);
   transition:
     opacity 520ms ease,
-    transform 520ms var(--ease-out);
+    transform 520ms var(--ease-out),
+    box-shadow 380ms var(--ease-out);
 }
 
 .book-cover.is-loaded {
   opacity: 1;
   transform: scale(1);
+}
+
+/* 深度改由封面的 box-shadow 过渡：比 frame 上的滤镜投影便宜，也不参与重采样。
+   新增的深阴影必须排在 inset 之后：两条列表长度不同时，Chrome 只会把多出来的一项
+   按索引插值，inset 位置错开就退化成硬切（实测悬停 100ms 仍是终值、无 transition）。 */
+.book-card:hover .book-cover {
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.16),
+    0 12px 26px -14px rgba(71, 51, 28, 0.5),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.06),
+    0 26px 40px -18px rgba(71, 51, 28, 0.46);
 }
 
 .book-cover--empty {
@@ -461,17 +447,25 @@
   background-color: var(--paper-sunken);
 }
 
+/* 斜向扫光带：高光只沿一条方向线性衰减，没有任何椭圆边界。
+   background-size 放大到 220% 留出横扫行程；--mx 是 0–100% 的指针横向位置。
+   背景图比容器宽时，background-position 的百分比方向与视觉位移相反，
+   这里用 calc 反推位置，让光带顺着指针走（--mx=0 在左，=100% 在右）。 */
 .book-card__glare {
   position: absolute;
   z-index: 2;
   inset: 0;
   border-radius: 5px 9px 9px 5px;
   pointer-events: none;
-  background: radial-gradient(
-    42% 36% at var(--mx) var(--my),
-    rgba(255, 255, 255, 0.4),
-    rgba(255, 255, 255, 0) 72%
+  background-image: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0) 44%,
+    rgba(255, 255, 255, 0.16) 50%,
+    rgba(255, 255, 255, 0) 56%
   );
+  background-size: 220% 100%;
+  background-position: calc(91.67% - var(--mx) * 0.8333) 50%;
+  background-repeat: no-repeat;
   mix-blend-mode: soft-light;
   opacity: 0;
   transition: opacity 300ms ease;
@@ -492,10 +486,11 @@
   font-weight: 600;
   letter-spacing: 0.02em;
   color: #f8f1e3;
-  background: rgba(22, 19, 15, 0.62);
+  background: rgba(22, 19, 15, 0.72);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  backdrop-filter: blur(6px);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  /* 合书时先藏后现（见文件末尾 .is-closing）：落位那一下不能硬跳出来 */
+  transition: opacity 180ms ease;
 }
 
 .book-card__badge--done {
@@ -586,8 +581,7 @@
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 50%;
   color: #f8f1e3;
-  background: rgba(23, 19, 15, 0.55);
-  backdrop-filter: blur(6px);
+  background: rgba(23, 19, 15, 0.68);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
   cursor: pointer;
   opacity: 0;
@@ -937,8 +931,12 @@
 
 /* ---------------- 窄窗口 ---------------- */
 @media (max-width: 1120px) {
-  .library__stats {
-    display: none;
+  .library__meta {
+    font-size: 10.5px;
+  }
+
+  .library__meta-sep {
+    margin: 0 6px;
   }
 
   .library__header-actions {
@@ -952,11 +950,12 @@
   }
 
   .library__hero {
-    padding: 13px 14px;
+    padding: 2px 0 0;
   }
 
-  .library__subtitle {
-    display: none;
+  .library__meta {
+    margin-top: 7px;
+    font-size: 10px;
   }
 
   .library__header-actions .btn {
@@ -980,11 +979,7 @@
   }
 
   .library__hero {
-    padding-block: 10px;
-  }
-
-  .library__brand .brand-mark {
-    --mark-size: 38px !important;
+    padding-block: 2px;
   }
 
   .library__grid {
@@ -1002,17 +997,21 @@
   .library__hero {
     flex-wrap: wrap;
     gap: 10px;
-    padding: 12px;
+    padding: 4px 0 0;
   }
 
-  .library__brand {
+  .library__masthead {
     /* 独占第一行，且不允许被压缩 */
     flex: 1 1 100%;
     min-width: 0;
   }
 
   .library__title .wordmark {
-    font-size: 20px;
+    font-size: 22px;
+  }
+
+  .library__meta {
+    font-size: 10px;
   }
 
   .library__header-actions {
@@ -1023,7 +1022,7 @@
   }
 
   .library__header-actions .btn {
-    /* 平分一行：生词本 / 复习 / 设置 / 导入图书 在 390 宽下刚好放得下 */
+    /* 平分一行：设置 / 导入图书 在 390 宽下刚好放得下 */
     flex: 1 1 0;
     min-width: 0;
     justify-content: center;
@@ -1033,5 +1032,48 @@
 
   .library__import {
     margin-left: 0;
+  }
+}
+
+/* 合书过场期间：书卡上的进度徽章先藏起来，落位换回真卡片后再淡入。
+   替身身上没有这个徽章，留着它的话，替身盖住书卡的那一帧徽章会先消失再出现——
+   和封面的重影一样，都是「合书最后闪一下」的一部分。 */
+.book-card.is-closing .book-card__badge {
+  opacity: 0;
+}
+
+/* 开书过场期间：这张卡片的封面交给过场的替身，原位先隐身，避免和替身叠成两层。
+   合书时不隐身——书飞回来的就是它自己，目标位置本来就该看得见。 */
+.book-card.is-opening .book-card__frame {
+  visibility: hidden;
+}
+
+/* 合书落位那一帧换回真卡片：封面别再淡入一次，否则书飞回去会先看到一个空槽 */
+.library--returning .book-cover {
+  transition: none;
+}
+
+/* 降级：不位移、不扫光，只保留阴影加深与颜色变化（与 12 文档的降级承诺对齐）。
+   阴影/颜色本身仍会变，只是不再有 transform 位移和扫光带。 */
+@media (prefers-reduced-motion: reduce) {
+  .book-card__frame,
+  .book-card:hover .book-card__frame,
+  .book-card__open:active .book-card__frame {
+    transform: none;
+    transition: none;
+  }
+
+  .book-card__glare {
+    display: none;
+  }
+
+  .book-card__remove,
+  .book-card__meta {
+    transition: none;
+  }
+
+  .book-card__meta,
+  .book-card:hover .book-card__meta {
+    transform: none;
   }
 }

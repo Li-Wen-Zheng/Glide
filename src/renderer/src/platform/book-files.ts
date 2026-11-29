@@ -1,4 +1,4 @@
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
+import { Directory, Filesystem } from '@capacitor/filesystem'
 
 /**
  * 书的字节与封面存哪。
@@ -17,7 +17,6 @@ import { Directory, Encoding, Filesystem } from '@capacitor/filesystem'
 
 const BOOK_DIR = 'books'
 const COVER_DIR = 'covers'
-const EXPORT_DIR = 'exports'
 
 /**
  * 存在 Documents 而不是 Data：
@@ -121,23 +120,4 @@ export async function deleteBookFiles(bookId: string, format: string, hasCover: 
       })
     )
   )
-}
-
-/**
- * 写一个纯文本导出（生词本 CSV 之类）。
- *
- * 存在的理由：iOS 的 WKWebView 里 `a[download]` 没有落盘的地方——
- * 点了要么没反应，要么弹个分享面板。写到 Documents/exports 才是真的"存下来了"，
- * 而且因为开了 UIFileSharingEnabled，用户在「文件」App 里能直接看到它。
- */
-export async function saveTextExport(fileName: string, text: string): Promise<string> {
-  const path = `${EXPORT_DIR}/${fileName}`
-  await Filesystem.writeFile({
-    path,
-    data: text,
-    directory: ROOT,
-    encoding: Encoding.UTF8,
-    recursive: true
-  })
-  return path
 }

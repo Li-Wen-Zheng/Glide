@@ -121,6 +121,14 @@ try {
   record('书库页渲染', atLibrary === 'ok', atLibrary)
   await screenshot('smoke-1-library-empty.png')
 
+  // 0b. 排版重置成默认值：新书会继承"最近一次使用"的全局排版，
+  //     上一次跑留下的字号/字体/翻页动画会让下面的默认值断言（Literata、默认直接翻页）随机失败。
+  await evaluate(`window.api.settings.saveReaderStyle({
+    fontSize: 18, lineHeight: 1.7, paragraphSpacing: 0.6, fontFamily: 'serif',
+    latinFont: 'literata', theme: 'light', justify: true, flow: 'paginated', pageTurn: 'instant'
+  })`)
+  await sleep(200)
+
   // 1. 模拟拖入文件（走真实的 drop 处理链路，而不是直接调 IPC）
   //    先清掉同名样书：否则第二次运行会命中上次的进度，"首次打开从开头"必然失败
   if (usingSampleBook) {
@@ -272,13 +280,33 @@ try {
 
   // 4. 翻页（走键盘事件，验证真实交互路径）
   const before = await evaluate(`document.querySelector('.reader__percent').textContent`)
+  let sawTurnLayer = false
   for (let i = 0; i < 4; i++) {
     await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`)
-    await sleep(450)
+    // 真实截图层要等 captureStage，fallback 是同步挂上的：两种都算通过
+    for (let wait = 0; wait < 10; wait += 1) {
+      if (
+        await evaluate(
+          // 三种翻页都会留下痕迹：截图纸页/纸幕是覆盖层的子节点，
+          // 没有截图时是整块书页在动（host 上挂 --turning）
+          `Boolean(
+            document.querySelector('.reader__turn-layer > *') ||
+            document.querySelector('.reader__host--turning')
+          )`
+        )
+      ) {
+        sawTurnLayer = true
+        break
+      }
+      await sleep(30)
+    }
+    await sleep(420)
   }
   await sleep(900)
   const after = await evaluate(`document.querySelector('.reader__percent').textContent`)
   record('翻页改变进度', before !== after, { before, after })
+  // 默认是"直接翻页"：不挂任何覆盖层、不截图，翻完就走
+  record('默认直接翻页不挂动画层', sawTurnLayer === false, { sawTurnLayer })
   await screenshot('smoke-4-reader-paged.png')
 
   // 5. 目录面板
@@ -355,6 +383,46 @@ try {
     fontSaved === 'ok' && bumpSpacing === 2 && styleAfterFont.fontFamily === 'kai',
     { fontFamily: styleAfterFont.fontFamily, spacing: styleAfterFont.paragraphSpacing, bumpSpacing }
   )
+
+  // 6b2. 翻页动画：切到「仿真」后翻页必须有覆盖层（截图纸页或纸幕），不能毫无反馈
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '仿真')?.click()`
+  )
+  await evaluate(waitValue(`(${bookStyleExpr}).then(s => s.pageTurn === 'curl')`, 15000))
+  await evaluate(`document.querySelector('.panel--right .panel__header .btn')?.click()`)
+  await sleep(400)
+  let sawAnimatedTurn = false
+  for (let round = 0; round < 5 && !sawAnimatedTurn; round += 1) {
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`)
+    for (let wait = 0; wait < 14; wait += 1) {
+      if (
+        await evaluate(
+          `Boolean(document.querySelector('.reader__turn-layer > *') || document.querySelector('.reader__host--turning'))`
+        )
+      ) {
+        sawAnimatedTurn = true
+        break
+      }
+      await sleep(30)
+    }
+    await sleep(500)
+  }
+  record('仿真翻页会播放纸页/纸幕', sawAnimatedTurn === true, { sawAnimatedTurn })
+
+  // 面板刚被关掉了，后面的滚动/页码断言还要用，重新打开
+  await evaluate(
+    `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.includes('排版')).click()`
+  )
+  await evaluate(waitFor(`document.querySelector('.panel--right .setting')`, 6000))
+
+  // 回到"直接"，避免影响后面的滚动/页码断言
+  await evaluate(
+    `(${bookStyleExpr}).then((s) => window.api.settings.saveReaderStyle({ ...s, pageTurn: 'instant' }, ${JSON.stringify(libState.id)}))`
+  )
+  await sleep(300)
+  // 6c. 英文字体字段（M7）：默认 Literata，旧数据缺字段时由 sanitizeStyle 回落
+  const latinFont = await evaluate(`(${bookStyleExpr}).then(s => s.latinFont)`)
+  record('英文字体字段存在（默认 Literata）', latinFont === 'literata', { latinFont })
 
   // 页数必须随排版重算：等一个新的总页数出现（首测/重测都可能要几秒）
   const pagesGrew = await evaluate(

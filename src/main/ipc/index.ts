@@ -5,6 +5,8 @@ import type {
   BookPageMap,
   CoverBytes,
   InteractionSettings,
+  LatinFont,
+  PageTurnMode,
   ReaderFont,
   ReaderStyle,
   SelectionModifier
@@ -16,17 +18,18 @@ import * as settingsRepo from '../db/repositories/settings'
 import * as bookStylesRepo from '../db/repositories/bookStyles'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
-import { registerVocabIpc } from './vocab'
-import { registerDictIpc } from './dict'
+import { registerEudicIpc } from './eudic'
+import { registerReaderIpc } from './reader'
 
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
-const ONLINE_DICT_KEY = 'online_dict'
 /** 全书页数缓存的 key 前缀；一本书只留一份，换排版/窗口尺寸会被覆盖 */
 const PAGE_MAP_PREFIX = 'page_map:'
 
 const MODIFIERS: SelectionModifier[] = ['Shift', 'Alt', 'Control']
 const FONTS: ReaderFont[] = ['serif', 'sans', 'kai', 'fangsong', 'system']
+const LATIN_FONTS: LatinFont[] = ['literata', 'georgia', 'palatino', 'charter', 'system']
+const PAGE_TURNS: PageTurnMode[] = ['instant', 'slide', 'curl']
 
 /** 旧版本把修饰键存在 paragraphModifier 里；迁移到 sentenceModifier 时读旧键兜底 */
 function sanitizeInteraction(input: unknown): InteractionSettings {
@@ -52,9 +55,16 @@ function sanitizeStyle(input: unknown): ReaderStyle {
     fontFamily: FONTS.includes(raw.fontFamily as ReaderFont)
       ? (raw.fontFamily as ReaderFont)
       : DEFAULT_READER_STYLE.fontFamily,
+    latinFont: LATIN_FONTS.includes(raw.latinFont as LatinFont)
+      ? (raw.latinFont as LatinFont)
+      : DEFAULT_READER_STYLE.latinFont,
     theme: raw.theme === 'sepia' || raw.theme === 'dark' ? raw.theme : 'light',
     justify: raw.justify !== false,
-    flow: raw.flow === 'scrolled' ? 'scrolled' : 'paginated'
+    flow: raw.flow === 'scrolled' ? 'scrolled' : 'paginated',
+    // 旧数据没有 pageTurn：按 instant 处理，不硬塞成会截图的重动画
+    pageTurn: PAGE_TURNS.includes(raw.pageTurn as PageTurnMode)
+      ? (raw.pageTurn as PageTurnMode)
+      : DEFAULT_READER_STYLE.pageTurn
   }
 }
 
@@ -166,18 +176,6 @@ export function registerIpc(): void {
     return clean
   })
 
-  ipcMain.handle('settings:get-online-dict', () => {
-    // 默认开启：在线查词是"本地查不到时的兜底"，关掉会让查词显得残缺
-    const raw = settingsRepo.readSetting(ONLINE_DICT_KEY)
-    return raw === null ? true : raw === '1'
-  })
-
-  ipcMain.handle('settings:save-online-dict', (_e, enabled: boolean) => {
-    const value = enabled !== false
-    settingsRepo.writeSetting(ONLINE_DICT_KEY, value ? '1' : '0')
-    return value
-  })
-
   ipcMain.handle('settings:get-page-map', (_e, bookId: string) => {
     if (!bookId) return null
     const raw = settingsRepo.readSetting(PAGE_MAP_PREFIX + bookId)
@@ -197,6 +195,6 @@ export function registerIpc(): void {
   })
 
   registerAiIpc()
-  registerVocabIpc()
-  registerDictIpc()
+  registerEudicIpc()
+  registerReaderIpc()
 }

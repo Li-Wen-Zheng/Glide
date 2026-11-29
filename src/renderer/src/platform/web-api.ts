@@ -9,30 +9,15 @@ import type {
   BookMeta,
   BookPageMap,
   CoverBytes,
-  DictInfo,
-  DictLookupResult,
-  OnlineDictEntry,
-  OnlineDictResult,
-  OnlineDictSense,
+  EudicInfo,
+  EudicOpenResult,
   ReadingProgress,
-  ReaderStyle,
-  ReviewGradeResult,
-  ReviewRating,
-  ReviewStats,
-  VocabAddResult,
-  VocabWord
+  ReaderStyle
 } from '@core/types'
 import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import { buildMessagesFor } from '@core/ai/prompt'
 import { streamChat } from '@core/ai/stream'
-import {
-  deleteBookFiles,
-  readBookBytes,
-  readCover,
-  saveBookBytes,
-  saveCover,
-  saveTextExport
-} from './book-files'
+import { deleteBookFiles, readBookBytes, readCover, saveBookBytes, saveCover } from './book-files'
 
 /**
  * 浏览器版 AppApi。
@@ -47,9 +32,9 @@ import {
  * 数据落在哪：
  *   - 书的字节、封面 → Capacitor Filesystem（iOS 上是沙盒里的真实文件，
  *     浏览器预览里插件自己退化成 IndexedDB；见 ./book-files.ts）
- *   - 书单、进度、排版、生词、复习记录 → localStorage
+ *   - 书单、进度、排版 → localStorage
  *   - AI 回答 → 真接口流式，缓存只在内存里
- *   - 词典 → 只有在线词典（dictionaryapi.dev），本地 336MB 的 MDX 不参与
+ *   - 欧路词典 → 浏览器/手机里没有：查词退化成复制单词到剪贴板
  */
 
 // ---------------------------------------------------------------- 小工具
@@ -59,10 +44,7 @@ const LS = {
   progress: 'ayreader.web.progress',
   style: 'ayreader.web.style',
   interaction: 'ayreader.web.interaction',
-  onlineDict: 'ayreader.web.online-dict',
   pageMaps: 'ayreader.web.page-maps',
-  vocab: 'ayreader.web.vocab',
-  logs: 'ayreader.web.review-logs',
   ai: 'ayreader.web.ai',
   seeded: 'ayreader.web.seeded',
   coverMime: 'ayreader.web.cover-mime'
@@ -298,117 +280,33 @@ function hashKey(text: string): string {
 
 const AI_TIMEOUT_MS = 180_000
 
-// ---------------------------------------------------------------- 生词与复习
+// ---------------------------------------------------------------- 欧路词典
 
-function allWords(): VocabWord[] {
-  return readJson<VocabWord[]>(LS.vocab, [])
-}
+/** 浏览器/手机没有欧路：固定当作未找到，让查词自然退到剪贴板 */
+const EUDIC_MISSING: EudicInfo = { found: false, exePath: null, protocol: false, source: null }
 
-function saveWords(list: VocabWord[]): void {
-  writeJson(LS.vocab, list)
-}
-
-interface ReviewLog {
-  wordId: string
-  rating: number
-  reviewedAt: number
-}
-
-function startOfDay(offsetDays = 0): number {
-  const date = new Date()
-  date.setHours(0, 0, 0, 0)
-  return date.getTime() + offsetDays * 86_400_000
-}
-
-/** 简化版排期：够让复习页动起来，不追求和 FSRS 数值一致 */
-const RATING_DELAY_MS: Record<ReviewRating, number> = {
-  1: 10 * 60_000,
-  2: 86_400_000,
-  3: 3 * 86_400_000,
-  4: 7 * 86_400_000
-}
-
-// ---------------------------------------------------------------- 在线词典
-
-const ONLINE_SOURCE = 'Free Dictionary API · Wiktionary'
-const ONLINE_SOURCE_URL = 'https://dictionaryapi.dev/'
-const ONLINE_ENDPOINT = 'https://api.dictionaryapi.dev/api/v2/entries/en/'
-const WORD_SHAPE = /^[A-Za-z][A-Za-z'’-]*$/
-
-const onlineCache = new Map<string, OnlineDictResult>()
-
-interface ApiEntry {
-  word?: string
-  phonetic?: string
-  phonetics?: Array<{ text?: string; audio?: string }>
-  meanings?: Array<{
-    partOfSpeech?: string
-    definitions?: Array<{ definition?: string; example?: string }>
-  }>
-}
-
-function emptyOnline(word: string, error: string | null): OnlineDictResult {
-  return { word, entries: [], source: ONLINE_SOURCE, sourceUrl: ONLINE_SOURCE_URL, error }
-}
-
-function normalizeOnline(word: string, payload: ApiEntry[]): OnlineDictResult {
-  const entries: OnlineDictEntry[] = []
-  for (const item of payload.slice(0, 2)) {
-    const senses: OnlineDictSense[] = []
-    for (const meaning of (item.meanings ?? []).slice(0, 5)) {
-      const definitions = (meaning.definitions ?? [])
-        .filter((entry) => entry.definition?.trim())
-        .slice(0, 4)
-        .map((entry) => ({ definition: entry.definition!.trim(), example: entry.example?.trim() }))
-      if (!definitions.length) continue
-      senses.push({ partOfSpeech: meaning.partOfSpeech?.trim() || '—', definitions })
-    }
-    if (!senses.length) continue
-    const phonetics = item.phonetics ?? []
-    entries.push({
-      word: item.word?.trim() || word,
-      phonetic: item.phonetic?.trim() || phonetics.find((p) => p.text)?.text?.trim() || null,
-      audio: phonetics.find((p) => p.audio)?.audio?.trim() || null,
-      senses
-    })
-  }
-  if (!entries.length) return emptyOnline(word, '在线词典也没有收录这个词')
-  return { word, entries, source: ONLINE_SOURCE, sourceUrl: ONLINE_SOURCE_URL, error: null }
-}
-
-async function lookupOnline(word: string): Promise<OnlineDictResult> {
-  const cleaned = word.trim()
-  if (!cleaned) return emptyOnline(word, '没有要查的词')
-  if (!WORD_SHAPE.test(cleaned)) return emptyOnline(cleaned, '在线查词目前只支持英文单词')
-
-  const key = cleaned.toLowerCase()
-  const hit = onlineCache.get(key)
-  if (hit) return hit
-
-  let result: OnlineDictResult
+/** 复制一段文本；剪贴板 API 被拒时退回 textarea + execCommand */
+async function copyWordToClipboard(text: string): Promise<boolean> {
   try {
-    const response = await fetch(`${ONLINE_ENDPOINT}${encodeURIComponent(key)}`, {
-      headers: { accept: 'application/json' },
-      signal: AbortSignal.timeout(8000)
-    })
-    if (response.status === 404) result = emptyOnline(cleaned, '在线词典没有收录这个词')
-    else if (!response.ok) result = emptyOnline(cleaned, `在线词典服务暂时不可用（HTTP ${response.status}）`)
-    else {
-      const payload = (await response.json()) as ApiEntry[] | { title?: string }
-      result = Array.isArray(payload)
-        ? normalizeOnline(cleaned, payload)
-        : emptyOnline(cleaned, '在线词典返回了看不懂的数据')
-    }
-  } catch (error) {
-    const aborted = error instanceof Error && error.name === 'TimeoutError'
-    result = emptyOnline(cleaned, aborted ? '在线查词超时，请检查网络' : '连不上在线词典，请检查网络')
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    // 非安全上下文（局域网 IP）或权限被拒：走老办法
   }
-
-  if (!result.error) {
-    if (onlineCache.size >= 50) onlineCache.delete(onlineCache.keys().next().value as string)
-    onlineCache.set(key, result)
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    document.body.appendChild(area)
+    area.select()
+    const copied = document.execCommand('copy')
+    area.remove()
+    return copied
+  } catch {
+    return false
   }
-  return result
 }
 
 // ---------------------------------------------------------------- 开发态示例数据
@@ -418,7 +316,7 @@ let seedPromise: Promise<void> | null = null
 /**
  * 只在 `npm run dev:web` 时塞一份示例数据。
  *
- * 目的：书库、生词本、复习页一打开就有内容，改 UI 时不用每次先导一本书再收藏几个词。
+ * 目的：书库一打开就有内容，改 UI 时不用每次先导一本书。
  * 生产构建和 Capacitor 包里不会执行（import.meta.env.DEV 为 false）。
  * 只塞一次：之后你导入真书、删掉示例书，都不会再冒出来。
  */
@@ -469,56 +367,6 @@ async function seedDemo(): Promise<void> {
         updatedAt: Date.now()
       } satisfies ReadingProgress
     })
-
-    const now = Date.now()
-    const demoWords: VocabWord[] = [
-      {
-        id: newId('word'),
-        term: 'threshold',
-        definition: '门槛；阈限；临界点',
-        sentence: 'She paused on the threshold, unwilling to step inside.',
-        bookId: result.bookId,
-        bookTitle: 'The Quiet Harbor',
-        cfi: null,
-        note: '这里取的是"门口"的字面义，后半句才把语气带到心理层面。',
-        source: 'ai',
-        createdAt: now - 86_400_000,
-        dueAt: now - 60_000,
-        state: 1,
-        reps: 1
-      },
-      {
-        id: newId('word'),
-        term: 'reluctant',
-        definition: '不情愿的；勉强的',
-        sentence: 'He was reluctant to admit that the letter had changed him.',
-        bookId: result.bookId,
-        bookTitle: 'The Quiet Harbor',
-        cfi: null,
-        note: null,
-        source: 'ai',
-        createdAt: now - 3 * 86_400_000,
-        dueAt: now + 3_600_000,
-        state: 1,
-        reps: 2
-      },
-      {
-        id: newId('word'),
-        term: 'linger',
-        definition: '逗留；徘徊；（气味、感觉）久久不散',
-        sentence: 'The smell of rain lingered in the hallway.',
-        bookId: result.bookId,
-        bookTitle: 'The Quiet Harbor',
-        cfi: null,
-        note: null,
-        source: 'manual',
-        createdAt: now - 9 * 86_400_000,
-        dueAt: now + 3 * 86_400_000,
-        state: 2,
-        reps: 4
-      }
-    ]
-    saveWords(demoWords)
   } catch (error) {
     console.warn('示例数据没能装进来', error)
   }
@@ -538,7 +386,7 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       getVersion: async () => (shell === 'native' ? '0.1.0 · iOS' : '0.1.0 · 浏览器预览'),
       getDataDir: async () =>
         shell === 'native'
-          ? 'iOS 沙盒：书与封面在 Documents，设置与生词在 localStorage'
+          ? 'iOS 沙盒：书与封面在 Documents，设置存在 localStorage'
           : '浏览器预览：书存在 Filesystem（退化为 IndexedDB），设置存在 localStorage'
     },
 
@@ -600,11 +448,6 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         writeJson(LS.interaction, settings)
         return settings
       },
-      getOnlineDict: async () => readJson<boolean>(LS.onlineDict, true),
-      saveOnlineDict: async (enabled) => {
-        writeJson(LS.onlineDict, enabled)
-        return enabled
-      },
       getPageMap: async (bookId) => readJson<Record<string, BookPageMap>>(LS.pageMaps, {})[bookId] ?? null,
       savePageMap: async (bookId, map) => {
         const all = readJson<Record<string, BookPageMap>>(LS.pageMaps, {})
@@ -613,20 +456,17 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       }
     },
 
-    dict: {
-      // 浏览器里没有本地 MDX 词典：装不了，也不会假装装好了
-      getInfo: async (): Promise<DictInfo> => ({ installed: false, entryBytes: 0, sourcePath: null }),
-      install: async (): Promise<DictInfo> => ({ installed: false, entryBytes: 0, sourcePath: null }),
-      lookup: async (word): Promise<DictLookupResult> => ({
-        word,
-        entries: [],
-        suggestions: [],
-        lemmatized: null
-      }),
-      lookupOnline: (word) => lookupOnline(word),
-      audio: async () => null,
-      getStylesheet: async () => '',
-      onProgress: () => () => {}
+    eudic: {
+      // 浏览器/手机里没有欧路词典：探测固定返回未找到，查词退化成复制单词
+      detect: async (): Promise<EudicInfo> => ({ ...EUDIC_MISSING }),
+      open: async (word): Promise<EudicOpenResult> => {
+        const cleaned = Array.from(word.trim().replace(/\s+/g, ' ')).slice(0, 100).join('')
+        if (!cleaned) return { ok: false, method: 'failed', message: '没有要查的词' }
+        const copied = await copyWordToClipboard(cleaned)
+        return copied
+          ? { ok: false, method: 'clipboard', message: '未找到欧路词典，已复制单词' }
+          : { ok: false, method: 'failed', message: '未找到欧路词典，也复制不了单词' }
+      }
     },
 
     ai: {
@@ -735,141 +575,6 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       onEvent: (listener) => {
         aiState.listeners.add(listener)
         return () => aiState.listeners.delete(listener)
-      }
-    },
-
-    vocab: {
-      add: async (input): Promise<VocabAddResult> => {
-        const term = input.term.trim()
-        if (!term) throw new Error('词条不能为空')
-        const words = allWords()
-        const existing = words.find((word) => word.term.toLowerCase() === term.toLowerCase())
-        if (existing) return { id: existing.id, duplicate: true }
-
-        const now = Date.now()
-        const word: VocabWord = {
-          id: newId('word'),
-          term,
-          definition: input.definition ?? null,
-          sentence: input.sentence ?? null,
-          bookId: input.bookId ?? null,
-          bookTitle: input.bookTitle ?? null,
-          cfi: input.cfi ?? null,
-          note: input.note ?? null,
-          source: input.source ?? 'ai',
-          createdAt: now,
-          dueAt: now,
-          state: 0,
-          reps: 0
-        }
-        saveWords([word, ...words])
-        return { id: word.id, duplicate: false }
-      },
-      list: async (query) => {
-        await ensureSeeded()
-        const keyword = query?.trim().toLowerCase()
-        const words = allWords().sort((a, b) => b.createdAt - a.createdAt)
-        if (!keyword) return words
-        return words.filter(
-          (word) =>
-            word.term.toLowerCase().includes(keyword) ||
-            (word.definition ?? '').toLowerCase().includes(keyword)
-        )
-      },
-      update: async (id, patch) => {
-        const words = allWords()
-        const index = words.findIndex((word) => word.id === id)
-        if (index < 0) return
-        words[index] = { ...words[index], ...patch }
-        saveWords(words)
-      },
-      remove: async (id) => {
-        saveWords(allWords().filter((word) => word.id !== id))
-      },
-      exportCsv: async () => {
-        const words = allWords()
-        const escape = (value: string): string => `"${value.replace(/"/g, '""')}"`
-        const header = ['词条', '释义', '原句', '书名', '笔记', '加入时间'].join(',')
-        const rows = words.map((word) =>
-          [
-            word.term,
-            word.definition ?? '',
-            word.sentence ?? '',
-            word.bookTitle ?? '',
-            word.note ?? '',
-            new Date(word.createdAt).toISOString()
-          ]
-            .map(escape)
-            .join(',')
-        )
-        // BOM 是给 Excel 看的，不加会中文乱码
-        const csv = `\ufeff${[header, ...rows].join('\r\n')}`
-        const fileName = `生词本-${new Date().toISOString().slice(0, 10)}.csv`
-
-        // 真正落盘的一份：手机上会出现在「文件」App 的 AYreader/exports 里
-        const path = await saveTextExport(fileName, csv)
-
-        // 浏览器预览里再加一次下载，否则看不到"导出成功"的实际产物
-        if (!isNativeShell()) {
-          const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
-          const link = document.createElement('a')
-          link.href = url
-          link.download = fileName
-          link.click()
-          URL.revokeObjectURL(url)
-        }
-
-        // 返回的是真实存放位置（相对 Documents），不是给人看的文案：
-        // 桌面版这个字段同样是真实路径，两端语义要保持一致
-        return { path, count: words.length }
-      }
-    },
-
-    review: {
-      due: async (limit = 50) => {
-        await ensureSeeded()
-        const now = Date.now()
-        return allWords()
-          .filter((word) => word.dueAt <= now)
-          .sort((a, b) => a.dueAt - b.dueAt)
-          .slice(0, limit)
-      },
-      grade: async (wordId, rating): Promise<ReviewGradeResult> => {
-        const words = allWords()
-        const index = words.findIndex((word) => word.id === wordId)
-        if (index < 0) throw new Error('这个词不在生词本里')
-        const word = words[index]
-        const now = Date.now()
-        const dueAt = now + RATING_DELAY_MS[rating]
-        const reps = word.reps + 1
-        const state = reps >= 2 ? 2 : 1
-        words[index] = { ...word, dueAt, state, reps }
-        saveWords(words)
-
-        const logs = readJson<ReviewLog[]>(LS.logs, [])
-        logs.push({ wordId, rating, reviewedAt: now })
-        writeJson(LS.logs, logs)
-
-        return {
-          wordId,
-          dueAt,
-          state,
-          scheduledDays: Math.max(0, Math.round((dueAt - now) / 86_400_000))
-        }
-      },
-      stats: async (): Promise<ReviewStats> => {
-        await ensureSeeded()
-        const words = allWords()
-        const todayEnd = startOfDay(1)
-        const tomorrowEnd = startOfDay(2)
-        const logs = readJson<ReviewLog[]>(LS.logs, [])
-        return {
-          total: words.length,
-          dueToday: words.filter((word) => word.dueAt < todayEnd).length,
-          dueTomorrow: words.filter((word) => word.dueAt >= todayEnd && word.dueAt < tomorrowEnd).length,
-          learned: words.filter((word) => word.state >= 2).length,
-          reviewedToday: logs.filter((log) => log.reviewedAt >= startOfDay()).length
-        }
       }
     }
   }

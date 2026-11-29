@@ -6,7 +6,7 @@
  * 否则老用户的库不会被更新（他们的 user_version 已经越过了那一版）。
  */
 
-export const SCHEMA_VERSION = 4
+export const SCHEMA_VERSION = 5
 
 /** v1：书、进度、设置 */
 const V1 = `
@@ -121,9 +121,21 @@ CREATE TABLE IF NOT EXISTS book_styles (
 );
 `
 
+/**
+ * v5：删除生词本与复习（FSRS）。
+ * V3 保持原样不动——已发布迁移改不得；这里再往前推一版把三张表拆掉。
+ * 顺序按外键依赖：先流水、再卡片、最后词条。
+ */
+const V5 = `
+DROP TABLE IF EXISTS review_logs;
+DROP TABLE IF EXISTS vocab_reviews;
+DROP TABLE IF EXISTS vocab_words;
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
   { version: 3, sql: V3 },
-  { version: 4, sql: V4 }
+  { version: 4, sql: V4 },
+  { version: 5, sql: V5 }
 ]
