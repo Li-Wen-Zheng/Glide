@@ -51,10 +51,20 @@
 
 ## 四、把 IPA 装进手机
 
+**第一步：先把 ipa 送到手机上。** Windows 没有 AirDrop，这步绕不开：
+
+- 打开 <https://www.icloud.com/iclouddrive>，用手机上同一个 Apple ID 登录 → 上传 → 把 `AYreader-unsigned.ipa` 拖进去
+- iPhone 打开「文件」App → **iCloud 云盘** → 下拉刷新，就能看到这个 ipa
+- 用微信/QQ 发给自己再「存储到文件」也行，但 `.ipa` 有时会被拦，还是 iCloud 云盘最稳
+
+**第二步：让 AltStore 去签它。**
+
 1. iPhone 连着和 AltServer 同一个 Wi-Fi。
-2. 打开 AltStore → **My Apps** → 左上角 **+** → 选那个 `AYreader-unsigned.ipa`。
-3. 输入 Apple ID，等它签好并安装。
+2. 打开 AltStore → **My Apps** → 左上角 **+** → 在文件选择器里选那个 `AYreader-unsigned.ipa`。
+3. 输入 Apple ID，等它签好并安装（约 1–2 分钟，中途别锁屏）。
 4. 回到桌面，点开 AYreader。
+
+> 装不上时先排查这三个：iPhone 和电脑不在同一个 Wi-Fi、AltServer 没以管理员身份运行、iOS 没开开发者模式。
 
 ---
 
