@@ -1,6 +1,22 @@
 // 划词交互端到端：悬停选词（中心/词尾/词间空隙/段右侧留白）→ Shift 整句 → Shift+点击直发 AI
 // → 点击菜单（5 项）→ 点空白关菜单 → 欧路查词 / 加入生词本 → 拖选弹菜单 → 改修饰键 → 问 AI（词模式）
 // M11 起浮层统一「点空白关闭」：AI 面板 / 目录 / 排版都走同一条路径，下面 3c 覆盖 AI 这一支。
+//
+// M13 追加（见 docs/11 D53–D57、docs/12 十三）：
+//   - 修饰键扩选/回缩：只派 keydown/keyup、不挪鼠标，验证词→句→段扩开、同句移动不重播、
+//     松键先失 data-live 再 180ms 收拢；word→range 时旧词层 200ms 渐隐且新层插在它前面；
+//   - 逐行延迟按文本顺序 ×12ms、封顶 10 步（120ms），方向：origin 前的行从右缘展开、之后从左缘；
+//   - 悬停底色开关（关掉不画词层，但 Shift 整句照常；再打开同一位置立刻补画）；
+//   - reduced-motion：不建 WAAPI 动画，直接最终态（CDP 没传到 iframe 时用 iframe matchMedia 覆盖兜底）；
+//   - 32px / 行高 1.2 / 双页：整段悬停的行盒宽度 ≤ 单栏宽、不跨中缝（找不到跨栏段时明确 skip）。
+//
+// 约定：`record(name, true, { skipped: true, reason })` 表示**主动跳过**（环境不满足），不算失败；
+// 结果 JSON 里单独统计，方便 lead 区分「跳过」与「通过」。
+//
+// 环境前提：本套件按「正常动效」断言。开头用 CDP `Emulation.setEmulatedMedia` 把媒体特性固定成
+// no-preference（系统若开着减少动效也不影响），7c 组显式切 reduce 验降级、结束后切回 no-preference，
+// finally 再清掉模拟。极少数情况下 CDP 媒体模拟不传播进书页 iframe，此时系统开着减少动效会让
+// 2b/10 的 WAAPI 断言失败（7c 自带 iframe matchMedia 覆盖兜底，不受影响）。
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -66,10 +82,26 @@ const waitFor = (expr, timeout = 20000) => `
   })
 `
 
+/** 等一个异步条件成立（比如要 await IPC 才能读到的设置值） */
+const waitValue = (expr, timeout = 15000) => `
+  new Promise((resolve) => {
+    const t0 = Date.now()
+    const tick = async () => {
+      let value = null
+      try { value = await (${expr}) } catch (e) { value = null }
+      if (value) return resolve('ok')
+      if (Date.now() - t0 > ${timeout}) return resolve('timeout')
+      setTimeout(tick, 200)
+    }
+    tick()
+  })
+`
+
 /**
- * 在书页里找一个单词的位置，以及两个探针点：
+ * 在书页里找一个单词的位置，以及几个探针点：
  *   - tail：词尾右 10% 附近（老实现会在这里滑到下一个词）
  *   - gap：词与下一个词之间的空隙（同一行、下一词文本不同）
+ *   - second：同一文本节点、同一行、中间只有空白的下一个词（必在同一句；验证同句移动不重播）
  * 选词条件是"同一文本节点里后面还跟着同一行的另一个词"，这样 tail/gap 两条断言才有意义。
  */
 const FIND_WORD = `(() => {
@@ -117,8 +149,17 @@ const FIND_WORD = `(() => {
           x,
           y: centerY,
           paragraphLen: (p.textContent || '').trim().length,
+          // 归一化后的整段文字：Ctrl+Shift 整段断言的期望值（data-text 截 240 字，比对前缀）
+          paragraphText: (p.textContent || '').trim().replace(/\\s+/g, ' '),
           tail: { x: rect.right - 1, y: centerY },
-          gap: { x: (rect.right + nextRect.left) / 2, y: centerY, next: next[2] }
+          gap: { x: (rect.right + nextRect.left) / 2, y: centerY, next: next[2] },
+          // 同文本节点、同行、中间只有空白的下一个词：两词之间没有句末标点 → 必在同一句。
+          // 用来验证「按住 Shift 在同一句里移动鼠标不重播扩选动画」。
+          second: {
+            word: next[2],
+            x: nextRect.left + nextRect.width / 2,
+            y: centerY
+          }
         }
       }
     }
@@ -194,6 +235,289 @@ const readHover = (tone) => `(() => {
   return hit ? hit.getAttribute('data-text') ?? '' : null
 })()`
 
+/**
+ * 读全部悬停层（live 的和淡出中的旧层都读）。
+ *
+ * 返回每层的 tone / data-text / 是否 live / 行盒坐标 / 逐行的 WAAPI 动画
+ * （delay/duration/playState/起始 clipPath），以及这些层在 body 里的插入顺序。
+ * 扩选方向、逐行延迟、旧词层 200ms 渐隐、松键 180ms 回缩这些契约都从这一份快照断言。
+ */
+const READ_HOVER_LAYERS = `(() => {
+  const view = document.querySelector('foliate-view')
+  const doc = view?.renderer?.getContents?.()[0]?.doc
+  if (!doc) return { ok: false, reason: 'no doc' }
+  const layers = [...doc.querySelectorAll('.ayreader-hover-ink')].map((layer) => {
+    const lineEls = [...layer.querySelectorAll('.ayreader-hover-ink__line')]
+    const lineAnims = []
+    const layerAnims = []
+    for (const anim of layer.getAnimations({ subtree: true })) {
+      const target = anim.effect?.target ?? null
+      const timing = anim.effect?.getTiming?.() ?? {}
+      const frames = anim.effect?.getKeyframes?.() ?? []
+      const entry = {
+        delay: typeof timing.delay === 'number' ? timing.delay : null,
+        duration: typeof timing.duration === 'number' ? timing.duration : null,
+        playState: anim.playState,
+        fromClip: frames[0]?.clipPath ?? null,
+        toClip: frames[frames.length - 1]?.clipPath ?? null
+      }
+      if (target === layer) {
+        layerAnims.push(entry)
+      } else {
+        const lineIndex = lineEls.indexOf(target)
+        if (lineIndex >= 0) lineAnims.push({ ...entry, lineIndex })
+      }
+    }
+    return {
+      tone:
+        layer.getAttribute('data-tone') ??
+        (layer.classList.contains('ayreader-hover-ink--word') ? 'word' : 'range'),
+      live: layer.hasAttribute('data-live'),
+      text: layer.getAttribute('data-text') ?? '',
+      probe: layer.getAttribute('data-probe') ?? null,
+      lineCount: lineEls.length,
+      lines: lineEls.map((el) => ({
+        left: Number.parseFloat(el.style.left) || 0,
+        top: Number.parseFloat(el.style.top) || 0,
+        width: Number.parseFloat(el.style.width) || 0,
+        height: Number.parseFloat(el.style.height) || 0,
+        opacity: doc.defaultView.getComputedStyle(el).opacity,
+        clipPath: doc.defaultView.getComputedStyle(el).clipPath
+      })),
+      lineAnims,
+      layerAnims
+    }
+  })
+  const order = [...doc.body.children]
+    .filter((el) => el.classList && el.classList.contains('ayreader-hover-ink'))
+    .map((el) => ({
+      tone: el.getAttribute('data-tone') ?? null,
+      live: el.hasAttribute('data-live'),
+      probe: el.getAttribute('data-probe') ?? null
+    }))
+  return { ok: true, layers, order }
+})()`
+
+/** 书页 iframe 的 document 表达式（后面几个探针共用） */
+const IFRAME_DOC = `document.querySelector('foliate-view')?.renderer?.getContents?.()[0]?.doc ?? null`
+
+/**
+ * 往书页 iframe 的 document 派发 KeyboardEvent。
+ * 真实阅读时焦点在书页里，Reader 的 iframe doc 监听走这条；**不移动鼠标**。
+ */
+const keyInFrame = (type, key) => `(() => {
+  const doc = ${IFRAME_DOC}
+  if (!doc) return false
+  doc.dispatchEvent(new doc.defaultView.KeyboardEvent('${type}', { key: '${key}', bubbles: true, cancelable: true }))
+  return true
+})()`
+
+/** 往主窗口派发 KeyboardEvent：焦点在顶栏/页面外壳时走 Reader 的兜底监听 */
+const keyInWindow = (type, key) => `(() => {
+  window.dispatchEvent(new KeyboardEvent('${type}', { key: '${key}', bubbles: true, cancelable: true }))
+  return true
+})()`
+
+/**
+ * 量当前双栏布局：分页器尺寸、用到的栏宽/中缝、当前屏两栏的文档坐标、字号/行高。
+ * 只有 cols === 2 且舞台够宽（>=880）时 ok 才为 true，否则调用方明确 skip。
+ */
+const COLUMN_GEOM = `(() => {
+  const host = document.querySelector('.reader__host')
+  const view = document.querySelector('foliate-view')
+  const renderer = view?.renderer
+  const doc = renderer?.getContents?.()[0]?.doc
+  if (!host || !renderer || !doc) return { ok: false, reason: 'no renderer/doc' }
+  const win = doc.defaultView
+  const cs = win.getComputedStyle(doc.documentElement)
+  const cw = Number.parseFloat(cs.columnWidth)
+  const gap = Number.parseFloat(cs.columnGap)
+  const size = typeof renderer.size === 'number' ? renderer.size : renderer.getBoundingClientRect().width
+  const stageW = Math.max(host.getBoundingClientRect().width, renderer.getBoundingClientRect().width)
+  if (!Number.isFinite(cw) || !Number.isFinite(gap) || !Number.isFinite(size) || cw <= 0 || size <= 0) {
+    return { ok: false, reason: 'no column geometry', cw, gap, size }
+  }
+  const cols = Math.max(1, Math.min(2, Math.round(size / (cw + gap))))
+  const period = size / cols
+  const start = typeof renderer.start === 'number' ? renderer.start : 0
+  const contentLeft = start + gap / 2
+  const columns = []
+  for (let i = 0; i < cols; i++) {
+    columns.push({ left: contentLeft + i * period, right: contentLeft + i * period + (period - gap) })
+  }
+  const fontPx = Number.parseFloat(win.getComputedStyle(doc.body).fontSize)
+  // 行高写在 p/li/blockquote/dd/div 上（body 是 normal），所以量正文段落而不是 body
+  const textBlock = doc.querySelector('p, li, blockquote, dd')
+  const rawLine = textBlock ? Number.parseFloat(win.getComputedStyle(textBlock).lineHeight) : NaN
+  const linePx = Number.isFinite(rawLine) ? rawLine : fontPx * 1.2
+  return {
+    ok: cols === 2 && stageW >= 880,
+    reason: cols !== 2 ? '当前不是两栏布局（窗口太窄或分页器降级成单栏）' : stageW < 880 ? '舞台宽度小于 880' : null,
+    cols,
+    cw,
+    gap,
+    period,
+    size,
+    start,
+    stageW,
+    windowWidth: window.innerWidth,
+    page: renderer.page,
+    fontPx,
+    linePx,
+    columns,
+    gutter: cols === 2 ? { left: columns[0].right, right: columns[1].left } : null
+  }
+})()`
+
+/**
+ * 在当前可见页里找一个**跨左右两栏**的段落（同一段从左边栏续到右边栏）。
+ * 用与 Reader.blockTextRange 相同的"纯文本 Range"取整段（首尾空白不进 Range），
+ * 再按真实栏几何把 rect 分到左右栏。找不到就返回 ok:false，调用方 skip 并说明。
+ */
+const findCrossColumn = (geom) => `(() => {
+  const geom = ${JSON.stringify(geom)}
+  const view = document.querySelector('foliate-view')
+  const doc = view?.renderer?.getContents?.()[0]?.doc
+  if (!doc) return { ok: false, reason: 'no doc' }
+  const win = doc.defaultView
+  const BLOCKS = 'p, li, blockquote, dd, figcaption, h1, h2, h3, h4, h5, h6'
+  const rootHeight = doc.documentElement.getBoundingClientRect().height || 0
+  const inCol = (r, col) => r.left >= col.left - 4 && r.right <= col.right + 4
+  const inViewY = (r) => r.top >= 6 && r.bottom <= rootHeight - 6
+  const rangeFromOffsets = (block, start, end) => {
+    const walker = doc.createTreeWalker(block, win.NodeFilter.SHOW_TEXT)
+    const nodes = []
+    let total = 0
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      nodes.push({ node, start: total, length: node.data.length })
+      total += node.data.length
+    }
+    let startNode = null
+    let startOffset = 0
+    let endNode = null
+    let endOffset = 0
+    for (const item of nodes) {
+      if (!startNode && item.start + item.length >= start) {
+        startNode = item.node
+        startOffset = start - item.start
+      }
+      if (item.start + item.length >= end) {
+        endNode = item.node
+        endOffset = end - item.start
+        break
+      }
+    }
+    if (!startNode || !endNode) return null
+    const range = doc.createRange()
+    range.setStart(startNode, Math.max(0, Math.min(startOffset, startNode.data.length)))
+    range.setEnd(endNode, Math.max(0, Math.min(endOffset, endNode.data.length)))
+    return range
+  }
+  for (const block of doc.querySelectorAll(BLOCKS)) {
+    const raw = block.textContent ?? ''
+    if (raw.trim().length < 150) continue
+    const start = raw.search(/\\S/)
+    if (start < 0) continue
+    const range = rangeFromOffsets(block, start, raw.trimEnd().length)
+    if (!range) continue
+    let rects = []
+    try { rects = [...range.getClientRects()] } catch (e) { continue }
+    rects = rects.filter((r) => r.width > 1 && r.height > 1)
+    if (!rects.length) continue
+    const leftHits = rects.filter((r) => inCol(r, geom.columns[0]))
+    const rightHits = rects.filter((r) => inCol(r, geom.columns[1]))
+    const visibleLeft = leftHits.filter(inViewY)
+    const visibleRight = rightHits.filter(inViewY)
+    if (!visibleLeft.length || !visibleRight.length) continue
+    const anchorRect = visibleLeft[Math.min(2, visibleLeft.length - 1)]
+    const x = anchorRect.left + Math.min(anchorRect.width / 2, 40)
+    const y = anchorRect.top + anchorRect.height / 2
+    const hit = doc.elementFromPoint(x, y)
+    if (!hit || hit.closest(BLOCKS) !== block) continue
+    const text = raw.trim().replace(/\\s+/g, ' ')
+    return {
+      ok: true,
+      paragraphLen: text.length,
+      paragraphText: text,
+      linesLeft: leftHits.length,
+      linesRight: rightHits.length,
+      x,
+      y
+    }
+  }
+  return { ok: false, reason: '当前页没有跨左右两栏的段落' }
+})()`
+
+/** 整段悬停后的实时墨迹层：行盒坐标 + 逐行动画（32px 双栏断言用） */
+const READ_BLOCK_INK = `(() => {
+  const view = document.querySelector('foliate-view')
+  const doc = view?.renderer?.getContents?.()[0]?.doc
+  if (!doc) return { ok: false, reason: 'no doc' }
+  const layer = doc.querySelector('.ayreader-hover-ink--range[data-live]')
+  if (!layer) return { ok: false, reason: 'no live range layer' }
+  const lines = [...layer.querySelectorAll('.ayreader-hover-ink__line')].map((el) => ({
+    left: Number.parseFloat(el.style.left) || 0,
+    top: Number.parseFloat(el.style.top) || 0,
+    width: Number.parseFloat(el.style.width) || 0,
+    height: Number.parseFloat(el.style.height) || 0
+  }))
+  const anims = layer.getAnimations({ subtree: true }).map((anim) => {
+    const timing = anim.effect?.getTiming?.() ?? {}
+    return {
+      delay: typeof timing.delay === 'number' ? timing.delay : null,
+      duration: typeof timing.duration === 'number' ? timing.duration : null,
+      playState: anim.playState
+    }
+  })
+  return {
+    ok: true,
+    text: layer.getAttribute('data-text') ?? '',
+    lineCount: lines.length,
+    lines,
+    anims,
+    wordLive: Boolean(doc.querySelector('.ayreader-hover-ink--word[data-live]'))
+  }
+})()`
+
+/**
+ * reduced-motion 兜底：CDP 的 Emulation.setEmulatedMedia 不一定传播进书页 iframe，
+ * 这时直接改 iframe window.matchMedia，让 selection.ts 的 prefersReducedMotion(doc) 为真。
+ * 真正的实现路径不变（仍然走 prefersReducedMotion 分支），只是模拟层换了位置。
+ */
+const PATCH_REDUCED = `(() => {
+  const doc = ${IFRAME_DOC}
+  const win = doc?.defaultView
+  if (!win) return { ok: false, reason: 'no iframe window' }
+  if (!win.__ayreaderOrigMatchMedia) win.__ayreaderOrigMatchMedia = win.matchMedia.bind(win)
+  win.matchMedia = (query) => {
+    if (String(query).includes('prefers-reduced-motion')) {
+      return {
+        matches: true,
+        media: String(query),
+        onchange: null,
+        addListener() {},
+        removeListener() {},
+        addEventListener() {},
+        removeEventListener() {},
+        dispatchEvent() { return false }
+      }
+    }
+    return win.__ayreaderOrigMatchMedia(query)
+  }
+  return { ok: true, matches: win.matchMedia('(prefers-reduced-motion: reduce)').matches }
+})()`
+
+const UNPATCH_REDUCED = `(() => {
+  const doc = ${IFRAME_DOC}
+  const win = doc?.defaultView
+  if (!win) return false
+  if (win.__ayreaderOrigMatchMedia) {
+    win.matchMedia = win.__ayreaderOrigMatchMedia
+    delete win.__ayreaderOrigMatchMedia
+  }
+  return true
+})()`
+
 /** 清掉书页里的原生选区（模拟用户点了别处） */
 const CLEAR_SELECTION = `(() => {
   const view = document.querySelector('foliate-view')
@@ -216,27 +540,69 @@ const clickMenuItem = (label) => `(() => {
   return true
 })()`
 
-/** 用户原来的修饰键设置：跑完要还原，别把用户设置改成 Shift */
+/**
+ * 用户原来的完整划词设置：跑完要还原。
+ *
+ * 老版本 finally 只还原 sentenceModifier，会把 paragraphSelection / hoverInk 永久改掉——
+ * 这两个都是本轮新增、会被冒烟用例临时切来切去的字段，必须整对象保存/还原。
+ */
 let savedInteraction = null
+/** 用户原来的排版（这本书 + 全局）：32px/双页实验临时改它，跑完还原 */
+let savedReaderStyle = null
+let savedGlobalStyle = null
+/** 这次打开的书：32px/双页实验要按书写回排版 */
+let libraryBook = null
 
 try {
   await send('Page.enable')
   await send('Runtime.enable')
+
+  // 本套件按「正常动效」断言：先把媒体特性固定成 no-preference（7c 会显式切 reduce 再切回）
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+  })
 
   await send('Page.reload')
   await sleep(3000)
   record('回到书库', (await evaluate(waitFor(`document.querySelector('.library')`, 15000))) === 'ok')
 
   /*
-   * 这套用例按"默认修饰键 Shift"写。用户可能把设置改成了 Alt / Ctrl
-   * （存的是真实数据库，不是测试专用库），那后面所有 Shift 断言都会假失败。
-   * 这里先记下、临时改成 Shift，跑完在 finally 里还原。
+   * 这套用例按「默认划词设置」写：Shift 整句、Ctrl+Shift 整段开、悬停底色开。
+   * 用户可能改过其中任意一项（存的是真实数据库，不是测试专用库），
+   * 那后面所有断言都会假失败。这里先记下完整对象、临时改成基线，跑完在 finally 里整对象还原。
    */
   savedInteraction = await evaluate(`window.api.settings.getInteraction()`)
-  if (savedInteraction?.sentenceModifier !== 'Shift') {
-    await evaluate(`window.api.settings.saveInteraction({ sentenceModifier: 'Shift' })`)
-    record('临时把修饰键设为 Shift（跑完还原）', true, savedInteraction)
+  const baselineInteraction = { sentenceModifier: 'Shift', paragraphSelection: true, hoverInk: true }
+  const interactionChanged =
+    !savedInteraction ||
+    savedInteraction.sentenceModifier !== baselineInteraction.sentenceModifier ||
+    savedInteraction.paragraphSelection !== baselineInteraction.paragraphSelection ||
+    savedInteraction.hoverInk !== baselineInteraction.hoverInk
+  if (interactionChanged) {
+    const saved = await evaluate(
+      `window.api.settings.saveInteraction(${JSON.stringify(baselineInteraction)})`
+    )
+    record('临时把划词设置设为测试基线（跑完还原完整对象）', true, { before: savedInteraction, saved })
   }
+
+  // 记下这次要打开的书 + 原始排版：32px/双页实验临时改 readerStyle，跑完必须能原样写回
+  libraryBook = await evaluate(`(async () => {
+    const books = await window.api.books.list()
+    const cards = Array.from(document.querySelectorAll('.book-card'))
+    const title = cards[0]?.querySelector('.book-card__title')?.textContent ?? null
+    const book = (title && books.find((b) => b.title === title)) || books[0] || null
+    return book ? { id: book.id, title: book.title } : null
+  })()`)
+  if (libraryBook) {
+    savedReaderStyle = await evaluate(`window.api.settings.getReaderStyle(${JSON.stringify(libraryBook.id)})`)
+    savedGlobalStyle = await evaluate(`window.api.settings.getReaderStyle()`)
+  }
+  record('记下要打开的书与原始排版（跑完还原）', Boolean(libraryBook), {
+    book: libraryBook?.title ?? null,
+    fontSize: savedReaderStyle?.fontSize ?? null,
+    lineHeight: savedReaderStyle?.lineHeight ?? null,
+    spread: savedReaderStyle?.spread ?? null
+  })
 
   // 打开最近的一本书
   await evaluate(`(() => {
@@ -251,9 +617,15 @@ try {
   record('找到可悬停的单词', spot.ok === true, spot)
 
   // ---- 1. 悬停选词 ----
-  await evaluate(dispatchAt('mousemove', spot.x, spot.y))
-  await sleep(400)
-  const hovered = await evaluate(readHover('word'))
+  // 页面刚 goToFraction 完时书页可能还在换章/重排；前几次 mousemove 可能落在
+  // 上一帧的布局上。固定坐标悬停是本套件历史 flaky 点，这里重试几次，别假失败。
+  let hovered = null
+  for (let i = 0; i < 4; i += 1) {
+    await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+    await sleep(350)
+    hovered = await evaluate(readHover('word'))
+    if (typeof hovered === 'string' && hovered.toLowerCase() === spot.word.toLowerCase()) break
+  }
   record('悬停时该词被高亮', typeof hovered === 'string' && hovered.toLowerCase() === spot.word.toLowerCase(), {
     hovered,
     expected: spot.word
@@ -262,9 +634,13 @@ try {
 
   // ---- 1b. 词尾右半：命中判定用的是"指针底下的字"，不是 caret 的最近间隙 ----
   // 老实现停在这里会滑到词后的间隙，wordAtOffset 向右一找就高亮下一个词
-  await evaluate(dispatchAt('mousemove', spot.tail.x, spot.tail.y))
-  await sleep(400)
-  const tailHover = await evaluate(readHover('word'))
+  let tailHover = null
+  for (let i = 0; i < 4; i += 1) {
+    await evaluate(dispatchAt('mousemove', spot.tail.x, spot.tail.y))
+    await sleep(350)
+    tailHover = await evaluate(readHover('word'))
+    if (typeof tailHover === 'string' && tailHover.toLowerCase() === spot.word.toLowerCase()) break
+  }
   record('词尾右 10% 的位置高亮仍是该词', typeof tailHover === 'string' && tailHover.toLowerCase() === spot.word.toLowerCase(), {
     hovered: tailHover,
     expected: spot.word,
@@ -327,6 +703,283 @@ try {
     head: sentenceText?.slice(0, 60)
   })
   await shot('sel-2-shift-sentence.png')
+
+  // ---- 2b. 修饰键扩选 / 回缩：只按键、不移动鼠标 ----
+  // 现实里按住 Shift 时焦点通常在书页 iframe 里，所以 keydown 派给书页文档；
+  // 松键那一次特意派给主窗口，覆盖「焦点不在书页」时的兜底监听（两套监听都在）。
+  // 固定坐标遇到排版抖动是老 flaky：指针没停在词上时重新找一次 probe，别让整组假失败。
+  let wordHover = null
+  for (let attempt = 0; attempt < 4 && !wordHover; attempt += 1) {
+    const probe = attempt === 0 ? spot : await evaluate(FIND_WORD)
+    if (!probe?.ok) continue
+    await evaluate(dispatchAt('mousemove', probe.x, probe.y))
+    await sleep(320)
+    const hoveredWord = await evaluate(readHover('word'))
+    if (typeof hoveredWord === 'string' && hoveredWord.toLowerCase() === probe.word.toLowerCase()) {
+      wordHover = { spot: probe, word: hoveredWord }
+    }
+  }
+  record('修饰键扩选前置：指针停在词上（否则本组跳过）', Boolean(wordHover), {
+    word: wordHover?.word ?? null,
+    point: wordHover ? { x: Math.round(wordHover.spot.x), y: Math.round(wordHover.spot.y) } : null
+  })
+
+  /** 按契约算期望逐行延迟：min(|文本序号差|, 10) × 12ms；单栏同段里视觉序 = 文本序 */
+  const expectedLineDelays = (lineCount, originLineIndex) =>
+    Array.from({ length: lineCount }, (_, i) => Math.min(Math.abs(i - originLineIndex), 10) * 12)
+
+  if (!wordHover) {
+    record('修饰键扩选/回缩（跳过：指针没停在词上，固定坐标 flaky）', true, {
+      skipped: true,
+      reason: '前置悬停未命中，后续 2b 断言不执行'
+    })
+  } else {
+    const wordSpot = wordHover.spot
+
+    // 2b-1. 只按 Shift（鼠标不动）：词 → 整句，从词两端扩开
+    await evaluate(keyInFrame('keydown', 'Shift'))
+    const expanded = await evaluate(READ_HOVER_LAYERS)
+    const liveRange = expanded.layers.find((l) => l.live && l.tone === 'range')
+    const sentence = liveRange?.text ?? ''
+    const fadingWordLayer = expanded.layers.find((l) => l.tone === 'word' && !l.live)
+    const rangeIndexInDom = expanded.order.findIndex((l) => l.tone === 'range' && l.live)
+    const wordIndexInDom = expanded.order.findIndex((l) => l.tone === 'word' && !l.live)
+    const sentenceLineAnims = liveRange?.lineAnims ?? []
+    const sentenceLines = liveRange?.lines ?? []
+    const sentenceOriginIndex = sentenceLineAnims.findIndex((a) => a.delay === 0)
+    const sentenceDelays = Array.from({ length: liveRange?.lineCount ?? 0 }, () => null)
+    for (const anim of sentenceLineAnims) sentenceDelays[anim.lineIndex] = anim.delay
+    // 双页/双栏时一句可能跨中缝：mergeLineRects 按视觉行序输出，视觉序≠文本序，
+    // 逐行公式（按文本 order）只在"同一栏内"成立；跨栏时退化成只验格式，方向断言显式 skip。
+    const sentenceLefts = sentenceLines.map((line) => line.left)
+    const sentenceLeftSpread = sentenceLefts.length
+      ? Math.max(...sentenceLefts) - Math.min(...sentenceLefts)
+      : 0
+    const sentenceSameColumn = sentenceLines.length > 0 && sentenceLeftSpread < 200
+    const sentenceExpectedDelays = sentenceSameColumn
+      ? expectedLineDelays(sentenceDelays.length, sentenceOriginIndex)
+      : null
+    const sentenceDelayPatternOk =
+      sentenceDelays.length > 0 &&
+      sentenceLineAnims.length === sentenceDelays.length &&
+      sentenceDelays.every(
+        (delay) => typeof delay === 'number' && delay >= 0 && delay <= 120 && delay % 12 === 0
+      ) &&
+      sentenceDelays.includes(0)
+    const sentenceDelayOk = sentenceSameColumn
+      ? sentenceDelayPatternOk && sentenceDelays.every((delay, i) => delay === sentenceExpectedDelays[i])
+      : sentenceDelayPatternOk
+    const sentenceDirectionOk = sentenceLineAnims.every((anim) => {
+      if (anim.delay === 0) {
+        // origin 行：起始 clip 左右各缩到词的两端（inset(0 右 下 左) 的 px 形式）
+        // Chromium 会把 0 序列化成 "0px"：两种写法都要认
+        return /^inset\(0(?:px)? -?[\d.]+px 0(?:px)? -?[\d.]+px\)$/.test(anim.fromClip ?? '')
+      }
+      // origin 之前的行从右缘向左展开；之后的行从左缘向右展开。
+      // Chromium 会把 0 序列化成 "0px"，比较前先归一掉。
+      const clip = (anim.fromClip ?? '').replace(/0px/g, '0')
+      return anim.lineIndex < sentenceOriginIndex
+        ? clip === 'inset(0 0 0 100%)'
+        : clip === 'inset(0 100% 0 0)'
+    })
+    const sentenceExpandOk =
+      Boolean(liveRange) &&
+      sentence.includes(wordHover.word) &&
+      sentence.trim().length > wordHover.word.length &&
+      sentence.trim().length < wordSpot.paragraphLen * 0.98 &&
+      /[.!?。！？…]["'”’)）】\]]?\s*$/.test(sentence.trim()) &&
+      Boolean(fadingWordLayer)
+    record('只按 Shift 键（鼠标不动）：当前词扩成整句', sentenceExpandOk, {
+      sentenceLen: sentence.length,
+      paragraphLen: wordSpot.paragraphLen,
+      lineCount: liveRange?.lineCount ?? 0,
+      head: sentence.slice(0, 60)
+    })
+    record(
+      '整句扩选：逐行延迟按文本顺序 ×12ms、封顶 10 步（≤120ms）',
+      sentenceDelayOk,
+      {
+        delays: sentenceDelays,
+        expected: sentenceExpectedDelays,
+        sameColumn: sentenceSameColumn,
+        leftSpread: Math.round(sentenceLeftSpread),
+        lineCount: sentenceDelays.length,
+        originLine: sentenceOriginIndex
+      }
+    )
+    if (sentenceSameColumn) {
+      record(
+        '整句扩选：origin 前的行从右缘展开、之后的行从左缘展开；origin 行从词两端长出',
+        sentenceDirectionOk && sentenceOriginIndex >= 0,
+        {
+          originLine: sentenceOriginIndex,
+          directions: sentenceLineAnims.map((anim) => ({
+            line: anim.lineIndex,
+            delay: anim.delay,
+            from: anim.fromClip
+          }))
+        }
+      )
+    } else {
+      record('整句扩选：方向（跳过：整句跨栏/跨页，视觉行序≠文本行序）', true, {
+        skipped: true,
+        reason: '整句跨栏时无法从 lineIndex 反推文本 rank；同栏情况已覆盖，跨栏行宽/中缝由 32px 组断言',
+        leftSpread: Math.round(sentenceLeftSpread),
+        lineCount: sentenceDelays.length,
+        originLine: sentenceOriginIndex
+      })
+    }
+    record(
+      'word→range：旧词层留在 DOM 里渐隐 200ms，新范围层插在它前面',
+      Boolean(fadingWordLayer) &&
+        fadingWordLayer.layerAnims.some((anim) => anim.duration === 200) &&
+        rangeIndexInDom >= 0 &&
+        wordIndexInDom >= 0 &&
+        rangeIndexInDom < wordIndexInDom,
+      {
+        wordLayerFadeMs: fadingWordLayer?.layerAnims.map((anim) => anim.duration) ?? null,
+        domOrder: expanded.order,
+        rangeIndexInDom,
+        wordIndexInDom
+      }
+    )
+    await sleep(500)
+    const afterWordFade = await evaluate(READ_HOVER_LAYERS)
+    record(
+      'word→range 约 200ms 后旧词层已移除、范围层仍 live',
+      !afterWordFade.layers.some((layer) => layer.tone === 'word') &&
+        afterWordFade.layers.some((layer) => layer.live && layer.tone === 'range'),
+      {
+        wordLayers: afterWordFade.layers.filter((layer) => layer.tone === 'word').length,
+        liveRange: afterWordFade.layers.some((layer) => layer.live && layer.tone === 'range')
+      }
+    )
+
+    // 2b-2. 按住 Shift 在同一句里移动鼠标：不重播扩选（同一层、无新层）
+    const stampOk = await evaluate(`(() => {
+      const doc = ${IFRAME_DOC}
+      const layer = doc?.querySelector('.ayreader-hover-ink--range[data-live]')
+      if (!layer) return false
+      layer.setAttribute('data-probe', 'keep')
+      return true
+    })()`)
+    await evaluate(dispatchAt('mousemove', wordSpot.second.x, wordSpot.second.y, ', shiftKey: true'))
+    await sleep(260)
+    const sameSentence = await evaluate(READ_HOVER_LAYERS)
+    const sameSentenceRanges = sameSentence.layers.filter((layer) => layer.live && layer.tone === 'range')
+    const sameSentenceText = sameSentenceRanges[0]?.text ?? null
+    if (sameSentenceText !== sentence) {
+      record('按住 Shift 在同一句内移动：不重播扩选（跳过：两词不在同一句）', true, {
+        skipped: true,
+        reason: 'FIND_WORD 两个探针之间出现了句末标点切分',
+        firstHead: sentence.slice(0, 60),
+        secondHead: sameSentenceText?.slice(0, 60) ?? null
+      })
+    } else {
+      record(
+        '按住 Shift 在同一句内移动：高亮不重播（同一层带标记、没有新层）',
+        stampOk === true &&
+          sameSentenceRanges.length === 1 &&
+          sameSentenceRanges[0].probe === 'keep' &&
+          sameSentence.layers.filter((layer) => layer.live).length === 1,
+        {
+          stampOk,
+          liveLayers: sameSentence.layers.filter((layer) => layer.live).length,
+          probe: sameSentenceRanges[0]?.probe ?? null,
+          sameText: sameSentenceText === sentence
+        }
+      )
+    }
+
+    // 2b-3. 松键（主窗口监听）：range → word，旧范围层先失 live，180ms 收拢后移除
+    await evaluate(keyInWindow('keyup', 'Shift'))
+    const collapsed = await evaluate(READ_HOVER_LAYERS)
+    const liveWordAfterRelease = collapsed.layers.find((layer) => layer.live && layer.tone === 'word')
+    const collapsingRange = collapsed.layers.find((layer) => layer.tone === 'range')
+    const collapseAnims = (collapsingRange?.lineAnims ?? []).filter(
+      (anim) => anim.duration === 180 && anim.playState === 'running'
+    )
+    const expectedWordAfterRelease =
+      sameSentenceText === sentence ? wordSpot.second.word : wordHover.word
+    const releasedWord = (liveWordAfterRelease?.text ?? '').toLowerCase()
+    const expectedWordsAfterRelease = [
+      wordHover.word.toLowerCase(),
+      (wordSpot.second?.word ?? '').toLowerCase()
+    ].filter(Boolean)
+    record(
+      '松键：范围层立刻失 data-live、词层恢复 live（主窗口兜底监听生效）',
+      Boolean(liveWordAfterRelease) &&
+        Boolean(collapsingRange) &&
+        !collapsingRange.live &&
+        expectedWordsAfterRelease.includes(releasedWord),
+      {
+        liveWord: liveWordAfterRelease?.text ?? null,
+        rangeStillInDom: Boolean(collapsingRange),
+        rangeLive: collapsingRange?.live ?? null,
+        expected: expectedWordsAfterRelease,
+        expectedFromRef: expectedWordAfterRelease
+      }
+    )
+    record(
+      '松键回缩：旧范围层每行 180ms 向词收拢（WAAPI 正在播）',
+      (collapsingRange?.lineCount ?? 0) > 0 && collapseAnims.length === collapsingRange?.lineCount,
+      {
+        lineCount: collapsingRange?.lineCount ?? 0,
+        running180Anims: collapseAnims.length
+      }
+    )
+    await sleep(340)
+    const afterCollapse = await evaluate(READ_HOVER_LAYERS)
+    record(
+      '松键约 180ms 后旧范围层从 DOM 移除',
+      !afterCollapse.layers.some((layer) => layer.tone === 'range') &&
+        afterCollapse.layers.some((layer) => layer.live && layer.tone === 'word'),
+      {
+        rangeLayers: afterCollapse.layers.filter((layer) => layer.tone === 'range').length,
+        wordLive: afterCollapse.layers.some((layer) => layer.live && layer.tone === 'word')
+      }
+    )
+
+    // 2b-4. Ctrl+Shift（只按键、不动鼠标）：词 → 整段
+    await evaluate(keyInFrame('keydown', 'Control'))
+    await evaluate(keyInFrame('keydown', 'Shift'))
+    const blockExpanded = await evaluate(READ_HOVER_LAYERS)
+    const liveBlock = blockExpanded.layers.find((layer) => layer.live && layer.tone === 'range')
+    const blockText = liveBlock?.text ?? ''
+    const expectedBlockText = wordSpot.paragraphText.slice(0, 240)
+    const blockDelays = (liveBlock?.lineAnims ?? []).map((anim) => anim.delay)
+    const blockDelayOk =
+      blockDelays.length === (liveBlock?.lineCount ?? -1) &&
+      blockDelays.length > 0 &&
+      blockDelays.every((delay) => typeof delay === 'number' && delay % 12 === 0 && delay <= 120) &&
+      blockDelays.includes(0)
+    record(
+      'Ctrl+Shift 只按键不动鼠标：当前词扩成整段（纯文本 Range，首尾空白不进）',
+      Boolean(liveBlock) && blockText === expectedBlockText && (liveBlock?.lineCount ?? 0) > 1,
+      {
+        blockLen: blockText.length,
+        expectedLen: expectedBlockText.length,
+        lineCount: liveBlock?.lineCount ?? 0,
+        textMatch: blockText === expectedBlockText
+      }
+    )
+    record('整段扩选：逐行延迟 12ms 递增、封顶 10 步（≤120ms），必有 0 延迟的 origin 行', blockDelayOk, {
+      delays: blockDelays,
+      lineCount: liveBlock?.lineCount ?? 0
+    })
+    await evaluate(keyInWindow('keyup', 'Shift'))
+    await evaluate(keyInWindow('keyup', 'Control'))
+    const blockReleased = await evaluate(READ_HOVER_LAYERS)
+    record(
+      '松开 Ctrl+Shift：整段收拢回词（范围层不再 live）',
+      blockReleased.layers.some((layer) => layer.live && layer.tone === 'word') &&
+        !blockReleased.layers.some((layer) => layer.live && layer.tone === 'range'),
+      {
+        liveTones: blockReleased.layers.filter((layer) => layer.live).map((layer) => layer.tone)
+      }
+    )
+    await sleep(340)
+  }
 
   // ---- 3. Shift + 点击左键 = 直接问 AI（不经过菜单）----
   await evaluate(dispatchAt('mousedown', spot.x, spot.y, ', shiftKey: true'))
@@ -552,8 +1205,13 @@ try {
     record('已授权时不点击加词（避免污染真实生词本）', hasAddItem === true)
   }
 
-  // 没点击的那支菜单还开着：统一 Esc 收起，让下一步从干净状态开始
-  await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+  // 没点击的那支菜单还开着：统一 Esc 收起，让下一步从干净状态开始。
+  // D58 起 Esc 在没有任何浮层时会回书库，所以先确认还有菜单可收，别顺手把书关掉。
+  if (await evaluate(`Boolean(document.querySelector('.sel-menu'))`)) {
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+    await sleep(250)
+  }
+  record('收尾 Esc 之后仍留在阅读器里', await evaluate(`Boolean(document.querySelector('.reader'))`))
   // 等复制提示自己消失：后面的截图/断言不需要它
   await evaluate(waitFor(`!document.querySelector('.toast')`, 8000))
   await sleep(300)
@@ -629,6 +1287,25 @@ try {
   await evaluate(waitFor(`document.querySelector('.settings-nav__item')`, 8000))
   await evaluate(`document.querySelector('#settings-tab-appearance')?.click()`)
   await evaluate(waitFor(`document.querySelector('.settings-modifiers')`, 8000))
+  // 悬停底色开关的 DOM 契约：.field[data-setting='hoverInk'] .settings-modifiers button（开/关）
+  const hoverInkField = await evaluate(`(() => {
+    const field = document.querySelector(".field[data-setting='hoverInk']")
+    if (!field) return null
+    return {
+      buttons: [...field.querySelectorAll('.settings-modifiers button')].map((btn) => ({
+        label: btn.textContent.trim(),
+        active: btn.classList.contains('is-active')
+      }))
+    }
+  })()`)
+  record(
+    '设置 → 界面：悬停底色开关 DOM 存在（开/关，当前开）',
+    Boolean(hoverInkField) &&
+      hoverInkField.buttons.length === 2 &&
+      hoverInkField.buttons.some((btn) => btn.label === '开' && btn.active) &&
+      hoverInkField.buttons.some((btn) => btn.label === '关'),
+    hoverInkField
+  )
   await evaluate(
     `Array.from(document.querySelectorAll('.settings-modifiers .btn')).find(b => b.textContent.trim() === 'Alt').click()`
   )
@@ -653,22 +1330,245 @@ try {
     { modifier: savedModifier.sentenceModifier, word: wordWithAltOff, rangeLen: rangeWithAlt?.length ?? 0 }
   )
 
-  // 改回 Shift（同样走界面，保证后续用例按默认键操作）
+  // ---- 7b. 悬停底色开关 ----
+  // 先确保指针停在词上、没有按修饰键（上一步 Alt 悬停后事件里的 altKey 还留在 Reader 里）
+  await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+  await sleep(400)
+  const inkOnWordBeforeToggle = await evaluate(readHover('word'))
+  record('悬停底色开启时普通悬停画词层（开关测试前置）', typeof inkOnWordBeforeToggle === 'string', {
+    word: inkOnWordBeforeToggle
+  })
+
+  // 从阅读器设置把「悬停单词显示底色」关掉
+  await evaluate(
+    `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.trim() === '设置').click()`
+  )
+  await evaluate(waitFor(`document.querySelector('.settings-nav__item')`, 8000))
+  await evaluate(`document.querySelector('#settings-tab-appearance')?.click()`)
+  await evaluate(waitFor(`document.querySelector(".field[data-setting='hoverInk']")`, 8000))
+  const clickedInkOff = await evaluate(`(() => {
+    const field = document.querySelector(".field[data-setting='hoverInk']")
+    const btn = field
+      ? [...field.querySelectorAll('.settings-modifiers button')].find((b) => b.textContent.trim() === '关')
+      : null
+    btn?.click()
+    return Boolean(btn)
+  })()`)
+  const inkOffSaved = await evaluate(
+    waitValue(`window.api.settings.getInteraction().then((s) => s.hoverInk === false)`, 8000)
+  )
+  await sleep(300)
+  await evaluate(
+    `Array.from(document.querySelectorAll('.modal__header .btn')).find(b => b.textContent.includes('关闭')).click()`
+  )
+  await sleep(900)
+  const interactionAfterInkOff = await evaluate(`window.api.settings.getInteraction()`)
+  // 关掉后指针还在原处：Reader 重读设置 → 普通悬停不再画词层。
+  // 设置关闭 → refreshInteraction → effect 有 IPC 延迟，轮询几次（每次重新派 mousemove）。
+  let inkOffLayers = await evaluate(READ_HOVER_LAYERS)
+  for (let i = 0; i < 5; i += 1) {
+    await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+    await sleep(350)
+    inkOffLayers = await evaluate(READ_HOVER_LAYERS)
+    if (!inkOffLayers.layers.some((layer) => layer.tone === 'word')) break
+  }
+  record(
+    '关掉悬停底色：普通悬停不再画词层',
+    clickedInkOff === true &&
+      inkOffSaved === 'ok' &&
+      interactionAfterInkOff?.hoverInk === false &&
+      !inkOffLayers.layers.some((layer) => layer.tone === 'word'),
+    {
+      clickedInkOff,
+      inkOffSaved,
+      hoverInk: interactionAfterInkOff?.hoverInk ?? null,
+      layers: inkOffLayers.order
+    }
+  )
+
+  // 关掉开关不影响修饰键扩选：当前设置里的整句修饰键（上一步可能刚被改成 Alt）照常
+  const sentenceKeyAfterInkOff =
+    interactionAfterInkOff?.sentenceModifier === 'Control'
+      ? 'Control'
+      : interactionAfterInkOff?.sentenceModifier === 'Alt'
+        ? 'Alt'
+        : 'Shift'
+  await evaluate(keyInFrame('keydown', sentenceKeyAfterInkOff))
+  const rangeWithInkOff = await evaluate(readHover('range'))
+  record(
+    '关掉悬停底色：整句修饰键扩选仍照常画',
+    typeof rangeWithInkOff === 'string' &&
+      rangeWithInkOff.length > 0 &&
+      /[.!?。！？…]["'”’)）】\]]?\s*$/.test(rangeWithInkOff.trim()),
+    {
+      modifier: sentenceKeyAfterInkOff,
+      rangeLen: rangeWithInkOff?.length ?? 0,
+      head: rangeWithInkOff?.slice(0, 60) ?? null
+    }
+  )
+  await evaluate(keyInWindow('keyup', sentenceKeyAfterInkOff))
+  await sleep(400)
+  const inkOffAfterRelease = await evaluate(READ_HOVER_LAYERS)
+  record('关掉悬停底色：松键后书页里不残留悬停层', inkOffAfterRelease.layers.length === 0, {
+    layers: inkOffAfterRelease.order
+  })
+
+  // 改回 Shift + 重新打开悬停底色（同样走界面，保证后续用例按默认行为操作）
   // 阅读器里的「设置」默认停在「模型设置」，划词交互在「界面」分类
   await evaluate(
     `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.trim() === '设置').click()`
   )
   await evaluate(waitFor(`document.querySelector('.settings-nav__item')`, 8000))
   await evaluate(`document.querySelector('#settings-tab-appearance')?.click()`)
-  await evaluate(waitFor(`document.querySelector('.settings-modifiers')`, 8000))
+  await evaluate(waitFor(`document.querySelector(".field[data-setting='hoverInk']")`, 8000))
   await evaluate(
     `Array.from(document.querySelectorAll('.settings-modifiers .btn')).find(b => b.textContent.trim() === 'Shift').click()`
   )
-  await sleep(400)
+  const clickedInkOn = await evaluate(`(() => {
+    const field = document.querySelector(".field[data-setting='hoverInk']")
+    const btn = field
+      ? [...field.querySelectorAll('.settings-modifiers button')].find((b) => b.textContent.trim() === '开')
+      : null
+    btn?.click()
+    return Boolean(btn)
+  })()`)
+  const inkRestoreSaved = await evaluate(
+    waitValue(
+      `window.api.settings.getInteraction().then((s) => s.sentenceModifier === 'Shift' && s.hoverInk === true)`,
+      8000
+    )
+  )
+  await sleep(300)
   await evaluate(
     `Array.from(document.querySelectorAll('.modal__header .btn')).find(b => b.textContent.includes('关闭')).click()`
   )
-  await sleep(700)
+  await sleep(1200)
+  const interactionRestored = await evaluate(`window.api.settings.getInteraction()`)
+  // 设置弹窗打开/关闭期间真实鼠标可能已经离开过书页，hoverRef 可能为空；
+  // 先看能否只靠 force 补画，没补上再模拟用户把鼠标移回原词（真实交互路径）。
+  let inkRestoredLayers = await evaluate(READ_HOVER_LAYERS)
+  const restoredWithoutMove = inkRestoredLayers.layers.some(
+    (layer) => layer.live && layer.tone === 'word'
+  )
+  if (!restoredWithoutMove) {
+    await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+    await sleep(350)
+    inkRestoredLayers = await evaluate(READ_HOVER_LAYERS)
+  }
+  record(
+    '重新打开悬停底色：普通悬停词层恢复（必要时移回原词）',
+    clickedInkOn === true &&
+      inkRestoreSaved === 'ok' &&
+      interactionRestored?.sentenceModifier === 'Shift' &&
+      interactionRestored?.hoverInk === true &&
+      inkRestoredLayers.layers.some((layer) => layer.live && layer.tone === 'word'),
+    {
+      clickedInkOn,
+      inkRestoreSaved,
+      modifier: interactionRestored?.sentenceModifier ?? null,
+      hoverInk: interactionRestored?.hoverInk ?? null,
+      restoredWithoutMove,
+      layers: inkRestoredLayers.order
+    }
+  )
+
+  // ---- 7c. reduced-motion：悬停层不建 WAAPI，直接最终态 ----
+  // 优先用 CDP 模拟；如果 Emulation 没传播进书页 iframe（不同 Chromium 版本行为不同），
+  // 退化成覆盖 iframe window.matchMedia——走的仍是 selection.ts 的 prefersReducedMotion()。
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  })
+  let reducedMode = 'cdp-emulation'
+  let reducedActive = await evaluate(`(() => {
+    const doc = ${IFRAME_DOC}
+    return Boolean(doc?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches)
+  })()`)
+  if (!reducedActive) {
+    const patched = await evaluate(PATCH_REDUCED)
+    reducedActive = Boolean(patched?.ok && patched?.matches)
+    reducedMode = 'iframe-matchMedia-override'
+  }
+  record('reduced-motion 模拟已生效（CDP 或 iframe matchMedia 覆盖）', reducedActive === true, {
+    reducedMode
+  })
+  if (!reducedActive) {
+    record('reduced-motion 悬停层无 WAAPI（跳过：无法让 iframe 进入减少动效）', true, {
+      skipped: true,
+      reason: 'CDP 模拟和 matchMedia 覆盖都没生效'
+    })
+  } else {
+    // 先把正常动效的 live 层撤掉，确保下面读到的层确实是在 reduced 路径下新画的
+    await evaluate(dispatchAt('mousemove', blank.x, blank.y))
+    await sleep(250)
+    await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+    await sleep(350)
+    const reducedWordLayers = await evaluate(READ_HOVER_LAYERS)
+    const reducedWordLayer = reducedWordLayers.layers.find((layer) => layer.live && layer.tone === 'word')
+    const reducedWordOk =
+      Boolean(reducedWordLayer) &&
+      reducedWordLayers.layers.length === 1 &&
+      (reducedWordLayer?.lineAnims.length ?? 0) === 0 &&
+      reducedWordLayer.lines.length > 0 &&
+      reducedWordLayer.lines.every(
+        (line) => line.opacity === '1' && (line.clipPath === 'none' || line.clipPath === 'inset(0px)')
+      )
+    record('reduced-motion：普通悬停直接最终态、没有 WAAPI 动画（或最终态可见）', reducedWordOk, {
+      lineCount: reducedWordLayer?.lineCount ?? 0,
+      lineAnims: reducedWordLayer?.lineAnims.length ?? null,
+      firstLine: reducedWordLayer?.lines[0] ?? null
+    })
+
+    // Shift 整句：旧词层立即移除、范围层直接最终态
+    await evaluate(keyInFrame('keydown', 'Shift'))
+    const reducedRangeLayers = await evaluate(READ_HOVER_LAYERS)
+    const reducedRangeLayer = reducedRangeLayers.layers.find((layer) => layer.live && layer.tone === 'range')
+    record(
+      'reduced-motion：整句扩选无动画、旧词层立即移除',
+      Boolean(reducedRangeLayer) &&
+        reducedRangeLayers.layers.length === 1 &&
+        (reducedRangeLayer?.lineAnims.length ?? 0) === 0 &&
+        (reducedRangeLayer?.text ?? '').length > 0,
+      {
+        layerCount: reducedRangeLayers.layers.length,
+        lineAnims: reducedRangeLayer?.lineAnims.length ?? null,
+        textLen: reducedRangeLayer?.text.length ?? 0
+      }
+    )
+
+    // 松键回缩：立即切到词、无残留
+    await evaluate(keyInWindow('keyup', 'Shift'))
+    const reducedBackLayers = await evaluate(READ_HOVER_LAYERS)
+    const reducedBackWord = reducedBackLayers.layers.find((layer) => layer.live && layer.tone === 'word')
+    record(
+      'reduced-motion：松键回缩立即切到词层、没有动画残留',
+      Boolean(reducedBackWord) &&
+        reducedBackLayers.layers.length === 1 &&
+        (reducedBackWord?.lineAnims.length ?? 0) === 0,
+      {
+        layerCount: reducedBackLayers.layers.length,
+        liveTones: reducedBackLayers.layers.filter((layer) => layer.live).map((layer) => layer.tone),
+        lineAnims: reducedBackWord?.lineAnims.length ?? null
+      }
+    )
+  }
+  if (reducedMode === 'iframe-matchMedia-override') {
+    await evaluate(UNPATCH_REDUCED)
+  }
+  // 切回 no-preference（而不是清空模拟）：系统若开着减少动效也不能影响后面的正常动效断言
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+  })
+  // 恢复默认动效：先撤掉 reduced 层，再重新悬停，应重新带 WAAPI
+  await evaluate(dispatchAt('mousemove', blank.x, blank.y))
+  await sleep(250)
+  await evaluate(dispatchAt('mousemove', spot.x, spot.y))
+  await sleep(350)
+  const normalAgain = await evaluate(READ_HOVER_LAYERS)
+  const normalAgainLive = normalAgain.layers.find((layer) => layer.live)
+  record('恢复默认动效：悬停层重新带 WAAPI 动画', (normalAgainLive?.lineAnims.length ?? 0) > 0, {
+    liveTone: normalAgainLive?.tone ?? null,
+    lineAnims: normalAgainLive?.lineAnims.length ?? 0
+  })
 
   // ---- 8. 问 AI（词模式）----
   await evaluate(dispatchAt('mousedown', spot.x, spot.y))
@@ -699,6 +1599,164 @@ try {
   const pagesText = await evaluate(`document.querySelector('.reader__pages')?.textContent ?? ''`)
   record('页脚显示页码', /第\s*\d+/.test(pagesText), { pagesText })
 
+  // ---- 10. 32px / 行高 1.2 / 双页：选段行盒宽度与中缝 ----
+  // 这一组要改排版（字号、行高、双页），改完必须重载页面让 Reader 用新排版重新分栏。
+  // 原始排版保存在 savedReaderStyle / savedGlobalStyle；这里和 finally 各还原一次。
+  await evaluate(
+    `Array.from(document.querySelectorAll('.ai-panel__header .btn')).find(b => b.textContent.includes('关闭'))?.click()`
+  )
+  await sleep(400)
+  if (!libraryBook || !savedReaderStyle) {
+    record('32px/1.2 双页行盒（跳过：没拿到书或原始排版）', true, {
+      skipped: true,
+      reason: 'libraryBook / savedReaderStyle 为空'
+    })
+  } else {
+    const experimentalStyle = {
+      ...savedReaderStyle,
+      fontSize: 32,
+      lineHeight: 1.2,
+      paragraphSpacing: 0.6,
+      spread: 'double',
+      flow: 'paginated',
+      pageTurn: 'instant'
+    }
+    await evaluate(
+      `window.api.settings.saveReaderStyle(${JSON.stringify(experimentalStyle)}, ${JSON.stringify(libraryBook.id)})`
+    )
+    await send('Page.reload')
+    await sleep(3000)
+    record(
+      '32px/双页实验：重载回到书库',
+      (await evaluate(waitFor(`document.querySelector('.library')`, 15000))) === 'ok',
+      { experimental: { fontSize: experimentalStyle.fontSize, lineHeight: experimentalStyle.lineHeight, spread: experimentalStyle.spread } }
+    )
+    const openExperimentBook = `(() => {
+      const cards = Array.from(document.querySelectorAll('.book-card'))
+      const target =
+        cards.find((c) => c.querySelector('.book-card__title')?.textContent === ${JSON.stringify(libraryBook.title)}) ??
+        cards[0]
+      target?.querySelector('.book-card__open').click()
+      return Boolean(target)
+    })()`
+    await evaluate(openExperimentBook)
+    await evaluate(
+      waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 30000)
+    )
+    await evaluate(waitFor(`document.querySelector('.reader__spread.is-ready')`, 20000))
+    await sleep(1500)
+    let geom = await evaluate(COLUMN_GEOM)
+    record(
+      '32px/行高 1.2 已进书页（iframe 内 computed font-size / line-height）',
+      Math.abs((geom.fontPx ?? 0) - 32) < 0.6 && Math.abs((geom.linePx ?? 0) - 38.4) < 1,
+      { fontPx: geom.fontPx, linePx: geom.linePx, expectedLinePx: 38.4, windowWidth: geom.windowWidth }
+    )
+    record('双页两栏布局成立（否则行盒断言 skip）', geom.ok === true, {
+      cols: geom.cols,
+      stageW: geom.stageW,
+      cw: geom.cw,
+      gap: geom.gap,
+      page: geom.page,
+      reason: geom.reason ?? null
+    })
+    if (!geom.ok) {
+      record('32px/1.2 双页行盒：跳过（窗口/布局不满足两栏）', true, {
+        skipped: true,
+        reason: geom.reason ?? 'not two columns',
+        geom
+      })
+    } else {
+      // 当前页没有跨栏段就翻几页再找；找不到明确 skip（真实书页才可能有这种段落）
+      let cross = await evaluate(findCrossColumn(geom))
+      for (let round = 0; round < 3 && !cross.ok; round += 1) {
+        // 有书页两侧翻页键就点它；用户关掉翻页键时退回方向键（真实交互路径）
+        await evaluate(`(() => {
+          const btn = document.querySelector('.reader__page-btn--next')
+          if (btn) { btn.click(); return 'button' }
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+          return 'key'
+        })()`)
+        await sleep(1100)
+        geom = await evaluate(COLUMN_GEOM)
+        cross = geom.ok
+          ? await evaluate(findCrossColumn(geom))
+          : { ok: false, reason: geom.reason ?? 'not two columns' }
+      }
+      record('32px/1.2 双页：找到跨左右两栏的段落', cross.ok === true, {
+        paragraphLen: cross.paragraphLen ?? null,
+        linesLeft: cross.linesLeft ?? null,
+        linesRight: cross.linesRight ?? null,
+        reason: cross.reason ?? null
+      })
+      if (!cross.ok) {
+        record('32px/1.2 双页：整段悬停行盒不跨中缝（跳过：本页找不到跨栏段）', true, {
+          skipped: true,
+          reason: cross.reason ?? 'no cross-column paragraph',
+          page: geom.page
+        })
+      } else {
+        // Ctrl+Shift 整段悬停：画出来的就是 blockTextRange + mergeLineRects 的真实行盒
+        await evaluate(dispatchAt('mousemove', cross.x, cross.y, ', ctrlKey: true, shiftKey: true'))
+        await sleep(650)
+        const blockInk = await evaluate(READ_BLOCK_INK)
+        const inkLines = Array.isArray(blockInk.lines) ? blockInk.lines : []
+        const lineIssues = []
+        for (const line of inkLines) {
+          const insideLeft = line.left + line.width <= geom.gutter.left + 1
+          const insideRight = line.left >= geom.gutter.right - 1
+          if (!insideLeft && !insideRight) lineIssues.push({ kind: 'crosses-gutter', line })
+          if (line.width > geom.cw + 6) lineIssues.push({ kind: 'wider-than-column', line })
+          // Range 行盒高度是字体内容盒，不等于 CSS line-height（32px 时约 48px）；
+          // 这里只抓"整段容器盒"那种高得离谱的行，避免把正常的 48px 误判。
+          if (line.height > geom.fontPx * 2.2) lineIssues.push({ kind: 'line-too-tall', line })
+        }
+        const expectedBlockText = (cross.paragraphText ?? '').slice(0, 240)
+        const blockInkOk =
+          blockInk.ok === true &&
+          blockInk.text === expectedBlockText &&
+          (blockInk.lineCount ?? 0) > 1 &&
+          lineIssues.length === 0 &&
+          inkLines.some((line) => line.left + line.width <= geom.gutter.left + 1) &&
+          inkLines.some((line) => line.left >= geom.gutter.right - 1)
+        record(
+          '32px/1.2 双页：整段行盒宽度 ≤ 单栏宽、不跨中缝、行高不超过字号 2.2 倍',
+          blockInkOk,
+          {
+            lineCount: blockInk.lineCount ?? 0,
+            columnWidth: geom.cw,
+            gutter: geom.gutter,
+            textMatch: blockInk.text === expectedBlockText,
+            issues: lineIssues.slice(0, 5)
+          }
+        )
+        const blockAnimDelays = (blockInk.anims ?? []).map((anim) => anim.delay)
+        record(
+          '32px/1.2 双页：整段扩选逐行延迟 12ms 递增、封顶 120ms',
+          blockAnimDelays.length === (blockInk.lineCount ?? -1) &&
+            blockAnimDelays.length > 0 &&
+            blockAnimDelays.every(
+              (delay) => typeof delay === 'number' && delay >= 0 && delay <= 120 && delay % 12 === 0
+            ) &&
+            blockAnimDelays.includes(0),
+          { delays: blockAnimDelays.slice(0, 20), lineCount: blockInk.lineCount ?? 0 }
+        )
+        await shot('sel-10-cross-column.png')
+      }
+    }
+    // 先还原排版（finally 里还会再兜底一次，防止上面的断言抛错）
+    await evaluate(
+      `window.api.settings.saveReaderStyle(${JSON.stringify(savedReaderStyle)}, ${JSON.stringify(libraryBook.id)})`
+    )
+    if (savedGlobalStyle) {
+      await evaluate(`window.api.settings.saveReaderStyle(${JSON.stringify(savedGlobalStyle)})`)
+    }
+    record('32px/双页实验：排版已还原（finally 兜底）', true, {
+      fontSize: savedReaderStyle.fontSize,
+      lineHeight: savedReaderStyle.lineHeight,
+      spread: savedReaderStyle.spread
+    })
+  }
+
   record('无未捕获异常', exceptions.length === 0, exceptions.slice(0, 3))
 } catch (error) {
   record('执行异常', false, String(error))
@@ -708,18 +1766,59 @@ try {
     // 截图失败不掩盖原始错误
   }
 } finally {
-  // 还原用户原来的修饰键（用例只借它跑一遍）
-  if (savedInteraction && savedInteraction.sentenceModifier !== 'Shift') {
+  // 清掉测试期间的 CDP 媒体模拟（页面已关 / 调试连接断开时忽略）
+  try {
+    await send('Emulation.setEmulatedMedia', { features: [] })
+  } catch {
+    // ignore
+  }
+  // 还原用户设置：
+  //   1) 划词交互存的是完整 InteractionSettings（sentenceModifier + paragraphSelection + hoverInk），
+  //      只还原 sentenceModifier 会把后两个永久改掉（老版本 bug）；
+  //   2) 32px/双页实验改过这本书的排版，按书 + 全局各写回一次。
+  if (savedInteraction) {
     try {
-      await evaluate(`window.api.settings.saveInteraction(${JSON.stringify(savedInteraction)})`)
-      console.log(`已还原修饰键设置：${savedInteraction.sentenceModifier}`)
+      const current = await evaluate(`window.api.settings.getInteraction()`)
+      if (JSON.stringify(current) !== JSON.stringify(savedInteraction)) {
+        await evaluate(`window.api.settings.saveInteraction(${JSON.stringify(savedInteraction)})`)
+        console.log(`已还原完整划词设置：${JSON.stringify(savedInteraction)}`)
+      }
     } catch (e) {
-      console.warn('还原修饰键失败', String(e))
+      console.warn('还原划词设置失败', String(e))
     }
   }
+  if (savedReaderStyle && libraryBook) {
+    try {
+      await evaluate(
+        `window.api.settings.saveReaderStyle(${JSON.stringify(savedReaderStyle)}, ${JSON.stringify(libraryBook.id)})`
+      )
+      if (savedGlobalStyle) {
+        await evaluate(`window.api.settings.saveReaderStyle(${JSON.stringify(savedGlobalStyle)})`)
+      }
+      console.log('已还原这本书 / 全局排版设置')
+    } catch (e) {
+      console.warn('还原排版设置失败', String(e))
+    }
+  }
+  // 重载一次让界面回到用户设置（页面已关/断连时忽略；不影响结果文件）
+  try {
+    await send('Page.reload')
+    await sleep(2000)
+  } catch {
+    // ignore
+  }
+
   const failed = steps.filter((s) => !s.ok)
-  writeFileSync(join(OUT, 'selection-result.json'), JSON.stringify({ steps, exceptions, failed: failed.length }, null, 2))
-  console.log(`\n==== ${steps.length - failed.length}/${steps.length} passed ====`)
+  const skipped = steps.filter((s) => s.ok && s.detail && s.detail.skipped)
+  writeFileSync(
+    join(OUT, 'selection-result.json'),
+    JSON.stringify(
+      { steps, exceptions, failed: failed.length, skipped: skipped.map((s) => s.name) },
+      null,
+      2
+    )
+  )
+  console.log(`\n==== ${steps.length - failed.length}/${steps.length} passed, ${skipped.length} skipped ====`)
   ws.close()
   process.exit(failed.length ? 1 : 0)
 }

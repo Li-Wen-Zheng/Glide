@@ -25,7 +25,9 @@
     "smoke:ai": "node scripts/ai-smoke.mjs",
     "smoke:selection": "node scripts/selection-smoke.mjs",
     "smoke:tts": "node scripts/tts-smoke.mjs",
-    "smoke:eudic": "node scripts/eudic-api-smoke.mjs"
+    "smoke:eudic": "node scripts/eudic-api-smoke.mjs",
+    "smoke:sentence": "node --experimental-strip-types scripts/sentence-smoke.mjs",
+    "smoke:rects": "node --experimental-strip-types scripts/selection-rects-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.3",

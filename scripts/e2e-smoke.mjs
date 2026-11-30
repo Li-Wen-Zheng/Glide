@@ -4,6 +4,14 @@
 // 为什么要有这个脚本：这些行为只能在真实 Electron 里验证，类型检查和打包都测不出来。
 // 每次改阅读器、导入流程或进度逻辑，跑一遍比手点可靠。
 //
+// M13 追加（见 docs/11 D53–D57、docs/12 十三）：
+//   - 开头把外观重置成「纸页 + 白纸」再 reload，结尾/异常时把用户原值写回（真实 userData，别留脏数据）；
+//   - 三档全局主题：从书库设置 light → sepia → dark，断言根节点 data-theme / 书库 body 底色 /
+//     设置弹窗底色 / boot key / 选中态；夜间一直带到「打开阅读器 → 返回书库 → 重载」；
+//   - 阅读器排版面板切主题时，getAppearance().theme 与 getReaderStyle(bookId).theme 必须双向镜像；
+//   - 字标入场：animationstart 记录器（Page.addScriptToEvaluateOnNewDocument 注入，赶在页面脚本前）
+//     断言 AY/reader/短线三条都播过一次、最终态可见；返回书库不重播；reduced-motion 不播但最终态可见。
+//
 // 用法：
 //   1) 先启动应用，并打开远程调试端口：
 //        npm run dev -- -- --remote-debugging-port=9222
@@ -12,7 +20,11 @@
 //        npm run smoke                       # 默认连 9222
 //        $env:CDP_PORT=9223; npm run smoke   # 连打包版
 //
-// 注意：脚本会真的往书库里导入一本样书，建议在测试用的数据目录上跑。
+// 注意：脚本会真的往书库里导入一本样书，并临时改外观/排版设置（跑完会尽量还原），
+// 建议在测试用的数据目录上跑。
+//
+// 环境前提：字标入场 / reduced-motion 断言通过 CDP `Emulation.setEmulatedMedia` 固定媒体特性
+// （前段 no-preference、9c 切 reduce），所以系统本身开没开「减少动效」都不影响这套断言。
 
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -110,16 +122,223 @@ const waitValue = (expression, timeout = 15000) => `
   })
 `
 
+/**
+ * 字标动效记录器：必须在新文档的页面脚本之前注入
+ * （Page.addScriptToEvaluateOnNewDocument），否则首屏动画早就播完了。
+ * 只记书库页头那三条关键帧；开屏里也有 .wordmark，但那几条动画名不同，不会混进来。
+ */
+const WORDMARK_RECORDER = `(() => {
+  try {
+    window.__wordmarkStarts = []
+    document.addEventListener('animationstart', (event) => {
+      const name = event.animationName || ''
+      if (name === 'wordmark-segment-in' || name === 'wordmark-rule-in') {
+        window.__wordmarkStarts.push({ name, at: Math.round(performance.now()) })
+      }
+    }, true)
+  } catch (error) {
+    /* 注入失败时 count 为 0，断言会显式失败而不是静默通过 */
+  }
+})()`
+
+/**
+ * 读字标状态：
+ *   - count/starts：从页面创建到现在 wordmark-* 的 animationstart 次数（验证「播过」/「不重播」）；
+ *   - items：三条元素最终 computed 状态 + 正在跑的动画数；
+ *   - finalOk：正常入场后的最终态（opacity 1 / transform none / 动画名仍是绑定）；
+ *   - gatedOk：被排除播放入场动画时（开屏/穿幕/返回书库）的静态最终态（animation-name none）。
+ */
+const WORDMARK_STATE = `(() => {
+  const sels = ['.wordmark__ay', '.wordmark__rest', '.wordmark__rule']
+  const items = sels.map((sel) => {
+    const el = document.querySelector('.library__title ' + sel)
+    if (!el) return null
+    const cs = getComputedStyle(el)
+    return {
+      sel,
+      opacity: cs.opacity,
+      transform: cs.transform,
+      animationName: cs.animationName,
+      running: el.getAnimations().filter((anim) => anim.playState === 'running').length
+    }
+  })
+  const starts = Array.isArray(window.__wordmarkStarts) ? window.__wordmarkStarts.slice() : []
+  return {
+    count: starts.length,
+    starts,
+    items,
+    // CSS 动画结束后 animation-name 是否还留在 computed style 上依 Chromium
+    // 版本/填充模式而定，不能当契约；"有没有播过"看 animationstart 记录，
+    // 最终态只看 opacity / transform / 正在跑的动画数。
+    finalOk: items.every(
+      (item) => item && item.opacity === '1' && item.transform === 'none' && item.running === 0
+    ),
+    gatedOk: items.every(
+      (item) =>
+        item &&
+        item.opacity === '1' &&
+        item.transform === 'none' &&
+        item.animationName === 'none' &&
+        item.running === 0
+    ),
+    libraryReturning: document.querySelector('.library')?.classList.contains('library--returning') ?? null,
+    appSplash: /app--splash/.test(document.querySelector('.app')?.className ?? '')
+  }
+})()`
+
+/**
+ * 读全局主题状态：根节点 data-theme / boot key / token 纸色（--app-bg、--paper）/
+ * body 与 html 实际底色 / 设置弹窗底色 / 阅读器镜像 / 三档按钮的选中态与色点。
+ * 期望值写死在调用处：light #f7f1e6、sepia #f3e7d1、dark #14161b（见 styles/global.css）。
+ */
+const THEME_STATE = `(() => {
+  const root = document.documentElement
+  const cs = getComputedStyle(root)
+  const modal = document.querySelector('.modal--settings')
+  const reader = document.querySelector('.reader')
+  const readOption = (key) => {
+    const el = document.querySelector('.settings-theme-option[data-theme-option="' + key + '"]')
+    if (!el) return null
+    return {
+      active: el.classList.contains('is-active'),
+      pressed: el.getAttribute('aria-pressed'),
+      swatch: Boolean(el.querySelector('.settings-theme-option__swatch[data-theme-swatch="' + key + '"]')),
+      color: getComputedStyle(el).color
+    }
+  }
+  return {
+    root: root.dataset.theme ?? null,
+    colorScheme: root.style.colorScheme || null,
+    boot: (() => { try { return localStorage.getItem('ayreader.boot-theme') } catch (error) { return null } })(),
+    appBg: cs.getPropertyValue('--app-bg').trim(),
+    paper: cs.getPropertyValue('--paper').trim(),
+    bodyBg: getComputedStyle(document.body).backgroundColor,
+    htmlBg: getComputedStyle(root).backgroundColor,
+    modalBg: modal ? getComputedStyle(modal).backgroundColor : null,
+    modalText: modal ? getComputedStyle(modal).color : null,
+    readerTheme: reader ? reader.dataset.theme ?? null : null,
+    library: Boolean(document.querySelector('.library')),
+    options: {
+      light: readOption('light'),
+      sepia: readOption('sepia'),
+      dark: readOption('dark')
+    }
+  }
+})()`
+
+/** 从书库右上角「设置」打开设置弹窗（分类默认在「界面」） */
+const OPEN_LIBRARY_SETTINGS = `(() => {
+  const btn = Array.from(document.querySelectorAll('.library__header-actions .btn')).find((b) => b.textContent.includes('设置'))
+  btn?.click()
+  return Boolean(btn)
+})()`
+
+/** 关闭任意设置弹窗（.modal--settings 的 header 里那个「关闭」） */
+const CLOSE_SETTINGS = `Array.from(document.querySelectorAll('.modal__header .btn')).find((b) => b.textContent.includes('关闭'))?.click()`
+
+/** 用户原外观 + 首屏 boot key：真实 userData 上跑，结束必须还原 */
+let originalAppearance = null
+let originalBootTheme = null
+
+/**
+ * 把用户原外观写回数据库 + 首屏 boot key。
+ * 正常路径在尾部调用一次并在 reload 后断言；finally 里再兜底一次（异常退出也不留脏数据）。
+ */
+async function restoreUserAppearance() {
+  try {
+    if (!originalAppearance) {
+      return { ok: true, skipped: true, reason: '开头没有读到原外观' }
+    }
+    const saved = await evaluate(
+      `window.api.settings.saveAppearance(${JSON.stringify(originalAppearance)})`
+    )
+    await evaluate(
+      `localStorage.setItem('ayreader.boot-theme', ${JSON.stringify(originalAppearance.theme)})`
+    )
+    return {
+      ok: saved?.theme === originalAppearance.theme && saved?.motion === originalAppearance.motion,
+      saved,
+      original: originalAppearance,
+      originalBootTheme
+    }
+  } catch (error) {
+    return { ok: false, error: String(error) }
+  }
+}
+
 try {
   await send('Page.enable')
   await send('Runtime.enable')
+
+  // 0. 记下用户原外观 → 重置成「纸页 + 白纸」→ reload。
+  //    外观 / 主题存在真实 userData 里，会同时影响书库、设置弹窗、阅读器和标题栏；
+  //    跑完（含异常）在 finally 里还原。boot key 也一起写，避免 reload 首帧闪错主题。
+  try {
+    originalAppearance = await evaluate(`window.api.settings.getAppearance()`)
+    originalBootTheme = await evaluate(
+      `(() => { try { return localStorage.getItem('ayreader.boot-theme') } catch (error) { return null } })()`
+    )
+    record('读取用户原外观设置（跑完还原）', true, {
+      appearance: originalAppearance,
+      bootTheme: originalBootTheme
+    })
+  } catch (error) {
+    record('读取用户原外观设置（失败则跳过还原）', false, String(error))
+  }
+  await evaluate(`window.api.settings.saveAppearance({ motion: 'paper', theme: 'light' })`)
+  await evaluate(`localStorage.setItem('ayreader.boot-theme', 'light')`)
+  record('开头把外观重置为「纸页 + 白纸」并 reload', true, { original: originalAppearance })
+
+  // 字标 animationstart 记录器：必须在页面脚本之前注入，否则首屏动画已经播完
+  try {
+    await send('Page.addScriptToEvaluateOnNewDocument', { source: WORDMARK_RECORDER })
+  } catch (error) {
+    record('注入字标动画记录器', false, String(error))
+  }
+  // 本套件前段按"正常动效"断言字标入场：把媒体模拟固定成 no-preference，
+  // 这样即使系统开了减少动效也不影响（9c 会显式切到 reduce 验降级）。
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+  })
 
   // 0. 先回到干净的书库页（上一轮可能停在阅读器里）
   await send('Page.reload')
   await sleep(3000)
   const atLibrary = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
-  record('书库页渲染', atLibrary === 'ok', atLibrary)
+  record('书库页渲染（外观重置后）', atLibrary === 'ok', atLibrary)
+  // 等开屏/穿幕结束：字标只在书库页头、且不在开屏两态时播入场
+  await evaluate(waitFor(`!document.querySelector('.app--splashing, .app--splash-revealing')`, 20000))
+  const themeAtStart = await evaluate(THEME_STATE)
+  record(
+    '重置后根节点主题为白纸（书库 body 跟着浅色，boot key 一致）',
+    themeAtStart.root === 'light' &&
+      themeAtStart.boot === 'light' &&
+      themeAtStart.bodyBg === 'rgb(247, 241, 230)' &&
+      themeAtStart.appBg === '#f7f1e6',
+    {
+      root: themeAtStart.root,
+      boot: themeAtStart.boot,
+      bodyBg: themeAtStart.bodyBg,
+      appBg: themeAtStart.appBg,
+      colorScheme: themeAtStart.colorScheme
+    }
+  )
   await screenshot('smoke-1-library-empty.png')
+
+  // 0a. 字标入场：三条 CSS 动画各播一次、最终态可见（返回不重播/reduced-motion 在结尾验）
+  await sleep(700)
+  const wordmarkInitial = await evaluate(WORDMARK_STATE)
+  record(
+    '字标入场：AY / reader / 琥珀短线三条动画各播过一次',
+    (wordmarkInitial.count ?? 0) >= 3 &&
+      (wordmarkInitial.starts ?? []).filter((item) => item.name === 'wordmark-segment-in').length >= 2 &&
+      (wordmarkInitial.starts ?? []).some((item) => item.name === 'wordmark-rule-in'),
+    { count: wordmarkInitial.count, starts: wordmarkInitial.starts, items: wordmarkInitial.items }
+  )
+  record('字标最终态可见（opacity 1 / transform none / 动画已结束）', Boolean(wordmarkInitial.finalOk), {
+    items: wordmarkInitial.items
+  })
+  await screenshot('smoke-wordmark-final.png')
 
   // 0b. 排版重置成默认值：新书会继承"最近一次使用"的全局排版，
   //     上一次跑留下的字号/字体/翻页动画会让下面的默认值断言（Literata、默认直接翻页）随机失败。
@@ -128,6 +347,114 @@ try {
     latinFont: 'literata', theme: 'light', justify: true, flow: 'paginated', pageTurn: 'instant'
   })`)
   await sleep(200)
+
+  // 0c. 从书库设置切全局主题：三档 / 根节点 / 书库 / 设置弹窗 / boot key
+  await evaluate(OPEN_LIBRARY_SETTINGS)
+  const themeDialog = await evaluate(waitFor(`document.querySelector('#settings-sec-theme')`, 8000))
+  const themeDom = await evaluate(`({
+    appearanceTab: Boolean(document.querySelector('#settings-tab-appearance')),
+    appearancePanel: Boolean(document.querySelector('#settings-panel-appearance')),
+    options: Array.from(document.querySelectorAll('.settings-theme-option')).map((el) => el.getAttribute('data-theme-option')),
+    swatches: Array.from(document.querySelectorAll('.settings-theme-option__swatch')).map((el) => el.getAttribute('data-theme-swatch'))
+  })`)
+  record(
+    '从书库打开设置：界面分类有 #settings-sec-theme 与三档主题按钮（含色点）',
+    themeDialog === 'ok' &&
+      themeDom.appearanceTab === true &&
+      themeDom.appearancePanel === true &&
+      themeDom.options.join(',') === 'light,sepia,dark' &&
+      themeDom.swatches.join(',') === 'light,sepia,dark',
+    themeDom
+  )
+
+  const switchTheme = async (theme) => {
+    await evaluate(
+      `document.querySelector('.settings-theme-option[data-theme-option="${theme}"]')?.click()`
+    )
+    const saved = await evaluate(
+      waitValue(`window.api.settings.getAppearance().then((a) => a.theme === ${JSON.stringify(theme)})`, 8000)
+    )
+    await sleep(300)
+    return saved
+  }
+
+  // 米黄档：根节点 / 书库 / 设置弹窗 / 选中态一起换
+  const sepiaSaved = await switchTheme('sepia')
+  const sepiaState = await evaluate(THEME_STATE)
+  record(
+    '设置里切「米黄」：根节点 + 书库 + 设置弹窗一起换、boot key 一致',
+    sepiaSaved === 'ok' &&
+      sepiaState.root === 'sepia' &&
+      sepiaState.appBg === '#f3e7d1' &&
+      sepiaState.bodyBg === 'rgb(243, 231, 209)' &&
+      sepiaState.htmlBg === 'rgb(243, 231, 209)' &&
+      sepiaState.boot === 'sepia' &&
+      sepiaState.options.sepia?.active === true &&
+      sepiaState.options.sepia?.pressed === 'true' &&
+      sepiaState.options.sepia?.swatch === true &&
+      sepiaState.modalBg === 'rgb(248, 238, 219)',
+    {
+      saved: sepiaSaved,
+      root: sepiaState.root,
+      appBg: sepiaState.appBg,
+      bodyBg: sepiaState.bodyBg,
+      htmlBg: sepiaState.htmlBg,
+      boot: sepiaState.boot,
+      modalBg: sepiaState.modalBg,
+      option: sepiaState.options.sepia
+    }
+  )
+  await screenshot('smoke-theme-settings-sepia.png')
+
+  // 夜间档：这是「从书库切夜间」的起点，之后一直带到阅读器 / 返回 / 重载
+  const darkSaved = await switchTheme('dark')
+  const darkState = await evaluate(THEME_STATE)
+  record(
+    '设置里切「夜间」：根节点 + 书库 + 设置弹窗都变深色、夜间档选中',
+    darkSaved === 'ok' &&
+      darkState.root === 'dark' &&
+      darkState.appBg === '#14161b' &&
+      darkState.bodyBg === 'rgb(20, 22, 27)' &&
+      darkState.htmlBg === 'rgb(20, 22, 27)' &&
+      darkState.boot === 'dark' &&
+      darkState.options.dark?.active === true &&
+      darkState.options.dark?.pressed === 'true' &&
+      darkState.options.dark?.swatch === true &&
+      darkState.modalBg === 'rgb(27, 30, 36)',
+    {
+      saved: darkSaved,
+      root: darkState.root,
+      appBg: darkState.appBg,
+      bodyBg: darkState.bodyBg,
+      htmlBg: darkState.htmlBg,
+      boot: darkState.boot,
+      modalBg: darkState.modalBg,
+      modalText: darkState.modalText,
+      option: darkState.options.dark
+    }
+  )
+  await screenshot('smoke-theme-settings-dark.png')
+
+  // 关闭设置：书库保持夜间（根节点主题不随弹窗卸载回退）。
+  // 关闭有 210ms 退场动画；不要只 sleep 固定时间，等弹窗真的从 DOM 移除再断言。
+  await evaluate(CLOSE_SETTINGS)
+  await evaluate(waitFor(`!document.querySelector('.modal--settings')`, 4000))
+  await sleep(150)
+  const darkLibrary = await evaluate(THEME_STATE)
+  record(
+    '关闭设置后书库仍是夜间（根节点主题不随弹窗卸载回退）',
+    darkLibrary.root === 'dark' &&
+      darkLibrary.library === true &&
+      darkLibrary.modalBg === null &&
+      darkLibrary.bodyBg === 'rgb(20, 22, 27)',
+    {
+      root: darkLibrary.root,
+      library: darkLibrary.library,
+      bodyBg: darkLibrary.bodyBg,
+      modalBg: darkLibrary.modalBg
+    }
+  )
+  await screenshot('smoke-theme-library-dark.png')
 
   // 1. 模拟拖入文件（走真实的 drop 处理链路，而不是直接调 IPC）
   //    先清掉同名样书：否则第二次运行会命中上次的进度，"首次打开从开头"必然失败
@@ -239,6 +566,22 @@ try {
     waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
   )
   record('打开阅读器', opened === 'ok', opened)
+
+  // 3a. 书库设置切的夜间要传给阅读器：.reader[data-theme] 是 appearance 的镜像，
+  //     书页 iframe 里的 CSS 也按 style.theme 走（这里只断言可读的 DOM 镜像层）。
+  const readerThemeInherited = await evaluate(THEME_STATE)
+  record(
+    '从书库设置切夜间后打开阅读器：.reader[data-theme] 也是夜间',
+    readerThemeInherited.root === 'dark' &&
+      readerThemeInherited.readerTheme === 'dark' &&
+      readerThemeInherited.bodyBg === 'rgb(20, 22, 27)',
+    {
+      root: readerThemeInherited.root,
+      readerTheme: readerThemeInherited.readerTheme,
+      bodyBg: readerThemeInherited.bodyBg
+    }
+  )
+  await screenshot('smoke-theme-reader-inherit-dark.png')
 
   const readState = await evaluate(`(() => {
     const host = document.querySelector('.reader__host')
@@ -353,7 +696,8 @@ try {
   })
   await screenshot('smoke-5b-toc-closed.png')
 
-  // 6. 排版面板：改字号与主题，验证实时生效并持久化
+  // 6. 排版面板：改字号与主题。主题是全局的（AppearanceSettings.theme 唯一真源），
+  //    ReaderStyle.theme 只是"这本书的快照镜像"——两边都要断言，不能只看书页变没变。
   await evaluate(
     `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.includes('排版')).click()`
   )
@@ -362,31 +706,89 @@ try {
   await evaluate(
     `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === 'A+').click()`
   )
+  const bookStyleExpr = `window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})`
+  // 从书库设置切来的夜间要一路带到阅读器：排版面板打开时确认镜像没丢
+  const darkBeforeSwitch = await evaluate(THEME_STATE)
+  record(
+    '排版面板打开时阅读器仍是夜间（全局主题镜像未丢）',
+    darkBeforeSwitch.root === 'dark' && darkBeforeSwitch.readerTheme === 'dark',
+    { root: darkBeforeSwitch.root, readerTheme: darkBeforeSwitch.readerTheme }
+  )
+
+  // 6a1. 夜间 → 白纸：全局 appearance + 这本书的 readerStyle 镜像 + 阅读器 data-theme 三处一起变
+  await evaluate(
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '白纸').click()`
+  )
+  const lightMirror = await evaluate(
+    waitValue(
+      `(async () => {
+        const appearance = await window.api.settings.getAppearance()
+        const style = await window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})
+        return appearance.theme === 'light' && style.theme === 'light'
+      })()`,
+      15000
+    )
+  )
+  await sleep(300)
+  const lightAfterSwitch = await evaluate(THEME_STATE)
+  record(
+    '阅读器排版面板切白纸：全局 appearance + 这本书 readerStyle 镜像 + .reader[data-theme] 一起变 light',
+    lightMirror === 'ok' &&
+      lightAfterSwitch.root === 'light' &&
+      lightAfterSwitch.readerTheme === 'light' &&
+      lightAfterSwitch.boot === 'light',
+    {
+      lightMirror,
+      root: lightAfterSwitch.root,
+      readerTheme: lightAfterSwitch.readerTheme,
+      boot: lightAfterSwitch.boot
+    }
+  )
+
+  // 6a2. 白纸 → 夜间：原「主题切换并持久化（这本书）」升级成全局 + 镜像
   await evaluate(
     `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '夜间').click()`
   )
-  // 排版是"每本书一套"、写库还有 250ms 节流：等它真的落库，别用固定 sleep
-  const bookStyleExpr = `window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})`
-  const themeSaved = await evaluate(waitValue(`(${bookStyleExpr}).then(s => s.theme === 'dark')`, 15000))
+  const themeMirror = await evaluate(
+    waitValue(
+      `(async () => {
+        const appearance = await window.api.settings.getAppearance()
+        const style = await window.api.settings.getReaderStyle(${JSON.stringify(libState.id)})
+        return appearance.theme === 'dark' && style.theme === 'dark'
+      })()`,
+      15000
+    )
+  )
   await sleep(300)
   const themeApplied = await evaluate(`document.querySelector('.reader').dataset.theme`)
+  const themeStateAfterSwitch = await evaluate(THEME_STATE)
   const savedStyle = await evaluate(bookStyleExpr)
   const globalStyle = await evaluate(`window.api.settings.getReaderStyle()`)
-  record('主题切换并持久化（这本书）', themeSaved === 'ok' && themeApplied === 'dark' && savedStyle.theme === 'dark', {
-    themeApplied,
-    theme: savedStyle.theme,
-    fontSize: savedStyle.fontSize
-  })
+  record(
+    '主题切换并持久化（全局 appearance + 这本书 readerStyle 镜像）',
+    themeMirror === 'ok' &&
+      themeApplied === 'dark' &&
+      themeStateAfterSwitch.root === 'dark' &&
+      themeStateAfterSwitch.readerTheme === 'dark' &&
+      themeStateAfterSwitch.boot === 'dark' &&
+      savedStyle.theme === 'dark' &&
+      globalStyle.theme === 'dark',
+    {
+      themeMirror,
+      themeApplied,
+      root: themeStateAfterSwitch.root,
+      boot: themeStateAfterSwitch.boot,
+      bookTheme: savedStyle.theme,
+      globalStyleTheme: globalStyle.theme,
+      fontSize: savedStyle.fontSize
+    }
+  )
   record(
     '排版按书写入，同时成为新书默认',
     globalStyle.theme === savedStyle.theme && globalStyle.fontSize === savedStyle.fontSize,
     { global: globalStyle, book: savedStyle }
   )
-  await screenshot('smoke-6-reader-dark.png')
-  await evaluate(
-    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '白纸').click()`
-  )
-  await sleep(400)
+  await screenshot('smoke-theme-reader-dark.png')
 
   // 6b. 字体 / 段距：改完要写进这本书，页码也要跟着重算
   await evaluate(
@@ -561,6 +963,15 @@ try {
   await sleep(2500)
   const reloaded = await evaluate(waitFor(`document.querySelector('.book-card')`, 15000))
   record('重载后书库仍在（数据在库里而非内存）', reloaded === 'ok', reloaded)
+  const themeAfterReload = await evaluate(THEME_STATE)
+  record(
+    '重启后全局主题保持夜间（书库 body 深色 + boot key dark）',
+    themeAfterReload.root === 'dark' &&
+      themeAfterReload.bodyBg === 'rgb(20, 22, 27)' &&
+      themeAfterReload.boot === 'dark',
+    { root: themeAfterReload.root, bodyBg: themeAfterReload.bodyBg, boot: themeAfterReload.boot }
+  )
+  await screenshot('smoke-theme-reload-library-dark.png')
   await evaluate(clickBook)
   const reopened = await evaluate(
     waitFor(`document.querySelector('foliate-view') && !document.querySelector('.reader__overlay')`, 25000)
@@ -572,6 +983,12 @@ try {
     restoredPercent,
     expected: beforeReload
   })
+  const readerThemeAfterReload = await evaluate(THEME_STATE)
+  record(
+    '重启后阅读器仍是夜间（.reader[data-theme] 镜像）',
+    readerThemeAfterReload.readerTheme === 'dark' && readerThemeAfterReload.root === 'dark',
+    { root: readerThemeAfterReload.root, readerTheme: readerThemeAfterReload.readerTheme }
+  )
   await screenshot('smoke-7-reader-restored.png')
 
   // 8b. 重开后排版与页码都该恢复（每本书自己那一套）
@@ -595,13 +1012,138 @@ try {
     text: await evaluate(`document.querySelector('.reader__pages')?.textContent ?? ''`)
   })
 
-  ws.close()
+  // ---- 9. 返回书库 / 字标不重播 / 重载保持 / reduced-motion / 还原用户外观 ----
+  const wordmarkBeforeBack = await evaluate(WORDMARK_STATE)
+  await evaluate(`document.querySelector('.reader__back')?.click()`)
+  const backLibrary = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  await sleep(1500)
+  const wordmarkAfterBack = await evaluate(WORDMARK_STATE)
+  const returnTheme = await evaluate(THEME_STATE)
+  record(
+    '返回书库：夜间主题保持（根节点 / body / boot key 都不回退）',
+    backLibrary === 'ok' &&
+      returnTheme.root === 'dark' &&
+      returnTheme.bodyBg === 'rgb(20, 22, 27)' &&
+      returnTheme.boot === 'dark' &&
+      returnTheme.modalBg === null,
+    { backLibrary, root: returnTheme.root, bodyBg: returnTheme.bodyBg, boot: returnTheme.boot }
+  )
+  record(
+    '返回书库：字标不重播（library--returning + animation-name none + animationstart 计数未增）',
+    backLibrary === 'ok' &&
+      wordmarkAfterBack.libraryReturning === true &&
+      wordmarkAfterBack.gatedOk === true &&
+      wordmarkAfterBack.count === wordmarkBeforeBack.count,
+    {
+      before: wordmarkBeforeBack.count,
+      after: wordmarkAfterBack.count,
+      libraryReturning: wordmarkAfterBack.libraryReturning,
+      items: wordmarkAfterBack.items
+    }
+  )
+  await screenshot('smoke-wordmark-return.png')
+  await screenshot('smoke-theme-return-library-dark.png')
+
+  // 9b. 再重载一次：主题持久化（书库首屏就是夜间）+ 字标正常播一次
+  await send('Page.reload')
+  await sleep(2500)
+  const reloadedLibrary = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  await evaluate(waitFor(`!document.querySelector('.app--splashing, .app--splash-revealing')`, 20000))
+  await sleep(700)
+  const themeReload = await evaluate(THEME_STATE)
+  const wordmarkReload = await evaluate(WORDMARK_STATE)
+  record(
+    '重启（reload）后夜间主题仍在书库生效',
+    reloadedLibrary === 'ok' &&
+      themeReload.root === 'dark' &&
+      themeReload.bodyBg === 'rgb(20, 22, 27)' &&
+      themeReload.boot === 'dark',
+    { reloadedLibrary, root: themeReload.root, bodyBg: themeReload.bodyBg, boot: themeReload.boot }
+  )
+  record(
+    '重启后字标正常入场一次、最终态可见',
+    (wordmarkReload.count ?? 0) >= 3 && Boolean(wordmarkReload.finalOk),
+    { count: wordmarkReload.count, starts: wordmarkReload.starts, items: wordmarkReload.items }
+  )
+  await screenshot('smoke-wordmark-reload.png')
+
+  // 9c. reduced-motion：字标不播动画、直接最终态可见（主题仍保持夜间）
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'reduce' }]
+  })
+  await send('Page.reload')
+  await sleep(2500)
+  const reducedLibrary = await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  await evaluate(waitFor(`!document.querySelector('.app--splashing, .app--splash-revealing')`, 20000))
+  await sleep(700)
+  const reducedWordmark = await evaluate(WORDMARK_STATE)
+  const reducedTheme = await evaluate(THEME_STATE)
+  record(
+    'reduced-motion：字标不播动画、最终态直接可见（主题仍保持夜间）',
+    reducedLibrary === 'ok' &&
+      reducedWordmark.count === 0 &&
+      reducedWordmark.items.every(
+        (item) => item && item.animationName === 'none' && item.opacity === '1' && item.transform === 'none'
+      ) &&
+      reducedTheme.root === 'dark',
+    {
+      count: reducedWordmark.count,
+      items: reducedWordmark.items,
+      root: reducedTheme.root
+    }
+  )
+  await screenshot('smoke-wordmark-reduced.png')
+  // 还原成 no-preference：后面 9d 的重载要在正常动效下跑，finally 再彻底清掉模拟
+  await send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }]
+  })
+
+  // 9d. 还原用户原外观 + boot key，再 reload 让界面回到用户原值
+  const restoredAppearance = await restoreUserAppearance()
+  record('还原用户原外观设置（主题 / 开合样式）', restoredAppearance.ok === true, restoredAppearance)
+  await send('Page.reload')
+  await sleep(2500)
+  await evaluate(waitFor(`document.querySelector('.library')`, 15000))
+  const finalTheme = await evaluate(THEME_STATE)
+  const expectedTheme = originalAppearance?.theme ?? 'light'
+  record(
+    '还原后根节点主题回到用户原值（boot key 一致）',
+    finalTheme.root === expectedTheme && finalTheme.boot === expectedTheme,
+    { expected: expectedTheme, actual: finalTheme.root, boot: finalTheme.boot }
+  )
+  await screenshot('smoke-theme-restored.png')
 } catch (error) {
   record('执行异常', false, String(error))
   try {
     await screenshot('smoke-error.png')
   } catch {
     // 截图失败不该掩盖原始错误
+  }
+} finally {
+  // 真实 userData 上跑：外观（主题 / 开合样式）与 CDP 媒体模拟一定要还原，异常退出也要还原
+  try {
+    await send('Emulation.setEmulatedMedia', { features: [] })
+  } catch {
+    /* 页面已关时忽略 */
+  }
+  try {
+    const restored = await restoreUserAppearance()
+    if (restored.skipped) {
+      console.warn(`跳过外观还原：${restored.reason}`)
+    } else if (restored.ok) {
+      console.log(`已还原用户外观：${JSON.stringify(restored.original)}`)
+    } else {
+      record('还原用户外观设置（finally 兜底）', false, restored)
+    }
+  } catch (error) {
+    record('还原用户外观设置（finally 兜底）', false, String(error))
+  }
+  // 让界面也回到用户设置（正常路径尾部已经 reload 过一次；这里兜底，失败忽略）
+  try {
+    await send('Page.reload')
+    await sleep(1500)
+  } catch {
+    /* 页面已关 / 调试连接断开时忽略 */
   }
   ws.close()
 }

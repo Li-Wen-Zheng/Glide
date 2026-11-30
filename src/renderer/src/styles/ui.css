@@ -462,6 +462,9 @@ kbd {
 .settings-modifiers {
   display: flex;
   gap: 6px;
+  /* 同一容器现在装三组控件（主题三档 / 划词开关 / 修饰键），窄窗口允许换行，
+     免得一组按钮把设置项挤出边界；各组之间没有选中态联动，谁也不串谁 */
+  flex-wrap: wrap;
 }
 
 /* 欧路词典状态：找到时显示 exe 路径，找不到时提示会复制到剪贴板 */
@@ -589,16 +592,17 @@ select.field__input {
   border-top-color: #fff9ee;
 }
 
-/* ---------------- 夜间阅读时的设置弹窗 ----------------
-   设置是从阅读器里打开的，夜里不能突然亮起一块白纸；
-   只覆盖阅读器里的弹窗，书库里的设置仍是浅色。 */
-.reader[data-theme='dark'] .modal-backdrop {
+/* ---------------- 夜间（根节点主题） ----------------
+   主题挂到 :root[data-theme='dark'] 之后，这套规则不再只管「阅读器里的设置」：
+   从书库打开设置、在书库里切到夜间，弹窗同样是深色，不会突然亮一块白纸。
+   规则内容保持原来的夜间值。 */
+:root[data-theme='dark'] .modal-backdrop {
   background:
     radial-gradient(600px 400px at 50% 30%, rgba(0, 0, 0, 0.24), transparent 70%),
     rgba(6, 7, 9, 0.66);
 }
 
-.reader[data-theme='dark'] .modal {
+:root[data-theme='dark'] .modal {
   background: #1b1e24;
   color: #e3dccf;
   border-color: #2b2f37;
@@ -607,118 +611,118 @@ select.field__input {
     0 0 0 1px rgba(255, 255, 255, 0.04);
 }
 
-.reader[data-theme='dark'] .modal__header {
+:root[data-theme='dark'] .modal__header {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0)),
     #1b1e24;
   border-color: #2b2f37;
 }
 
-.reader[data-theme='dark'] .modal__header h2 {
+:root[data-theme='dark'] .modal__header h2 {
   color: #e3dccf;
 }
 
-.reader[data-theme='dark'] .modal__header .btn {
+:root[data-theme='dark'] .modal__header .btn {
   color: #b0a99c;
 }
 
-.reader[data-theme='dark'] .modal__header .btn:hover {
+:root[data-theme='dark'] .modal__header .btn:hover {
   color: #e3dccf;
   background: #242730;
 }
 
-.reader[data-theme='dark'] .field__label {
+:root[data-theme='dark'] .field__label {
   color: #e3dccf;
 }
 
-.reader[data-theme='dark'] .field--row {
+:root[data-theme='dark'] .field--row {
   color: #d9d2c4;
 }
 
-.reader[data-theme='dark'] .field--row input[type='checkbox'] {
+:root[data-theme='dark'] .field--row input[type='checkbox'] {
   accent-color: var(--gold);
 }
 
-.reader[data-theme='dark'] .field__input {
+:root[data-theme='dark'] .field__input {
   background: #242730;
   border-color: #2b2f37;
   color: #e3dccf;
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
-.reader[data-theme='dark'] .field__input:focus {
+:root[data-theme='dark'] .field__input:focus {
   border-color: var(--gold);
   background: #262a33;
   box-shadow: 0 0 0 3px rgba(217, 164, 65, 0.16);
 }
 
-.reader[data-theme='dark'] .field__hint,
-.reader[data-theme='dark'] .modal__footer-note {
+:root[data-theme='dark'] .field__hint,
+:root[data-theme='dark'] .modal__footer-note {
   color: #8c857a;
 }
 
-.reader[data-theme='dark'] .field__hint code,
-.reader[data-theme='dark'] .modal__footer-note code {
+:root[data-theme='dark'] .field__hint code,
+:root[data-theme='dark'] .modal__footer-note code {
   background: #242730;
   color: #d9d2c4;
 }
 
-.reader[data-theme='dark'] .settings-section {
+:root[data-theme='dark'] .settings-section {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0)),
     #23262e;
   border-color: #2b2f37;
 }
 
-.reader[data-theme='dark'] .settings-section__title {
+:root[data-theme='dark'] .settings-section__title {
   color: #e3dccf;
 }
 
-.reader[data-theme='dark'] .settings-section__title::before {
+:root[data-theme='dark'] .settings-section__title::before {
   background: linear-gradient(180deg, var(--gold), #c07a4c);
 }
 
-.reader[data-theme='dark'] .settings-eudic__status,
-.reader[data-theme='dark'] .settings-eudic__path {
+:root[data-theme='dark'] .settings-eudic__status,
+:root[data-theme='dark'] .settings-eudic__path {
   color: #aaa295;
 }
 
 /* 深色下把授权结果/勾选框/链接提亮一档，保证在 #1b1e24 面板上还能看清 */
-.reader[data-theme='dark'] .settings-eudic__result.is-ok {
+:root[data-theme='dark'] .settings-eudic__result.is-ok {
   color: #7fbf9c;
 }
 
-.reader[data-theme='dark'] .settings-eudic__result.is-bad {
+:root[data-theme='dark'] .settings-eudic__result.is-bad {
   color: #e0a06f;
 }
 
-.reader[data-theme='dark'] .settings-check {
+:root[data-theme='dark'] .settings-check {
   color: #d9d2c4;
 }
 
-.reader[data-theme='dark'] .modal a {
+:root[data-theme='dark'] .modal a {
   color: #e0a06f;
 }
 
-.reader[data-theme='dark'] .modal .btn {
+:root[data-theme='dark'] .modal .btn {
   background: #242730;
   border-color: #343945;
   color: #d9d2c4;
   box-shadow: none;
 }
 
-.reader[data-theme='dark'] .modal .btn:hover:not(:disabled) {
+:root[data-theme='dark'] .modal .btn:hover:not(:disabled) {
   background: #2b2f37;
   border-color: #3b414e;
 }
 
-.reader[data-theme='dark'] .modal .btn.is-active {
+:root[data-theme='dark'] .modal .btn.is-active {
   background: #3a2a22;
   border-color: transparent;
   color: #e0a06f;
 }
 
-.reader[data-theme='dark'] .modal .btn--primary {
+:root[data-theme='dark'] .modal .btn--primary {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0)),
     linear-gradient(135deg, #e0b56d, #bd8738);
@@ -727,40 +731,98 @@ select.field__input {
   box-shadow: 0 8px 18px -10px rgba(189, 135, 56, 0.7);
 }
 
-.reader[data-theme='dark'] .modal .btn--primary:hover:not(:disabled) {
+:root[data-theme='dark'] .modal .btn--primary:hover:not(:disabled) {
   background:
     linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0)),
     linear-gradient(135deg, #e8c17f, #c89244);
   border-color: #d9a441;
 }
 
-.reader[data-theme='dark'] .modal .badge {
+:root[data-theme='dark'] .modal .badge {
   color: #e0a06f;
   background: #3a2a22;
   border-color: #4a3629;
 }
 
-.reader[data-theme='dark'] .modal .notice--ok {
+:root[data-theme='dark'] .modal .notice--ok {
   color: #9fceb6;
   background: #1e2f26;
   border-color: #2d4538;
 }
 
-.reader[data-theme='dark'] .modal .notice--bad {
+:root[data-theme='dark'] .modal .notice--bad {
   color: #ef9b87;
   background: #3a2220;
   border-color: #4d2d29;
 }
 
-.reader[data-theme='dark'] .modal .notice--info {
+:root[data-theme='dark'] .modal .notice--info {
   color: #b0a99c;
   background: #23262e;
   border-color: #2b2f37;
 }
 
-.reader[data-theme='dark'] .modal__body::-webkit-scrollbar-thumb {
+:root[data-theme='dark'] .modal__body::-webkit-scrollbar-thumb {
   background: #3b414e;
   border: 3px solid transparent;
   background-clip: padding-box;
+}
+
+/* ---- 夜间通用件补丁 ----
+   弹窗里的 .btn / .field__input / .badge / .notice 已经在上面按 .modal 补过。
+   这里补几个不受弹窗作用域保护的件：
+   - 阅读器错误覆盖层里的「返回书库」不在 .panel / 顶底栏内，reader.css 的按钮
+     规则接不到，普通 .btn 的浅色渐变 + 深色 token 文字在夜间会变成浅底浅字；
+   - 提示条 / 键帽 / 转圈在深色底上按同一套夜间色补一版。 */
+:root[data-theme='dark'] .reader__overlay .btn {
+  color: #d9d2c4;
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .reader__overlay .btn:hover:not(:disabled) {
+  border-color: #454c5a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .notice--ok {
+  color: #9fceb6;
+  background: #1e2f26;
+  border-color: #2d4538;
+}
+
+:root[data-theme='dark'] .notice--bad {
+  color: #ef9b87;
+  background: #3a2220;
+  border-color: #4d2d29;
+}
+
+:root[data-theme='dark'] .notice--info {
+  color: #b0a99c;
+  background: #23262e;
+  border-color: #2b2f37;
+}
+
+/* 键帽只在设置弹窗里出现；阅读器顶栏的 kbd 由 reader.css 用书页纸色接管 */
+:root[data-theme='dark'] .modal kbd {
+  color: #b0a99c;
+  background: #242730;
+  border-color: #343945;
+}
+
+:root[data-theme='dark'] .spinner {
+  border-color: rgba(255, 255, 255, 0.16);
+  border-top-color: var(--accent);
+}
+
+/* 琥珀主按钮上不能用白圈：换成深墨描边 */
+:root[data-theme='dark'] .btn--primary .spinner {
+  border-color: rgba(36, 26, 13, 0.3);
+  border-top-color: #241a0d;
 }
 

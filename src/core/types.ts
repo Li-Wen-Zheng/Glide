@@ -290,13 +290,25 @@ export const BOOK_MOTIONS = ['paper', 'ink', 'dive'] as const
 
 export type BookMotion = (typeof BOOK_MOTIONS)[number]
 
-/** 界面外观设置：目前只有一个字段——开合过场样式 */
+/**
+ * 界面外观设置：开合过场样式 + 全局主题。
+ *
+ * 主题是全局的（书库、设置、阅读器一起切），和 ReaderStyle.theme 分开：
+ * 后者是"这本书的阅读排版"，新书第一次打开时从全局主题继承。
+ */
 export interface AppearanceSettings {
   motion: BookMotion
+  theme: ReaderTheme
 }
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
-  motion: 'paper'
+  motion: 'paper',
+  theme: 'light'
+}
+
+/** 三档主题的运行时校验：来自 localStorage / 数据库的值都可能是任意脏数据 */
+export function isReaderTheme(value: unknown): value is ReaderTheme {
+  return value === 'light' || value === 'sepia' || value === 'dark'
 }
 
 export function isBookMotion(value: unknown): value is BookMotion {
@@ -305,24 +317,39 @@ export function isBookMotion(value: unknown): value is BookMotion {
 
 /**
  * 兼容三个版本的外观数据，越新越优先：
- *   1. 当前 `{ motion }`
+ *   1. 当前 `{ motion, theme }`
  *   2. 上一版开合分开 `{ openMotion, closeMotion }`——取 openMotion；缺失时再用 closeMotion
  *   3. 更早开合共用一个值 `{ bookMotion }`
  * 非法 / 已下线的样式（gate、feather、未知值）一律回落到默认纸页，不需要 DB 迁移。
  * 旧版本存过的 `titlebar` 字段直接忽略：标题条固定同纸色（见 main/window-chrome.ts）。
+ *
+ * 主题是这一轮从 ReaderStyle.theme 提升成全局字段的：老外观数据没有 theme，
+ * 用 `legacyTheme`（调用方传 readGlobalStyle().theme）继承，而不是硬切成 light。
  */
-export function normalizeAppearance(input: unknown): AppearanceSettings {
+export function normalizeAppearance(
+  input: unknown,
+  legacyTheme: ReaderTheme = 'light'
+): AppearanceSettings {
   const raw = (input ?? {}) as {
     motion?: unknown
     openMotion?: unknown
     closeMotion?: unknown
     bookMotion?: unknown
+    theme?: unknown
   }
   const candidates = [raw.motion, raw.openMotion, raw.closeMotion, raw.bookMotion]
+  let motion: BookMotion = DEFAULT_APPEARANCE.motion
   for (const candidate of candidates) {
-    if (isBookMotion(candidate)) return { motion: candidate }
+    if (isBookMotion(candidate)) {
+      motion = candidate
+      break
+    }
   }
-  return { ...DEFAULT_APPEARANCE }
+  const fallbackTheme: ReaderTheme = isReaderTheme(legacyTheme) ? legacyTheme : 'light'
+  return {
+    motion,
+    theme: isReaderTheme(raw.theme) ? raw.theme : fallbackTheme
+  }
 }
 
 // ---------------------------------------------------------------- AI
@@ -408,11 +435,18 @@ export interface InteractionSettings {
    * 关掉后 Ctrl+Shift 会落回原来的「整句修饰键」行为。
    */
   paragraphSelection: boolean
+  /**
+   * 不按修饰键、只是把鼠标悬停在词上时，是否也画一层淡淡的底色。
+   * 默认开；老数据没有这个字段时读成 true（只有显式关掉才失效）。
+   * 关掉后修饰键扩选（整句/整段）的底色不受影响。
+   */
+  hoverInk: boolean
 }
 
 export const DEFAULT_INTERACTION: InteractionSettings = {
   sentenceModifier: 'Shift',
-  paragraphSelection: true
+  paragraphSelection: true,
+  hoverInk: true
 }
 
 /** 本机欧路词典的探测结果；找不到时前端会自动退到剪贴板 */

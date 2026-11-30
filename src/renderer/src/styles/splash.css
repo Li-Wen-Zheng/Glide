@@ -286,6 +286,18 @@
   }
 }
 
+/* 退场纸幕跟随全局主题：夜间不能再用暖白纸，否则深色书架前会亮闪一帧。
+   开屏本身仍是品牌深墨色，只有退场这一层换纸。 */
+:root[data-theme='sepia'] .splash__paper {
+  background:
+    radial-gradient(58% 54% at 50% 44%, #f8eedb 0%, #f1e1c7 56%, #ecd9ba 100%);
+}
+
+:root[data-theme='dark'] .splash__paper {
+  background:
+    radial-gradient(58% 54% at 50% 44%, #1e222a 0%, #16191f 56%, #101217 100%);
+}
+
 /* 减少动效：只保留短淡入淡出，不做缩放穿幕 */
 @media (prefers-reduced-motion: reduce) {
   .splash__backdrop {

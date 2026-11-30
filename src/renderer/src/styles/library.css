@@ -83,6 +83,54 @@
   font-size: 26px;
 }
 
+/* ---------------- 字标入场 ----------------
+   只在书库页头播一次：这里的选择器限定到 .library__title，
+   开屏里的 .splash .wordmark 完全不受影响。
+   - .app--splashing / .app--splash-revealing：开屏还在或正在穿幕，不播；
+   - .library--returning：从阅读器合书回来，书卡位置要对准飞回的那一帧，不重播。
+
+   animation-fill-mode: backwards 让带延迟的短线在开播前先停在 0% 帧，
+   否则会先完整闪一帧再开始画。 */
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__ay,
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__rest {
+  animation: wordmark-segment-in 480ms var(--ease-out) backwards;
+}
+
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__rule {
+  /* 短线从字标左端画出来，不从中心往两边撑 */
+  transform-origin: left center;
+  animation: wordmark-rule-in 480ms var(--ease-out) 80ms backwards;
+}
+
+/* hover 只让短线延展一点，文字不位移（位移会带出整行重排的抖动感） */
+.library__title .wordmark__rule {
+  transform-origin: left center;
+  transition: transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .library__title .wordmark:hover .wordmark__rule {
+    transform: scaleX(1.35);
+  }
+}
+
+/* 开屏 / 穿幕期间字标先不出现：这两档里入场动画被排除在外，若让字标以静态
+   状态跟着书库一起淡入，穿幕结束那一刻会先看到完整的字标、再"消失重播"一次，
+   像闪了一下。这里只在开屏两态藏起字标，等 .app 上的类移除后动画从 0% 淡入。 */
+.app--splashing .library__title .wordmark,
+.app--splash-revealing .library__title .wordmark {
+  opacity: 0;
+}
+
 .library__meta {
   display: flex;
   align-items: baseline;
@@ -931,6 +979,255 @@
   color: rgba(248, 241, 227, 0.52);
 }
 
+/* ============================ 三档主题 ============================
+   书库从根节点的 data-theme 读主题（不是阅读器里那套 .reader[data-theme]，
+   那套只管书页与书内浮层）。大部分 surface 用 global.css 的 token 自动跟；
+   这里只补写死后仍偏白的几块：搜索框、导入卡、空状态装饰、页脚线、拖拽层。
+   书封、书页边缘刻意保留暖纸实体感，三档主题下都不改成冷色。 */
+
+/* ---- 米黄：暖纸深一档 ---- */
+:root[data-theme='sepia'] .library__search {
+  /* 旧书纸上的搜索框要略亮一点，但不能亮成一张白卡片 */
+  background: rgba(255, 250, 238, 0.55);
+}
+
+:root[data-theme='sepia'] .library__search:focus-within {
+  background: var(--paper-raised);
+  box-shadow:
+    0 0 0 3px rgba(200, 146, 47, 0.18),
+    var(--shadow-xs);
+}
+
+:root[data-theme='sepia'] .library__search-clear {
+  background: rgba(69, 54, 40, 0.09);
+}
+
+:root[data-theme='sepia'] .library__search-clear:hover {
+  background: rgba(69, 54, 40, 0.15);
+}
+
+:root[data-theme='sepia'] .book-card__progress {
+  background: rgba(69, 54, 40, 0.13);
+}
+
+:root[data-theme='sepia'] .book-cover {
+  box-shadow:
+    0 1px 2px rgba(76, 52, 24, 0.18),
+    0 12px 26px -14px rgba(76, 52, 24, 0.55),
+    inset 0 0 0 1px rgba(69, 54, 40, 0.08);
+}
+
+:root[data-theme='sepia'] .book-card:hover .book-cover {
+  /* 阴影条数与顺序必须和上面一致，否则 transition 会退化成硬切 */
+  box-shadow:
+    0 1px 2px rgba(76, 52, 24, 0.18),
+    0 12px 26px -14px rgba(76, 52, 24, 0.55),
+    inset 0 0 0 1px rgba(69, 54, 40, 0.08),
+    0 26px 40px -18px rgba(76, 52, 24, 0.5);
+}
+
+:root[data-theme='sepia'] .library__footer {
+  border-top-color: rgba(69, 54, 40, 0.1);
+}
+
+/* ---- 夜间：书架环境整体压深 ---- */
+:root[data-theme='dark'] .library__search {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: var(--ink-faint);
+}
+
+:root[data-theme='dark'] .library__search:focus-within {
+  border-color: var(--gold);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(217, 164, 65, 0.16);
+}
+
+:root[data-theme='dark'] .library__search input {
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .library__search input::placeholder {
+  color: var(--ink-faint);
+}
+
+:root[data-theme='dark'] .library__search-clear {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink-soft);
+}
+
+:root[data-theme='dark'] .library__search-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* 书卡标题/作者吃 token 自动变色；进度槽是写死的墨色，单独补 */
+:root[data-theme='dark'] .book-card__progress {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 书封阴影：暖褐投影落在深底上等于没有，改成纯黑才托得住书 */
+:root[data-theme='dark'] .book-cover {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.5),
+    0 14px 30px -14px rgba(0, 0, 0, 0.8),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='dark'] .book-card:hover .book-cover {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.5),
+    0 14px 30px -14px rgba(0, 0, 0, 0.8),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 30px 46px -18px rgba(0, 0, 0, 0.75);
+}
+
+:root[data-theme='dark'] .book-card__pages {
+  /* 书页边缘保持暖纸，只把投影压深，和暗书架拉开层次 */
+  box-shadow: 3px 0 7px rgba(0, 0, 0, 0.45);
+}
+
+/* 夜间封面本身是深色：扫光改用 screen（soft-light 在深底上几乎看不出），
+   亮度也收一半，别把封面洗成一块白 */
+:root[data-theme='dark'] .book-card__glare {
+  mix-blend-mode: screen;
+  background-image: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0) 44%,
+    rgba(255, 255, 255, 0.1) 50%,
+    rgba(255, 255, 255, 0) 56%
+  );
+}
+
+:root[data-theme='dark'] .book-card:hover .book-card__glare {
+  opacity: 0.55;
+}
+
+/* 导入卡：虚线框与卡面都要暗，不能留一块半透明白 */
+:root[data-theme='dark'] .library__add-frame {
+  border-color: rgba(217, 210, 196, 0.22);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0)),
+    rgba(255, 255, 255, 0.02);
+}
+
+:root[data-theme='dark'] .library__add-plus {
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border-color: rgba(217, 164, 65, 0.24);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.8);
+}
+
+:root[data-theme='dark'] .library__add-button:hover .library__add-frame {
+  border-color: var(--gold);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0)),
+    rgba(217, 164, 65, 0.07);
+  box-shadow: 0 20px 34px -26px rgba(0, 0, 0, 0.9);
+}
+
+:root[data-theme='dark'] .library__add-button:hover .library__add-plus {
+  background: var(--gold-soft);
+}
+
+/* 空状态：标题/正文吃 token，插画里的太阳与地面单独压暗 */
+:root[data-theme='dark'] .library__empty-sun {
+  background: radial-gradient(circle at 36% 32%, #e5c078, #c8922f 58%, #a9761f);
+  box-shadow:
+    0 0 46px rgba(217, 164, 65, 0.24),
+    0 0 0 10px rgba(217, 164, 65, 0.04);
+}
+
+:root[data-theme='dark'] .library__empty-orbit {
+  border-color: rgba(224, 160, 111, 0.16);
+}
+
+:root[data-theme='dark'] .library__empty-ground {
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.55), transparent 70%);
+}
+
+/* 页脚细线：写死的浅墨色在夜间看不见，换成浅色发丝线 */
+:root[data-theme='dark'] .library__footer {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 书库页头的按钮：普通 .btn 的浅色渐变在夜间会变成一块白纸。
+   阅读器里的按钮由 reader.css 按书页纸色接管，这里只管书库页头 / 空状态。 */
+:root[data-theme='dark'] .library__hero .btn,
+:root[data-theme='dark'] .library__empty .btn {
+  color: var(--ink);
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .library__hero .btn:hover:not(:disabled),
+:root[data-theme='dark'] .library__empty .btn:hover:not(:disabled) {
+  border-color: #454c5a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .library__hero .btn--ghost,
+:root[data-theme='dark'] .library__empty .btn--ghost {
+  color: var(--ink-soft);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .library__hero .btn--ghost:hover:not(:disabled) {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* 主按钮在夜间改成琥珀金：和设置弹窗的深色主按钮保持同一颗 */
+:root[data-theme='dark'] .library__hero .btn--primary,
+:root[data-theme='dark'] .library__empty .btn--primary {
+  color: #241a0d;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(135deg, #e0b56d, #bd8738);
+  border-color: #bd8738;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 18px -10px rgba(189, 135, 56, 0.7);
+}
+
+:root[data-theme='dark'] .library__hero .btn--primary:hover:not(:disabled),
+:root[data-theme='dark'] .library__empty .btn--primary:hover:not(:disabled) {
+  border-color: var(--gold);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(135deg, #e8c17f, #c89244);
+}
+
+/* 拖拽层本来就是一整块深幕布，三档主题都保持深底浅字；夜间再压一层，
+   免得在暗书架上浮出一块明显更亮的卡片 */
+:root[data-theme='dark'] .library__drop {
+  background:
+    radial-gradient(60% 60% at 50% 50%, rgba(5, 6, 8, 0.6), rgba(2, 3, 4, 0.82)),
+    rgba(6, 7, 9, 0.5);
+}
+
+:root[data-theme='dark'] .library__drop-card {
+  border-color: rgba(217, 164, 65, 0.5);
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 55%),
+    rgba(14, 12, 9, 0.82);
+}
+
+:root[data-theme='dark'] .library__drop-title {
+  color: #f3ead9;
+}
+
+:root[data-theme='dark'] .library__drop-hint {
+  color: rgba(243, 234, 217, 0.55);
+}
+
 /* ---------------- 窄窗口 ---------------- */
 @media (max-width: 1120px) {
   .library__meta {
@@ -1076,6 +1373,33 @@
 
   .book-card__meta,
   .book-card:hover .book-card__meta {
+    transform: none;
+  }
+}
+
+/* 减少动效：字标显式静态——不播入场、不做过冲、hover 也不延展短线。
+   这里用 !important 压过 global.css 末尾那条全局的 animation-duration 兜底。 */
+@media (prefers-reduced-motion: reduce) {
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__ay,
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__rest,
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__rule {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+
+  .library__title .wordmark__rule,
+  .library__title .wordmark:hover .wordmark__rule {
+    transition: none !important;
     transform: none;
   }
 }

@@ -255,3 +255,49 @@
 .wordmark--dark .wordmark__rule {
   background: linear-gradient(90deg, var(--gold), rgba(217, 164, 65, 0.06));
 }
+
+/* ---------------- 字标入场关键帧 ----------------
+   只给书库页头挂（触发选择器在 library.css 的 .library__title 下），
+   开屏里的 Wordmark 不受影响。这里只放关键帧、不放选择器，避免误伤开屏。
+
+   - AY / reader 两段共用同一段落位：480ms，opacity 0→1，translateY 5px→0，
+     中途轻过冲 1px 再归位；
+   - 琥珀短线晚 80ms 从左画出：scaleX 0.12→1.015→1。
+   两条都只动 transform / opacity，不参与布局。 */
+@keyframes wordmark-segment-in {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  /* 过冲到基线之上一点点再落回，落定才不会像"被暂停在半空" */
+  62% {
+    opacity: 1;
+    transform: translateY(-1px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes wordmark-rule-in {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.12);
+  }
+
+  16% {
+    opacity: 1;
+  }
+
+  70% {
+    transform: scaleX(1.015);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}

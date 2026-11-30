@@ -19,7 +19,7 @@ import { DEFAULT_INTERACTION } from '@core/types'
 import { getShell } from '../platform'
 import { clearLogs, getLogs, subscribeLogs } from '../platform/debug-log'
 import type { LogEntry } from '../platform/debug-log'
-import { setAppearanceMotion, useAppearance } from '../lib/appearance'
+import { setAppearanceMotion, setAppearanceTheme, useAppearance } from '../lib/appearance'
 import { BOOK_MOTION_SPECS } from '../lib/book-motion'
 import BookMotionPicker from './BookMotionPicker'
 import { Icon } from './Icon'
@@ -34,7 +34,7 @@ interface SettingsDialogProps {
   onSaved?: (config: AiConfig) => void
   /** 从哪个分类进入：书库 → 界面；阅读器 AI 设置 → 模型设置 */
   initialTab?: SettingsTab
-  /** 阅读器当前主题；设置页的试看也跟着亮/暗，不突然亮起一块白纸 */
+  /** 阅读器当前主题（可选，只是镜像）；缺省时动效试看跟全局 appearance.theme 走 */
   theme?: ReaderTheme
 }
 
@@ -42,6 +42,13 @@ const MODIFIERS: Array<{ key: SelectionModifier; label: string }> = [
   { key: 'Shift', label: 'Shift' },
   { key: 'Alt', label: 'Alt' },
   { key: 'Control', label: 'Ctrl' }
+]
+
+/** 全局主题三档；书库、设置页、阅读器共用 appearance store 里的同一个值 */
+const THEMES: Array<{ key: ReaderTheme; label: string }> = [
+  { key: 'light', label: '白纸' },
+  { key: 'sepia', label: '米黄' },
+  { key: 'dark', label: '夜间' }
 ]
 
 /** 主进程没热更新时 IPC 可能永不返回；给个上限，别让设置页卡死 */
@@ -85,7 +92,7 @@ export default function SettingsDialog({
   onClose,
   onSaved,
   initialTab = 'appearance',
-  theme = 'light'
+  theme
 }: SettingsDialogProps): React.JSX.Element {
   /** 桌面/手机/浏览器：决定文案怎么写、哪些选项该藏起来 */
   const shell = getShell()
@@ -126,6 +133,7 @@ export default function SettingsDialog({
   const [closing, setClosing] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [appearanceError, setAppearanceError] = useState<string | null>(null)
+  const [themeError, setThemeError] = useState<string | null>(null)
   /** 右栏二级菜单里当前高亮的分组 */
   const [activeSection, setActiveSection] = useState('')
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -255,6 +263,28 @@ export default function SettingsDialog({
       setInteraction(saved)
     } catch {
       // 保存失败就保留本地状态，下次打开会重新读
+    }
+  }
+
+  /** 「悬停单词显示底色」开关：即改即存，失败保留本地选择（下次打开重读） */
+  const changeHoverInk = async (enabled: boolean): Promise<void> => {
+    const next = { ...interaction, hoverInk: enabled }
+    setInteraction(next)
+    try {
+      const saved = await window.api.settings.saveInteraction(next)
+      setInteraction(saved)
+    } catch {
+      // 保存失败就保留本地状态，下次打开会重新读
+    }
+  }
+
+  /** 切全局主题：即改即存，书库 / 设置页 / 阅读器一起换 */
+  const changeTheme = async (next: ReaderTheme): Promise<void> => {
+    setThemeError(null)
+    try {
+      await setAppearanceTheme(next)
+    } catch {
+      setThemeError('没能保存主题切换，已恢复上一个选择。')
     }
   }
 
@@ -507,6 +537,7 @@ export default function SettingsDialog({
   const sections = useMemo((): Array<{ id: string; label: string }> => {
     if (activeTab === 'appearance') {
       return [
+        { id: 'settings-sec-theme', label: '主题' },
         { id: 'settings-sec-motion', label: '开书 / 合书动画' },
         { id: 'settings-sec-selection', label: '划词交互' }
       ]
@@ -613,6 +644,43 @@ export default function SettingsDialog({
 
   const renderAppearance = (): React.JSX.Element => (
     <>
+      <section className="settings-section" id="settings-sec-theme">
+        <h3 className="settings-section__title">
+          <Icon name="appearance" size={13} />
+          主题
+        </h3>
+        <p className="settings-hint">
+          三档配色同时作用于书库、设置页和阅读器，选中后立即保存。
+        </p>
+        <div className="settings-modifiers" role="group" aria-label="全局主题">
+          {THEMES.map((item) => {
+            const active = appearance.theme === item.key
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className={`settings-theme-option${active ? ' is-active' : ''}`}
+                data-theme-option={item.key}
+                aria-pressed={active}
+                onClick={() => void changeTheme(item.key)}
+              >
+                <span
+                  className={`settings-theme-option__swatch settings-theme-option__swatch--${item.key}`}
+                  data-theme-swatch={item.key}
+                  aria-hidden="true"
+                />
+                {item.label}
+              </button>
+            )
+          })}
+        </div>
+        {themeError && (
+          <div className="notice notice--bad" role="alert">
+            {themeError}
+          </div>
+        )}
+      </section>
+
       <section className="settings-section" id="settings-sec-motion">
         <div className="settings-section__head">
           <h3 className="settings-section__title">
@@ -638,7 +706,8 @@ export default function SettingsDialog({
         )}
         <BookMotionPicker
           selected={appearance.motion}
-          theme={theme}
+          // 阅读器传进来的主题只是镜像；书库打开设置时没有 prop，直接跟全局主题，试看纸色才对
+          theme={theme ?? appearance.theme}
           reduced={reduced}
           autoPlay={!autoPlayedRef.current}
           onAutoPlayed={() => {
@@ -662,6 +731,25 @@ export default function SettingsDialog({
           renderLoading('读取中…')
         ) : shell === 'electron' ? (
           <>
+            <div className="field" data-setting="hoverInk">
+              <span className="field__label">悬停单词显示底色</span>
+              <div className="settings-modifiers">
+                {[true, false].map((enabled) => (
+                  <button
+                    key={String(enabled)}
+                    className={`btn btn--small${interaction.hoverInk === enabled ? ' is-active' : ''}`}
+                    onClick={() => void changeHoverInk(enabled)}
+                  >
+                    {enabled ? '开' : '关'}
+                  </button>
+                ))}
+              </div>
+              <span className="field__hint">
+                默认开。只影响普通悬停：关掉后单词上不再铺一层淡底色，
+                按住 Shift / Alt / Ctrl 的整句与 Ctrl+Shift 的整段扩选仍然照常显示。
+              </span>
+            </div>
+
             <div className="field">
               <span className="field__label">选中整句的修饰键</span>
               <div className="settings-modifiers">

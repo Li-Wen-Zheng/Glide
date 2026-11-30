@@ -14,6 +14,7 @@ import type {
 } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
 import { LATIN_FONT_OPTIONS, latinFontFaceCss } from '../lib/reader-fonts'
+import { getAppearanceSnapshot, setAppearanceTheme, useAppearance } from '../lib/appearance'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateRenderer, FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
 import {
@@ -28,6 +29,7 @@ import {
   clearHoverInk,
   clearSelection,
   clearSelectionInk,
+  collapseHoverInk,
   fadeHoverInk,
   hasCjk,
   paintHoverInk,
@@ -94,11 +96,9 @@ interface ReaderProps {
    * 新样式为 false：阅读页保持可见，等合书舞台一点点盖住后由 onCovered 卸载。
    */
   fadeOnBack?: boolean
-  onBack: (theme?: ReaderTheme) => void
+  onBack: () => void
   /** 第一页真正排好之后回调：开书过场靠它决定何时退场 */
   onReady?: () => void
-  /** 样式读出或切换主题时通知外壳，让开书纸色无缝对齐 */
-  onTheme?: (theme: ReaderTheme) => void
 }
 
 /** 送给 AI 面板的内容 */
@@ -236,6 +236,20 @@ function readerCssFor(style: ReaderStyle): string {
 }
 
 /**
+ * 整块的纯文本 Range：首尾空白不圈进来。
+ *
+ * 不用 `range.selectNodeContents(block)`：那个 Range 起于元素边界，会把块外的
+ * 空白/换行一起算进高亮和 CFI。两个"整段"入口（悬停绘制、点击解析）都用这一份，
+ * 保证画出来的底色和存下去的高亮锚点是同一段文字。
+ */
+function blockTextRange(doc: Document, block: HTMLElement): Range | null {
+  const raw = block.textContent ?? ''
+  const start = raw.search(/\S/)
+  if (start < 0) return null
+  return rangeFromOffsets(doc, block, start, raw.trimEnd().length)
+}
+
+/**
  * 排版的"指纹"：只有这些字段会改变书页里的文字排布。
  *
  * `ReaderStyle` 里还住着两件跟书页排版无关的偏好——左右翻页键、AI 弹窗字号。
@@ -290,6 +304,18 @@ function isCoarsePointer(): boolean {
  * 和 Kindle 一致：拇指落在屏幕偏右的位置也能翻页，不用去够边缘。
  */
 const TAP_PREV_ZONE = 0.3
+
+/**
+ * 触控板两指滑动的翻页阈值：横向、纵向各自累计到这么多像素才算一次。
+ *
+ * 横向沿用纵向的 36px，两种姿势手感一致；触控板会连发很多小事件，
+ * 累计到阈值再翻，避免"轻轻蹭一下"就跳页。
+ */
+const WHEEL_TURN_PX = 36
+/** 翻完锁 480ms：惯性还会继续发一串 wheel，一滑不能翻好几页 */
+const WHEEL_TURN_LOCK_MS = 480
+/** 两段滑动之间静了这么久就清零：慢慢蹭几次不该在几秒后突然翻页 */
+const WHEEL_IDLE_RESET_MS = 600
 
 /** 触屏选区稳定多久之后才弹菜单：系统拖手柄时会连续触发 selectionchange */
 const TOUCH_SELECT_DELAY = 260
@@ -347,9 +373,10 @@ export default function Reader({
   leaving = false,
   fadeOnBack = true,
   onBack,
-  onReady,
-  onTheme
+  onReady
 }: ReaderProps): React.JSX.Element {
+  /** 全局外观：主题的唯一真源在 appearance store（书库/设置/阅读器共用） */
+  const appearance = useAppearance()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const deferOpenRef = useRef(deferOpenMs)
   deferOpenRef.current = deferOpenMs
@@ -410,13 +437,19 @@ export default function Reader({
   const leavingRef = useRef(false)
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
-  const onThemeRef = useRef(onTheme)
-  onThemeRef.current = onTheme
 
   useEffect(() => {
     styleRef.current = style
-    onThemeRef.current?.(style.theme)
   }, [style])
+
+  /**
+   * 全局主题是唯一真源：设置里切主题后，阅读页只是"镜像"一份到排版里
+   * （书页 data-theme 与页内 CSS 都按 style.theme 走），不反向写回外观 store。
+   * 相等时返回原对象，避免 effect → setStyle → effect 的死循环。
+   */
+  useEffect(() => {
+    setStyle((s) => (s.theme === appearance.theme ? s : { ...s, theme: appearance.theme }))
+  }, [appearance.theme])
 
   useEffect(() => {
     if (ready) {
@@ -510,8 +543,12 @@ export default function Reader({
     leavingRef.current = true
     // 回书库：先停朗读并清掉书页上的逐词高亮，合书动画期间不能还有声音
     stopTtsRef.current()
-    onBack(styleRef.current.theme)
+    onBack()
   }, [onBack])
+
+  /** Esc 的键盘监听只建一次（窗口 + 每个书页文档），回书库要经 ref 拿最新的 onBack */
+  const requestBackRef = useRef(requestBack)
+  requestBackRef.current = requestBack
 
   /**
    * 本章起点之前的页数 + 本章当前页 = 全书第几页。
@@ -534,6 +571,48 @@ export default function Reader({
   const turnPageRef = useRef<(dir: 1 | -1) => void>(() => {})
   const jumpToRef = useRef<(fractionValue: number) => void>(() => {})
   const closeOverlaysRef = useRef<() => void>(() => {})
+
+  /**
+   * 滚轮累计量。横、竖各记一份：触控板"两指左右滑"只发 deltaX，
+   * 早先只累加 deltaY，横向滑永远到不了阈值——书页纹丝不动，看着就像翻页坏了。
+   */
+  const wheelRef = useRef({ x: 0, y: 0, lockedUntil: 0, lastAt: 0 })
+
+  /**
+   * 触控板两指滑动 / 滚轮 → 翻页。书页 iframe 和舞台外壳共用这一套判定。
+   *
+   * 返回 true 表示这次滚轮已经被翻页消费（调用方不必再管）。
+   * 横向为主的方向要按"自然滚动"理解：两指左滑（deltaX > 0）= 下一页。
+   */
+  const handleWheel = useCallback((event: WheelEvent): boolean => {
+    // 捏合缩放（Ctrl/⌘+滚轮）与浮层滚动的优先级高于翻页
+    if (event.ctrlKey || overlayRef.current) return false
+    if (styleRef.current.flow !== 'paginated') return false
+    const state = wheelRef.current
+    const now = Date.now()
+    if (now < state.lockedUntil) {
+      // 上一次翻页的惯性还在：吞掉，别一滑好几页
+      event.preventDefault()
+      return true
+    }
+    // 停顿一会儿再来的一小截滑动，不接上一段
+    if (now - state.lastAt > WHEEL_IDLE_RESET_MS) {
+      state.x = 0
+      state.y = 0
+    }
+    state.lastAt = now
+    state.x += event.deltaX
+    state.y += event.deltaY
+    // 取累计更大的轴：斜着滑的时候不会在两轴之间来回抖
+    const amount = Math.abs(state.x) > Math.abs(state.y) ? state.x : state.y
+    if (Math.abs(amount) < WHEEL_TURN_PX) return false
+    event.preventDefault()
+    state.x = 0
+    state.y = 0
+    state.lockedUntil = now + WHEEL_TURN_LOCK_MS
+    turnPageRef.current(amount > 0 ? 1 : -1)
+    return true
+  }, [])
 
   /** 书页在 iframe 里，键盘事件不会冒泡到窗口，需要同时挂到窗口和每个书页文档上 */
   const onKeydown = useCallback((event: Event) => {
@@ -567,7 +646,14 @@ export default function Reader({
         stopTtsRef.current()
         return
       }
-      closeOverlaysRef.current()
+      // Esc 逐层往回退：先收浮层，浮层都收完了再回书库。
+      // 浮层开着就直接走人，等于把"关面板"这一步吞掉了，用户会以为 Esc 失灵。
+      event.preventDefault()
+      if (overlayRef.current) {
+        closeOverlaysRef.current()
+        return
+      }
+      requestBackRef.current()
       return
     }
     if (key === 'ArrowLeft' || key === 'PageUp' || (key === ' ' && (event as KeyboardEvent).shiftKey)) {
@@ -638,11 +724,20 @@ export default function Reader({
    * 都要能把悬停层撤掉，那些地方拿不到"iframe"里的闭包。
    */
   const hoverRef = useRef<HoverPoint | null>(null)
+  /**
+   * 这一处现在是否真的画着一层 live 高亮（值为对应那层的 HoverPoint）。
+   *
+   * 悬停开关关掉、或者 paintHoverInk 没画出来（文档还没排好）时是 null；
+   * 按住修饰键重画时据此强制补画——否则同一处会被 sameHoverSpot 短路，
+   * 出现"关着开关悬停中文，按住 Shift 没反应"这类问题。
+   */
+  const hoverPaintedRef = useRef<HoverPoint | null>(null)
 
   /** 悬停层的淡出：换词、移出、按住修饰键切换单位都走这里 */
   const clearHover = useCallback(() => {
     const hover = hoverRef.current
     hoverRef.current = null
+    hoverPaintedRef.current = null
     if (hover) fadeHoverInk(hover.doc)
   }, [])
 
@@ -650,6 +745,7 @@ export default function Reader({
   const dropHover = useCallback(() => {
     const hover = hoverRef.current
     hoverRef.current = null
+    hoverPaintedRef.current = null
     if (hover) clearHoverInk(hover.doc)
   }, [])
 
@@ -686,7 +782,8 @@ export default function Reader({
       x: number,
       y: number,
       sentence: boolean,
-      paragraph: boolean
+      paragraph: boolean,
+      force = false
     ): void => {
       const block = (target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
       const raw = block?.textContent ?? ''
@@ -695,17 +792,22 @@ export default function Reader({
         return
       }
 
+      // 上一帧画的是什么：决定这一帧是"从词长出去"还是"从范围缩回词"
+      const previous = hoverRef.current
       const point = wordAtPoint(doc, block, x, y)
       const word = point.word
       const wordRange = word ? rangeFromOffsets(doc, block, word.start, word.end) : null
       const span = findSentenceAt(raw, point.offset)
       const sentenceRange = rangeFromOffsets(doc, block, span.start, span.end)
       const sentenceText = normalizeWhitespace(raw.slice(span.start, span.end))
+      // 扩选的原点：词优先；命中标点/段内留白/中文单字取不到词时退化成当前字符的 Range
+      const originRange =
+        wordRange ??
+        rangeFromOffsets(doc, block, point.offset, Math.min(point.offset + 1, raw.length))
 
       // 整段手势：只要落在这一段上就亮整段（包括段末标点、段内留白）
       if (paragraph) {
-        const blockRange = doc.createRange()
-        blockRange.selectNodeContents(block)
+        const blockRange = blockTextRange(doc, block)
         const next: HoverPoint = {
           doc,
           block,
@@ -719,12 +821,25 @@ export default function Reader({
           sentenceStart: span.start,
           tone: 'block'
         }
-        if (sameHoverSpot(hoverRef.current, next)) {
+        if (!force && sameHoverSpot(previous, next)) {
           hoverRef.current = next
           return
         }
         hoverRef.current = next
-        paintHoverInk(doc, blockRange, { tone: 'range' })
+        if (!blockRange) {
+          hoverPaintedRef.current = null
+          fadeHoverInk(doc)
+          return
+        }
+        // 整段也要从词/字符长出去。旧代码不传 origin，整块直接糊上来，和整句手感不一致。
+        const fromWord = previous?.tone === 'word'
+        const layer = paintHoverInk(doc, blockRange, {
+          tone: 'range',
+          origin: originRange,
+          fadeOldMs: fromWord ? 200 : 130,
+          insertBehindWord: fromWord
+        })
+        hoverPaintedRef.current = layer ? next : null
         return
       }
 
@@ -758,43 +873,83 @@ export default function Reader({
         return
       }
 
-      if (sameHoverSpot(hoverRef.current, next)) {
+      if (!force && sameHoverSpot(previous, next)) {
         hoverRef.current = next
         return
       }
       hoverRef.current = next
 
+      // 悬停底色关掉：只跳过绘制，位置照样记着——按住修饰键时能立刻从这一处扩开
+      if (!sentence && !paragraph && !interactionRef.current.hoverInk) {
+        hoverPaintedRef.current = null
+        fadeHoverInk(doc)
+        return
+      }
+
       if (tone === 'range' && sentenceRange) {
-        // 从当前词的位置向两端长出去（origin = 词的范围）
-        paintHoverInk(doc, sentenceRange, { tone: 'range', origin: wordRange })
+        // 从当前词/字符的位置向两端长出去；上一帧是词时让强色词层多留 200ms
+        const fromWord = previous?.tone === 'word'
+        const layer = paintHoverInk(doc, sentenceRange, {
+          tone: 'range',
+          origin: originRange,
+          fadeOldMs: fromWord ? 200 : 130,
+          insertBehindWord: fromWord
+        })
+        hoverPaintedRef.current = layer ? next : null
       } else if (wordRange) {
-        paintHoverInk(doc, wordRange, { tone: 'word' })
+        // 回缩：先把旧的范围层向词收拢，再画词层。顺序不能反——先画词层会把旧范围层
+        // retire 掉，collapseHoverInk 就找不到 live 层可以收拢了。
+        if (previous?.tone === 'range' || previous?.tone === 'block') {
+          collapseHoverInk(doc, {
+            to: wordRange,
+            anchor: previous.wordRange ?? hoverRef.current?.wordRange ?? { x, y }
+          })
+        }
+        const layer = paintHoverInk(doc, wordRange, { tone: 'word' })
+        hoverPaintedRef.current = layer ? next : null
       } else {
+        hoverRef.current = null
+        hoverPaintedRef.current = null
         fadeHoverInk(doc)
       }
     },
     [clearHover]
   )
 
-  /** 按住/松开修饰键：用最后一次的指针位置重画，不等鼠标动 */
-  const refreshHoverTone = useCallback(() => {
-    const hover = hoverRef.current
-    if (!hover) return
-    if (menuOpenRef.current || inkDocRef.current) return
-    const modifier = interactionRef.current.sentenceModifier
-    const held =
-      modifier === 'Shift'
-        ? modifierDownRef.current.shift
-        : modifier === 'Alt'
-          ? modifierDownRef.current.alt
-          : modifierDownRef.current.control
-    // Ctrl+Shift 选整段优先于整句修饰键（用户把整句键设成 Ctrl 时两者会重叠）
-    const paragraph =
-      interactionRef.current.paragraphSelection &&
-      modifierDownRef.current.control &&
-      modifierDownRef.current.shift
-    updateHover(hover.doc, hover.block, hover.x, hover.y, held, paragraph)
-  }, [updateHover])
+  /** 按住/松开修饰键：用最后一次的指针位置重画，不等鼠标动。force 用于设置开关切换后补画 */
+  const refreshHoverTone = useCallback(
+    (force = false) => {
+      const hover = hoverRef.current
+      if (!hover) return
+      if (menuOpenRef.current || inkDocRef.current) return
+      const modifier = interactionRef.current.sentenceModifier
+      const held =
+        modifier === 'Shift'
+          ? modifierDownRef.current.shift
+          : modifier === 'Alt'
+            ? modifierDownRef.current.alt
+            : modifierDownRef.current.control
+      // Ctrl+Shift 选整段优先于整句修饰键（用户把整句键设成 Ctrl 时两者会重叠）
+      const paragraph =
+        interactionRef.current.paragraphSelection &&
+        modifierDownRef.current.control &&
+        modifierDownRef.current.shift
+      // 当前这一处没有 live 层（开关关着 / 上次没画出来）时强制补画，别被"同一处不重画"挡住
+      updateHover(hover.doc, hover.block, hover.x, hover.y, held, paragraph, force || !hoverPaintedRef.current)
+    },
+    [updateHover]
+  )
+
+  /**
+   * 悬停开关切换（设置里关掉/打开「悬停单词显示底色」）：立刻重画一次。
+   * force 跳过"同一处不重画"——开关打开时指针位置没变，不 force 就补不回来。
+   */
+  const hoverInkSettingRef = useRef(interaction.hoverInk)
+  useEffect(() => {
+    if (hoverInkSettingRef.current === interaction.hoverInk) return
+    hoverInkSettingRef.current = interaction.hoverInk
+    refreshHoverTone(true)
+  }, [interaction.hoverInk, refreshHoverTone])
 
   /** 焦点可能不在书页 iframe 里（比如刚点过顶栏）：主窗口也听一遍修饰键 */
   useEffect(() => {
@@ -918,8 +1073,9 @@ export default function Reader({
           window.api.progress.get(bookId)
         ])
         if (cancelled) return
-        setStyle(savedStyle)
-        onThemeRef.current?.(savedStyle.theme)
+        // 全局主题是唯一真源：这本书存的主题只当排版快照，打开时一律跟全局走
+        const initialStyle: ReaderStyle = { ...savedStyle, theme: getAppearanceSnapshot().theme }
+        setStyle(initialStyle)
 
         // 把重型解压和 DOM 排版错峰到封面起飞动画之后，确保开书前几帧 60fps 不卡顿
         const waitOpen = Math.max(0, deferOpenRef.current - (performance.now() - startedAt))
@@ -945,7 +1101,7 @@ export default function Reader({
         // 必须在任何重排发生之前装上：换章时 ResizeObserver 会抢在文档就绪前触发
         if (view.renderer) guardRendererAgainstEarlyRender(view)
 
-        view.renderer?.setStyles?.(readerCssFor(savedStyle))
+        view.renderer?.setStyles?.(readerCssFor(initialStyle))
 
         view.addEventListener('relocate', (event: Event) => {
           const detail = (event as CustomEvent<RelocateDetail>).detail ?? {}
@@ -1009,10 +1165,11 @@ export default function Reader({
 
           // Ctrl+Shift：整段。不要求准点在某字上——段末标点、段内留白都算这一段
           if (isParagraphMode(event)) {
-            const range = doc.createRange()
-            range.selectNodeContents(block)
             const text = normalizeWhitespace(raw)
             if (!text) return null
+            // 纯文本 Range（不含块边界空白）：同一份也用于存高亮锚点，画的和存的是同一段
+            const range = blockTextRange(doc, block)
+            if (!range) return null
             return { unit: 'paragraph', text, word: null, sentence: text, range, block }
           }
 
@@ -1269,28 +1426,14 @@ export default function Reader({
             refreshHoverTone()
           })
 
-          // 翻页模式下滚轮 = 上一页 / 下一页。
-          // 触控板会连发很多小事件，累计到阈值再翻；翻完 480ms 内不再响应，避免一滑好几页。
-          let wheelAcc = 0
-          let wheelLockedUntil = 0
+          // 翻页模式下滚轮 / 触控板两指滑动 = 上一页 / 下一页。
+          // 横向、纵向都认（两指左右滑只发 deltaX），累计与上锁都在 handleWheel 里。
           doc.addEventListener(
             'wheel',
             (event) => {
-              const wheel = event as WheelEvent
-              if (wheel.ctrlKey || overlayRef.current) return
-              if (styleRef.current.flow !== 'paginated') return
-              if (Date.now() < wheelLockedUntil) {
-                wheel.preventDefault()
-                return
-              }
+              // 正在拖选：滚轮不翻页，免得选区被换页打断
               if (pointerDown || hasNativeSelection()) return
-              wheelAcc += wheel.deltaY
-              if (Math.abs(wheelAcc) < 36) return
-              wheel.preventDefault()
-              const dir = wheelAcc > 0 ? 1 : -1
-              wheelAcc = 0
-              wheelLockedUntil = Date.now() + 480
-              turnPageRef.current(dir)
+              handleWheel(event as WheelEvent)
             },
             { passive: false }
           )
@@ -1782,6 +1925,21 @@ export default function Reader({
     window.addEventListener('keydown', onKeydown)
     return () => window.removeEventListener('keydown', onKeydown)
   }, [onKeydown])
+
+  /**
+   * 书页四周的留白在 foliate 的 shadow DOM 里，不在 iframe 内：那里的滚轮事件到不了
+   * 书页文档，只挂 iframe 的话光标停在纸边两指怎么滑都不翻页。挂在书页宿主上兜住。
+   * （iframe 里的事件不会冒泡到这里，两条路不会重复计数，累计量也共用一份。）
+   */
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    const onWheel = (event: Event): void => {
+      handleWheel(event as WheelEvent)
+    }
+    host.addEventListener('wheel', onWheel, { passive: false })
+    return () => host.removeEventListener('wheel', onWheel)
+  }, [handleWheel])
 
     /** 结束一次翻页：清计时器、解锁、撤掉覆盖层与临时合成层 */
   const releaseTurn = useCallback(() => {
@@ -2573,7 +2731,7 @@ export default function Reader({
         <button
           className="btn btn--ghost btn--small reader__back"
           onClick={requestBack}
-          title="返回书库"
+          title="返回书库（Esc）"
         >
           <Icon name="arrow-left" size={15} />
           书库
@@ -2903,7 +3061,12 @@ export default function Reader({
                     <button
                       key={theme.key}
                       className={`btn btn--small theme-option theme-option--${theme.key}${style.theme === theme.key ? ' is-active' : ''}`}
-                      onClick={() => setStyle((s) => ({ ...s, theme: theme.key }))}
+                      onClick={() => {
+                        // 主题的唯一真源是全局 appearance；本地 style 只做即时镜像，
+                        // 保存失败时 appearance 会回滚并再把 style 同步回来。
+                        void setAppearanceTheme(theme.key)
+                        setStyle((s) => (s.theme === theme.key ? s : { ...s, theme: theme.key }))
+                      }}
                     >
                       <span className={`theme-option__swatch theme-option__swatch--${theme.key}`} />
                       {theme.label}

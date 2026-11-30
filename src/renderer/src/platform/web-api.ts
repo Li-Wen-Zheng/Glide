@@ -15,12 +15,12 @@ import type {
   EudicInfo,
   EudicOpenResult,
   EudicVerifyResult,
+  InteractionSettings,
   ReadingProgress,
   ReaderStyle,
   TtsConfig
 } from '@core/types'
 import {
-  DEFAULT_APPEARANCE,
   DEFAULT_INTERACTION,
   DEFAULT_READER_STYLE,
   normalizeAppearance
@@ -244,6 +244,24 @@ function normalizeSavedStyle(saved: Partial<ReaderStyle> | null | undefined): Re
     merged.spread = DEFAULT_READER_STYLE.spread
   }
   return merged
+}
+
+/**
+ * 浏览器里存过的划词交互数据（旧版本没有 hoverInk，更早叫 paragraphModifier）。
+ * 和主进程的 sanitizeInteraction 保持同一套回退：默认开，只有显式 false 才算关。
+ */
+function normalizeInteraction(input: unknown): InteractionSettings {
+  const raw = (input ?? {}) as Partial<InteractionSettings> & { paragraphModifier?: unknown }
+  const candidate = raw.sentenceModifier ?? raw.paragraphModifier
+  const sentenceModifier: InteractionSettings['sentenceModifier'] =
+    candidate === 'Shift' || candidate === 'Alt' || candidate === 'Control'
+      ? candidate
+      : DEFAULT_INTERACTION.sentenceModifier
+  return {
+    sentenceModifier,
+    paragraphSelection: raw.paragraphSelection !== false,
+    hoverInk: raw.hoverInk !== false
+  }
 }
 
 // ---------------------------------------------------------------- AI（假数据）
@@ -491,20 +509,21 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         if (bookId) state.books[bookId] = style
         writeJson(LS.style, state)
       },
-      getInteraction: async () => ({
-        ...DEFAULT_INTERACTION,
-        ...readJson<Partial<typeof DEFAULT_INTERACTION>>(LS.interaction, {})
-      }),
+      getInteraction: async () => normalizeInteraction(readJson<unknown>(LS.interaction, null)),
       saveInteraction: async (settings) => {
-        writeJson(LS.interaction, settings)
-        return settings
+        const clean = normalizeInteraction(settings)
+        writeJson(LS.interaction, clean)
+        return clean
       },
       // 存储里可能是任何历史版本（{motion} / {openMotion,closeMotion} / {bookMotion}），
-      // 统一交给 normalizeAppearance 迁移
+      // 统一交给 normalizeAppearance 迁移；缺 theme 的老数据继承当前全局排版主题
       getAppearance: async () =>
-        normalizeAppearance(readJson<unknown>(LS.appearance, DEFAULT_APPEARANCE)),
+        normalizeAppearance(
+          readJson<unknown>(LS.appearance, null),
+          styleState().global.theme
+        ),
       saveAppearance: async (settings) => {
-        const clean = normalizeAppearance(settings)
+        const clean = normalizeAppearance(settings, styleState().global.theme)
         writeJson(LS.appearance, clean)
         return clean
       },

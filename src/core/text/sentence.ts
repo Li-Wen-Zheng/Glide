@@ -77,10 +77,16 @@ function lastTerminatorBefore(text: string, index: number): number {
   return -1
 }
 
-/** 以 terminator 结尾的这句从哪里开始（返回起点下标） */
+/**
+ * 以 terminator 结尾的这句从哪里开始（返回起点下标）。
+ *
+ * 上一句末尾的收尾引号属于上一句，起点必须跳过它们：英文对话
+ * `"Are you sure?" "Yes, I'm sure."` 从第二句取句时，前导的 `"` 是上一句的
+ * 收尾符，不能带进本句（只吞收尾符，后面开新句的引号要保留）。
+ */
 function sentenceStartFor(text: string, terminator: number): number {
   for (let i = terminator - 1; i >= 0; i--) {
-    if (isSentenceEnd(text, i)) return i + 1
+    if (isSentenceEnd(text, i)) return closersEnd(text, i + 1)
   }
   return 0
 }
@@ -123,10 +129,10 @@ export function findSentenceAt(text: string, offset: number): SentenceSpan {
     start = sentenceStartFor(text, preferLeftEnd)
     end = closersEnd(text, preferLeftEnd + 1)
   } else {
-    // 向前找上一句的结束
+    // 向前找上一句的结束：起点要跳过上一句的收尾引号/括号，否则会带进前导 `"`
     for (let i = clamped - 1; i >= 0; i--) {
       if (isSentenceEnd(text, i)) {
-        start = i + 1
+        start = closersEnd(text, i + 1)
         break
       }
     }

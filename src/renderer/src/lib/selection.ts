@@ -431,6 +431,46 @@ export const SELECTION_INK_CLASS = 'ayreader-ink'
 /** 悬停取词的覆盖层：CSS 高亮不能过渡，淡入淡出只能自己画 */
 export const HOVER_INK_CLASS = 'ayreader-hover-ink'
 
+/** 一行合并后的矩形。普通对象，不是 DOMRect：这个函数是纯函数，Node 冒烟测试直接 import */
+export interface LineBox {
+  left: number
+  top: number
+  width: number
+  height: number
+  right: number
+  bottom: number
+  /** 在原始 getClientRects() 里的文本顺序（合并后取组内最靠前的那个） */
+  order: number
+}
+
+/** mergeLineRects 能接受的矩形：DOMRect 结构上满足它，纯测试用普通对象即可 */
+export type RectLike = Pick<LineBox, 'left' | 'top' | 'width' | 'height' | 'right' | 'bottom'> & {
+  /** 原始文本顺序；缺省按数组下标补 */
+  order?: number
+}
+
+/** 同行判定：top 差不超过这个容差（封顶 6px，不随行高无限放大） */
+const SAME_LINE_TOP_MIN = 2
+const SAME_LINE_TOP_MAX = 6
+/** 行内碎片的水平间距只允许 [-4, 8]：更宽是跨栏中缝/页边，负太多是跨行回扫 */
+const LINE_GAP_MIN = -4
+const LINE_GAP_MAX = 8
+
+/** 两个矩形在视觉上是不是同一行：容差固定，且跟着较矮的那个走 */
+function sameLineTop(a: RectLike, b: RectLike): boolean {
+  const tolerance = Math.min(
+    SAME_LINE_TOP_MAX,
+    Math.max(SAME_LINE_TOP_MIN, Math.min(a.height, b.height) * 0.2)
+  )
+  return Math.abs(a.top - b.top) <= tolerance
+}
+
+/** 水平方向是否挨得够近：只接同一栏里被行内元素切开的碎片，不跨栏/跨页 */
+function nearLineHorizontally(last: LineBox, next: RectLike): boolean {
+  const gap = next.left - last.right
+  return gap >= LINE_GAP_MIN && gap <= LINE_GAP_MAX
+}
+
 /**
  * 把 Range 的每一行合并成一个矩形。
  *
@@ -439,28 +479,45 @@ export const HOVER_INK_CLASS = 'ayreader-hover-ink'
  *
  * 但"同一 top"不等于"同一行"：双页/双栏排版里左右两栏同一高度的行 top 相同，
  * 只按 top 合并会把两条栏并成一条横跨中缝的宽条（用户截图 4 的"背景重复/条纹"）。
- * 所以合并再加一个水平距离条件——只接上同一栏里被行内元素切开的相邻碎片。
+ * 所以合并再加两个条件：
+ *   - 同行容差固定封顶（min(6, max(2, 较矮行高 × 0.2))）：91px 高的行内元素
+ *     不能把上下相邻的两行串成一条；
+ *   - 水平间距只允许 [-4, 8]：只接同一栏里被行内元素切开的碎片，跨栏的中缝
+ *     （几十 px）和跨行回扫（负得太多）一律断开。
+ *
+ * 返回带 order 的普通对象：paintHoverInk 按 order 的文本顺序算逐行延迟，
+ * 双栏排版里"视觉上的上一行"和"文本里的上一句"不是一回事。
  */
-function mergeLineRects(rects: DOMRect[]): DOMRect[] {
+export function mergeLineRects(rects: RectLike[]): LineBox[] {
   const sorted = rects
-    .filter((rect) => rect.width > 0.5 && rect.height > 0.5)
-    .sort((a, b) => a.top - b.top || a.left - b.left)
+    .map((rect, index) => ({ rect, order: rect.order ?? index }))
+    .filter(({ rect }) => rect.width > 0.5 && rect.height > 0.5)
+    .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left || a.order - b.order)
 
-  const lines: DOMRect[] = []
-  for (const rect of sorted) {
+  const lines: LineBox[] = []
+  for (const { rect, order } of sorted) {
     const last = lines[lines.length - 1]
-    // 同一行的判定放宽到半行高：超链接/斜体造成的 1px 上下抖动也算同一行
-    const sameRow = last && Math.abs(rect.top - last.top) < Math.max(2, last.height * 0.5)
-    // 行内碎片之间的空隙很小；跨栏的空隙是整条中缝/页边，宽度远大于一个字高
-    const nearEnough = last && rect.left - last.right <= Math.max(6, last.height * 0.8)
-    if (last && sameRow && nearEnough) {
-      const left = Math.min(last.left, rect.left)
-      const top = Math.min(last.top, rect.top)
+    if (last && sameLineTop(last, rect) && nearLineHorizontally(last, rect)) {
       const right = Math.max(last.right, rect.right)
       const bottom = Math.max(last.bottom, rect.bottom)
-      lines[lines.length - 1] = new DOMRect(left, top, right - left, bottom - top)
+      last.left = Math.min(last.left, rect.left)
+      last.top = Math.min(last.top, rect.top)
+      last.right = right
+      last.bottom = bottom
+      last.width = right - last.left
+      last.height = bottom - last.top
+      // 合并后的行保留组内最早出现的那一块的文本顺序（逐行延迟按它算）
+      last.order = Math.min(last.order, order)
     } else {
-      lines.push(new DOMRect(rect.left, rect.top, rect.width, rect.height))
+      lines.push({
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+        right: rect.right,
+        bottom: rect.bottom,
+        order
+      })
     }
   }
   return lines
@@ -528,15 +585,41 @@ export interface PaintHoverOptions {
    * 高亮就会从词的两端向外扩到整句——而不是整句直接糊上来。
    */
   origin?: Range | null
+  /**
+   * 旧层淡出时长，毫秒。缺省 130ms；传 0 表示旧层立刻撤掉（范围互换时用）。
+   * reduced-motion 下这个值被忽略：旧层直接移除，新层直接画成最终态。
+   */
+  fadeOldMs?: number
+  /**
+   * 把覆盖层插到"当前 live 的 word 层"前面：word 层（强色）在渐隐时仍盖在新层上面，
+   * 于是词先保持强色、再淡出，范围层在它下面长出来。没有 word 层时追加到 body 末尾。
+   * 坐标仍然相对 body，不换包含块，不影响分页与 CFI。
+   */
+  insertBehindWord?: boolean
 }
 
 /** 每行先亮起的延迟：一行一行推开，像笔扫过去 */
 const HOVER_LINE_DELAY = 12
+/** 逐行延迟最多算 10 步（120ms）：句尾再远也不等了 */
+const HOVER_LINE_DELAY_MAX_STEPS = 10
 const HOVER_IN_MS = 150
 const HOVER_OUT_MS = 130
+/** 松键回缩：每行向词/原点收拢的时长 */
+const HOVER_COLLAPSE_MS = 180
+
+/** 系统是否要求减少动效（书页 iframe 有自己的 matchMedia） */
+function prefersReducedMotion(doc: Document): boolean {
+  try {
+    const view = doc.defaultView
+    if (!view || typeof view.matchMedia !== 'function') return false
+    return view.matchMedia('(prefers-reduced-motion: reduce)').matches
+  } catch {
+    return false
+  }
+}
 
 /** 取一个 Range 每行的矩形（合并碎片），坐标转成文档坐标 */
-function lineBoxes(range: Range): Array<{ left: number; top: number; width: number; height: number }> {
+function lineBoxes(range: Range): LineBox[] {
   let rects: DOMRect[] = []
   try {
     rects = Array.from(range.getClientRects()) as DOMRect[]
@@ -546,11 +629,12 @@ function lineBoxes(range: Range): Array<{ left: number; top: number; width: numb
   const doc = range.startContainer.ownerDocument
   const scrollX = doc?.documentElement?.scrollLeft ?? 0
   const scrollY = doc?.documentElement?.scrollTop ?? 0
-  return mergeLineRects(rects).map((rect) => ({
-    left: rect.left + scrollX,
-    top: rect.top + scrollY,
-    width: rect.width,
-    height: rect.height
+  return mergeLineRects(rects).map((box) => ({
+    ...box,
+    left: box.left + scrollX,
+    top: box.top + scrollY,
+    right: box.right + scrollX,
+    bottom: box.bottom + scrollY
   }))
 }
 
@@ -582,12 +666,21 @@ function originBox(range: Range): { left: number; right: number; top: number; bo
   }
 }
 
-/** 正在淡出的旧层：留着让动画播完，播完自己删 */
-function retireLayers(doc: Document): void {
-  doc.querySelectorAll<HTMLElement>(`.${HOVER_INK_CLASS}[data-live]`).forEach((layer) => {
-    layer.removeAttribute('data-live')
+/**
+ * 把正在淡出的旧层标成"非 live"，让动画播完自己删。
+ * fadeOldMs 可覆盖默认 130ms；reduced-motion（或传 0）时旧层立即移除，不建动画。
+ */
+function retireLayers(doc: Document, fadeOldMs = HOVER_OUT_MS): void {
+  const live = Array.from(doc.querySelectorAll<HTMLElement>(`.${HOVER_INK_CLASS}[data-live]`))
+  if (!live.length) return
+  live.forEach((layer) => layer.removeAttribute('data-live'))
+  if (fadeOldMs <= 0 || prefersReducedMotion(doc)) {
+    live.forEach((layer) => layer.remove())
+    return
+  }
+  live.forEach((layer) => {
     const animation = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
-      duration: HOVER_OUT_MS,
+      duration: fadeOldMs,
       easing: 'cubic-bezier(0.4, 0, 1, 1)',
       fill: 'forwards'
     })
@@ -598,20 +691,78 @@ function retireLayers(doc: Document): void {
 }
 
 /**
+ * origin 的词落在哪一行：竖直方向是主判据（同一行的行高相同），
+ * 双栏排版里两栏同高时再用横向距离选对那一栏。
+ */
+function findOriginLineIndex(
+  boxes: LineBox[],
+  origin: { left: number; right: number; top: number; bottom: number }
+): number {
+  const centerX = (origin.left + origin.right) / 2
+  const centerY = (origin.top + origin.bottom) / 2
+  let best = 0
+  let bestScore = Number.POSITIVE_INFINITY
+  boxes.forEach((box, index) => {
+    const boxCenterY = box.top + box.height / 2
+    const dx = centerX < box.left ? box.left - centerX : centerX > box.right ? centerX - box.right : 0
+    // 竖直误差 ×4：保证"同一条线上的行"永远比"上下相邻的行"优先
+    const score = Math.abs(boxCenterY - centerY) * 4 + dx
+    if (score < bestScore) {
+      bestScore = score
+      best = index
+    }
+  })
+  return best
+}
+
+/** 当前 live 的"词"层（强色那一层）：insertBehindWord 要插在它前面 */
+function findLiveWordLayer(doc: Document): HTMLElement | null {
+  for (const layer of doc.querySelectorAll<HTMLElement>(`.${HOVER_INK_CLASS}[data-live]`)) {
+    // data-tone 是本轮新加的；兼容没有它的旧层，类名后缀也能认
+    if (
+      layer.getAttribute('data-tone') === 'word' ||
+      layer.classList.contains(`${HOVER_INK_CLASS}--word`)
+    ) {
+      return layer
+    }
+  }
+  return null
+}
+
+/**
  * 在书页里画一层悬停高亮，并让它淡入。
  *
  * 为什么不用 `::highlight()` 直接切换：Custom Highlight 的伪元素不支持 transition，
  * 换词时只能是硬切，鼠标在词与词之间移动会一闪一闪。这里改成书页内的一个
  * 零尺寸覆盖层（和选中墨迹同一套做法），不参与列布局，不影响分页与 CFI。
+ *
+ * 逐行延迟按 `order`（文本顺序）算，而不是按视觉上的行序：双栏排版里
+ * "视觉第 2 行"可能是正文第 8 行，按视觉顺序推开会在两栏之间来回跳。
+ * origin 行优先亮；origin 之前/之后的行各按文本距离递增，最远 10 步（120ms）。
+ *
+ * 返回这一层 DOM，便于调用方在需要时（例如范围互换）对同一层再做动画。
+ * reduced-motion 下不创建任何 WAAPI 动画：旧层立即移除，新层直接是最终态。
  */
-export function paintHoverInk(doc: Document, range: Range, options: PaintHoverOptions = {}): void {
+export function paintHoverInk(
+  doc: Document,
+  range: Range,
+  options: PaintHoverOptions = {}
+): HTMLElement | null {
   const boxes = lineBoxes(range)
-  if (!boxes.length) return
-  retireLayers(doc)
+  if (!boxes.length) return null
+  const tone = options.tone ?? 'word'
+  const reduced = prefersReducedMotion(doc)
+  // insertBehindWord：退休前先把 live 的 word 层抓在手里（退休后只是去掉 data-live，
+  // 淡出期间它还在 DOM 里，插到它前面就能让强色词层一直盖在新范围层上面）
+  const behindWordLayer = options.insertBehindWord ? findLiveWordLayer(doc) : null
+  // 先退休旧层：fadeOldMs 可调；reduced-motion 时连淡出尾巴都不要，直接全部撤掉
+  if (reduced) clearHoverInk(doc)
+  else retireLayers(doc, options.fadeOldMs)
 
   const origin = options.origin ? originBox(options.origin) : null
   const layer = doc.createElement('div')
-  layer.className = `${HOVER_INK_CLASS} ${HOVER_INK_CLASS}--${options.tone ?? 'word'}`
+  layer.className = `${HOVER_INK_CLASS} ${HOVER_INK_CLASS}--${tone}`
+  layer.setAttribute('data-tone', tone)
   layer.setAttribute('data-live', '')
   layer.setAttribute('aria-hidden', 'true')
   // 覆盖层里没有文字，把这次高亮的文本记下来：调试和冒烟测试都要能读出"到底选中了什么"
@@ -624,8 +775,12 @@ export function paintHoverInk(doc: Document, range: Range, options: PaintHoverOp
       .slice(0, 240)
   )
 
-  const originX = origin ? (origin.left + origin.right) / 2 : null
-  const originY = origin ? (origin.top + origin.bottom) / 2 : null
+  const originIndex = origin ? findOriginLineIndex(boxes, origin) : -1
+  // order → 文本顺序里的排名：逐行延迟用它和 origin 行做差
+  const ranked = [...boxes].sort((a, b) => a.order - b.order)
+  const rankOf = new Map<LineBox, number>()
+  ranked.forEach((box, index) => rankOf.set(box, index))
+  const originRank = originIndex >= 0 ? (rankOf.get(boxes[originIndex]) ?? originIndex) : 0
 
   boxes.forEach((box, index) => {
     const line = doc.createElement('span')
@@ -636,8 +791,11 @@ export function paintHoverInk(doc: Document, range: Range, options: PaintHoverOp
     line.style.height = `${box.height}px`
     layer.append(line)
 
+    // 减少动效：直接最终态（没有动画 → 默认 opacity 1 / 不裁切）
+    if (reduced) return
+
     // 没有原点：整行淡入，逐行错开一点点
-    if (!origin || originX === null || originY === null) {
+    if (!origin || originIndex < 0) {
       line.animate([{ opacity: 0 }, { opacity: 1 }], {
         duration: HOVER_IN_MS,
         delay: index * HOVER_LINE_DELAY,
@@ -647,33 +805,40 @@ export function paintHoverInk(doc: Document, range: Range, options: PaintHoverOp
       return
     }
 
-    // 有原点：从词的位置向两侧扩出去
-    const lineLeft = box.left
-    const lineRight = box.left + box.width
-    const onOriginLine = Math.abs(box.top + box.height / 2 - originY) < box.height * 0.6
+    // 有原点：按文本顺序相对 origin 行的方向展开
+    const rank = rankOf.get(box) ?? index
+    const delay =
+      Math.min(Math.abs(rank - originRank), HOVER_LINE_DELAY_MAX_STEPS) * HOVER_LINE_DELAY
 
-    let startLeft = 0
-    let startRight = 0
-    if (onOriginLine) {
+    let from: string
+    if (index === originIndex) {
       // 词这一行：左右各自留出"还没扩到"的宽度，起始状态正好就是那个词
-      startLeft = Math.max(0, Math.min(box.width, origin.left - lineLeft))
-      startRight = Math.max(0, Math.min(box.width - startLeft, lineRight - origin.right))
+      const lineLeft = box.left
+      const lineRight = box.left + box.width
+      const startLeft = Math.max(0, Math.min(box.width, origin.left - lineLeft))
+      const startRight = Math.max(0, Math.min(box.width - startLeft, lineRight - origin.right))
+      from = `inset(0 ${startRight.toFixed(1)}px 0 ${startLeft.toFixed(1)}px)`
+    } else if (rank < originRank) {
+      // origin 之前的行（文本顺序在前）：从右缘开始，向左展开
+      from = 'inset(0 0 0 100%)'
     } else {
-      // 别的行：从最靠近词的那个点先挤出一条细缝，再向两端推开
-      const x = Math.max(lineLeft + 6, Math.min(lineRight - 6, originX))
-      startLeft = x - lineLeft
-      startRight = lineRight - x
+      // origin 之后的行：从左缘开始，向右展开
+      from = 'inset(0 100% 0 0)'
     }
-    const from = `inset(0 ${startRight.toFixed(1)}px 0 ${startLeft.toFixed(1)}px)`
     line.animate([{ clipPath: from, opacity: 0.55 }, { clipPath: 'inset(0 0 0 0)', opacity: 1 }], {
       duration: HOVER_IN_MS + 70,
-      delay: index * HOVER_LINE_DELAY,
+      delay,
       easing: 'cubic-bezier(0.33, 0, 0.2, 1)',
       fill: 'both'
     })
   })
 
-  doc.body.append(layer)
+  // insertBehindWord：插到渐隐中的 word 层前面，强色词层盖在新范围层上面；
+  // 没有 word 层（或被 reduced-motion 清掉）时追加到末尾
+  const behindParent = behindWordLayer?.parentNode
+  if (behindParent && behindWordLayer) behindParent.insertBefore(layer, behindWordLayer)
+  else doc.body.append(layer)
+  return layer
 }
 
 /** 淡出悬停高亮（换词、移出书页、按住修饰键切换单位时调用） */
@@ -694,4 +859,192 @@ export function clearHoverInk(doc: Document | null): void {
   } catch {
     // 文档已销毁时忽略
   }
+}
+
+// ---------------------------------------------------------------- 松键回缩
+
+/** 收拢目标：一个 Range（通常是词），或一个文档坐标点 */
+export interface CollapseHoverOptions {
+  /**
+   * 收拢到的目标（通常是当前这个词的 Range）。anchor 是单词 Range 时，
+   * origin 行优先向 anchor 的单词矩形收；`to` 在缺 anchor 时兼作目标。
+   */
+  to?: Range | null
+  /**
+   * 旧层的原点：上一次展开的那个词 Range（它的单词矩形决定 origin 行）
+   * 或文档坐标点（决定细缝的 x）。松键后指针没动时和 `to` 是同一个词。
+   */
+  anchor?: Range | { x: number; y: number } | null
+}
+
+/**
+ * 判断是不是 Range。不能用 instanceof：书页 iframe 和主窗口是两个 realm，
+ * iframe 里 createRange() 出来的对象 instanceof 主窗口的 Range 是 false。
+ */
+function isRangeLike(value: unknown): value is Range {
+  if (!value || typeof value !== 'object') return false
+  const candidate = value as Partial<Range>
+  return typeof candidate.getClientRects === 'function' && 'startContainer' in candidate
+}
+
+/** 一组行盒子的并集（文档坐标） */
+function unionBox(boxes: LineBox[]): { left: number; right: number; top: number; bottom: number } {
+  return boxes.reduce(
+    (acc, box) => ({
+      left: Math.min(acc.left, box.left),
+      right: Math.max(acc.right, box.right),
+      top: Math.min(acc.top, box.top),
+      bottom: Math.max(acc.bottom, box.bottom)
+    }),
+    {
+      left: Number.POSITIVE_INFINITY,
+      right: Number.NEGATIVE_INFINITY,
+      top: Number.POSITIVE_INFINITY,
+      bottom: Number.NEGATIVE_INFINITY
+    }
+  )
+}
+
+/** 把 Range / 点统一成文档坐标矩形（点退化成零宽矩形） */
+function anchorBoxOf(
+  anchor: Range | { x: number; y: number } | null | undefined
+): { left: number; right: number; top: number; bottom: number } | null {
+  if (!anchor) return null
+  if (isRangeLike(anchor)) {
+    const boxes = lineBoxes(anchor)
+    return boxes.length ? unionBox(boxes) : null
+  }
+  const point = anchor as { x?: number; y?: number }
+  if (typeof point.x === 'number' && typeof point.y === 'number') {
+    return { left: point.x, right: point.x, top: point.y, bottom: point.y }
+  }
+  return null
+}
+
+/** 覆盖层每行 span 的盒子：画的时候把文档坐标写进了 inline style，读回来即可 */
+function lineBoxFromElement(line: HTMLElement): LineBox {
+  const left = Number.parseFloat(line.style.left) || 0
+  const top = Number.parseFloat(line.style.top) || 0
+  const width = Number.parseFloat(line.style.width) || 0
+  const height = Number.parseFloat(line.style.height) || 0
+  return { left, top, width, height, right: left + width, bottom: top + height, order: 0 }
+}
+
+/** origin 落在哪一行：按竖直中心取最近，双栏同高时再用横向距离区分 */
+function nearestLineIndex(boxes: LineBox[], x: number, y: number): number {
+  let best = 0
+  let bestScore = Number.POSITIVE_INFINITY
+  boxes.forEach((box, index) => {
+    const centerY = box.top + box.height / 2
+    const dx = x < box.left ? box.left - x : x > box.right ? x - box.right : 0
+    const score = Math.abs(centerY - y) * 4 + dx
+    if (score < bestScore) {
+      bestScore = score
+      best = index
+    }
+  })
+  return best
+}
+
+/** origin 行：左右各缩到目标矩形覆盖的范围内 */
+function targetInset(box: LineBox, target: { left: number; right: number }): string {
+  const left = Math.max(0, Math.min(box.width, target.left - box.left))
+  const right = Math.max(0, Math.min(box.width - left, box.right - target.right))
+  return `inset(0 ${right.toFixed(1)}px 0 ${left.toFixed(1)}px)`
+}
+
+/** 其余行：横向收到 origin x 附近的一条零宽竖缝，看起来像被词吸回去 */
+function slitInset(box: LineBox, originX: number): string {
+  const x =
+    box.width <= 4
+      ? box.left + box.width / 2
+      : Math.max(box.left + 2, Math.min(box.right - 2, originX))
+  const left = Math.max(0, Math.min(box.width, x - box.left))
+  return `inset(0 ${(box.width - left).toFixed(1)}px 0 ${left.toFixed(1)}px)`
+}
+
+/**
+ * 让正在显示的悬停范围层按行收拢：origin 行向目标词矩形收，其余行向 origin x
+ * 附近的一条细缝收，约 180ms 后整层移除（松键从整句缩回单词时用）。
+ *
+ * 收拢的是**已经画在书页里的 live 层**，不会自己新画一层；调用方随后照常
+ * `paintHoverInk` 画新的单词层即可，两者动画互不阻塞。
+ * reduced-motion 下没有回缩动画：立即整层移除。
+ */
+export function collapseHoverInk(doc: Document | null, options: CollapseHoverOptions = {}): void {
+  if (!doc) return
+  let layers: HTMLElement[] = []
+  try {
+    layers = Array.from(doc.querySelectorAll<HTMLElement>(`.${HOVER_INK_CLASS}[data-live]`))
+  } catch {
+    return
+  }
+  if (!layers.length) return
+  // 先摘掉 data-live：收拢过程中的层不再是"当前层"，再 paint 也不会被重复退休
+  layers.forEach((layer) => layer.removeAttribute('data-live'))
+
+  if (prefersReducedMotion(doc)) {
+    // 连之前可能在淡出的旧层一起清掉：reduced-motion 下不留任何动画尾巴
+    clearHoverInk(doc)
+    return
+  }
+
+  const toBoxes = options.to ? lineBoxes(options.to) : []
+  const toBox = toBoxes.length ? unionBox(toBoxes) : null
+  const anchor = anchorBoxOf(options.anchor)
+  // origin 行的目标优先用 anchor 的单词矩形；没有 anchor 时退回 to（当前词）
+  const targetBox = anchor && isRangeLike(options.anchor) ? anchor : (toBox ?? anchor)
+  // 既没有目标也没有原点：按普通淡出收尾，保证不残留
+  if (!targetBox) {
+    layers.forEach((layer) => {
+      const animation = layer.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: HOVER_COLLAPSE_MS,
+        easing: 'cubic-bezier(0.4, 0, 1, 1)',
+        fill: 'forwards'
+      })
+      animation.finished
+        .then(() => layer.remove())
+        .catch(() => layer.remove())
+    })
+    return
+  }
+
+  // origin 行/细缝位置也优先用 anchor：松键时指针未必动过，它才代表"从哪长出来的"
+  const origin = anchor ?? targetBox
+  const originX = (origin.left + origin.right) / 2
+  const originY = (origin.top + origin.bottom) / 2
+
+  const pending: Promise<unknown>[] = []
+  layers.forEach((layer) => {
+    const lines = Array.from(layer.querySelectorAll<HTMLElement>(`.${HOVER_INK_CLASS}__line`))
+    const boxes = lines.map(lineBoxFromElement)
+    const originIndex = boxes.length ? nearestLineIndex(boxes, originX, originY) : -1
+    const view = doc.defaultView
+    lines.forEach((line, index) => {
+      const box = boxes[index]
+      const final =
+        index === originIndex ? targetInset(box, targetBox) : slitInset(box, originX)
+      try {
+        const current = view?.getComputedStyle(line).clipPath
+        const from = current && current !== 'none' ? current : 'inset(0 0 0 0)'
+        const animation = line.animate([{ clipPath: from }, { clipPath: final }], {
+          duration: HOVER_COLLAPSE_MS,
+          easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+          fill: 'forwards'
+        })
+        pending.push(animation.finished.catch(() => undefined))
+      } catch {
+        // 老内核 / 文档已销毁：跳过动画，下面统一移除
+      }
+    })
+  })
+
+  const remove = (): void => {
+    layers.forEach((layer) => layer.remove())
+  }
+  if (!pending.length) {
+    remove()
+    return
+  }
+  Promise.all(pending).then(remove, remove)
 }

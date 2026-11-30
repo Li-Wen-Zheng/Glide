@@ -267,6 +267,87 @@
   text-align: center;
 }
 
+/* ---------------- 主题三档 ----------------
+ * 全局主题按钮（白纸 / 米黄 / 夜间），带一枚纸色圆点。
+ * 它不带 .btn 类，所以这里把 .settings-modifiers .btn 的观感整套复刻一遍：
+ * 纸面渐变、描边、投影、hover 上浮都一致，放在同一行才不会像另一套控件。
+ * 选中态用 .is-active（与排版面板里的 .theme-option 同名约定）。
+ * 三档色块写死纸色本身，不跟当前主题走——色块就是让你认纸色的。 */
+.settings-theme-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--paper-raised) 0%, var(--paper) 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 7px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-inset), var(--shadow-xs);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 200ms var(--ease-out),
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-theme-option:hover {
+  transform: translateY(-1px);
+  border-color: var(--gold-deep);
+  box-shadow:
+    var(--shadow-inset),
+    0 4px 12px -6px rgba(71, 51, 28, 0.32);
+}
+
+.settings-theme-option:active {
+  transform: translateY(0) scale(0.985);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-theme-option.is-active {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  border-color: rgba(169, 79, 43, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(169, 79, 43, 0.06);
+}
+
+.settings-theme-option__swatch {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(32, 36, 46, 0.16);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.settings-theme-option__swatch--light,
+.settings-theme-option__swatch[data-theme-swatch='light'] {
+  background: #fbf7ef;
+}
+
+.settings-theme-option__swatch--sepia,
+.settings-theme-option__swatch[data-theme-swatch='sepia'] {
+  background: #f3e7d1;
+}
+
+.settings-theme-option__swatch--dark,
+.settings-theme-option__swatch[data-theme-swatch='dark'] {
+  background: #14161b;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* 划词交互里的开关组（含 [data-setting='hoverInk']）与主题按钮共用
+   .settings-modifiers 容器，但没有专属样式：开/关仍用 .btn，主题仍用
+   .settings-theme-option，两组互不串味。 */
+
 /* ---------------- 开合动画列表 ---------------- */
 .motion-list {
   display: flex;
@@ -762,8 +843,10 @@
   }
 }
 
-/* ---------------- 夜间 ---------------- */
-.reader[data-theme='dark'] .modal--settings {
+/* ---------------- 夜间 ----------------
+   主题挂在根节点上（三档全局主题），不再是「阅读器里的设置」；
+   从书库打开设置时 root[data-theme='dark'] 一样命中，弹窗不会突然亮一张白纸。 */
+:root[data-theme='dark'] .modal--settings {
   --settings-rail-bg: #171a20;
   --settings-item-active: #242730;
   --settings-card-bg: #23262e;
@@ -772,120 +855,155 @@
   --settings-chip-bg: #2b2f37;
 }
 
-.reader[data-theme='dark'] .settings-nav {
+/* 主题三档的夜间态：与 .modal .btn 同一套深墨底 + 琥珀选中；
+   三枚纸色圆点保持原色——色块就是让人认纸色的，不能跟着暗掉 */
+:root[data-theme='dark'] .settings-theme-option {
+  color: #d9d2c4;
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .settings-theme-option:hover {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .settings-theme-option.is-active {
+  color: #e0a06f;
+  background: #3a2a22;
+  border-color: rgba(224, 160, 111, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(224, 160, 111, 0.2);
+}
+
+:root[data-theme='dark'] .settings-theme-option__swatch {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme='dark'] .settings-nav {
   border-color: #2b2f37;
 }
 
-.reader[data-theme='dark'] .settings-nav__item {
+:root[data-theme='dark'] .settings-nav__item {
   color: #aaa295;
 }
 
-.reader[data-theme='dark'] .settings-nav__item:hover {
+:root[data-theme='dark'] .settings-nav__item:hover {
   color: #e3dccf;
   background: #23262e;
 }
 
-.reader[data-theme='dark'] .settings-nav__item.is-active {
+:root[data-theme='dark'] .settings-nav__item.is-active {
   color: #e3dccf;
 }
 
-.reader[data-theme='dark'] .settings-nav__item.is-active svg {
+:root[data-theme='dark'] .settings-nav__item.is-active svg {
   color: #e0b56d;
 }
 
-.reader[data-theme='dark'] .settings-nav__hint {
+:root[data-theme='dark'] .settings-nav__hint {
   color: #7f786c;
 }
 
-.reader[data-theme='dark'] .settings-nav__dot {
+:root[data-theme='dark'] .settings-nav__dot {
   box-shadow: 0 0 0 2px var(--settings-item-active);
 }
 
-.reader[data-theme='dark'] .settings-subnav {
+:root[data-theme='dark'] .settings-subnav {
   border-color: #2b2f37;
 }
 
-.reader[data-theme='dark'] .settings-subnav__item {
+:root[data-theme='dark'] .settings-subnav__item {
   color: #8c857a;
 }
 
-.reader[data-theme='dark'] .settings-subnav__item:hover {
+:root[data-theme='dark'] .settings-subnav__item:hover {
   color: #e3dccf;
   background: #23262e;
 }
 
-.reader[data-theme='dark'] .settings-subnav__item.is-active {
+:root[data-theme='dark'] .settings-subnav__item.is-active {
   color: #e0b56f;
 }
 
-.reader[data-theme='dark'] .settings-hint {
+:root[data-theme='dark'] .settings-hint {
   color: #8c857a;
 }
 
-.reader[data-theme='dark'] .settings-section__action {
+:root[data-theme='dark'] .settings-section__action {
   color: #e0a06f;
 }
 
-.reader[data-theme='dark'] .settings-section__action:hover {
+:root[data-theme='dark'] .settings-section__action:hover {
   background: #3a2a22;
 }
 
-.reader[data-theme='dark'] .motion-card__name {
+:root[data-theme='dark'] .motion-card__name {
   color: #e3dccf;
 }
 
-.reader[data-theme='dark'] .motion-card__tagline {
+:root[data-theme='dark'] .motion-card__tagline {
   color: #d9d2c4;
 }
 
-.reader[data-theme='dark'] .motion-card__desc,
-.reader[data-theme='dark'] .motion-card__hint {
+:root[data-theme='dark'] .motion-card__desc,
+:root[data-theme='dark'] .motion-card__hint {
   color: #8c857a;
 }
 
-.reader[data-theme='dark'] .motion-card__badge {
+:root[data-theme='dark'] .motion-card__badge {
   background: #3a2a22;
   color: #e0a06f;
 }
 
-.reader[data-theme='dark'] .motion-card__duration {
+:root[data-theme='dark'] .motion-card__duration {
   color: #7f786c;
 }
 
-.reader[data-theme='dark'] .motion-card:hover {
+:root[data-theme='dark'] .motion-card:hover {
   border-color: #3b414e;
 }
 
-.reader[data-theme='dark'] .motion-card.is-selected {
+:root[data-theme='dark'] .motion-card.is-selected {
   border-color: #e0b56d;
   box-shadow:
     inset 0 0 0 1px #e0b56d,
     0 12px 26px -20px rgba(224, 181, 109, 0.3);
 }
 
-.reader[data-theme='dark'] .motion-preview__cue {
+:root[data-theme='dark'] .motion-preview__cue {
   background: rgba(35, 38, 46, 0.9);
   border-color: #3b414e;
   color: #b0a99c;
 }
 
-.reader[data-theme='dark'] .settings-meta {
+:root[data-theme='dark'] .settings-meta {
   border-color: #2b2f37;
   color: #7f786c;
 }
 
-.reader[data-theme='dark'] .settings-meta code {
+:root[data-theme='dark'] .settings-meta code {
   background: #242730;
   color: #d9d2c4;
 }
 
-.reader[data-theme='dark'] .settings-unsaved {
+:root[data-theme='dark'] .settings-unsaved {
   border-color: #4a3629;
   background: linear-gradient(180deg, #2c2620, #26211c);
   color: #e0c9b3;
 }
 
-.reader[data-theme='dark'] .settings-scroll::-webkit-scrollbar-thumb {
+/* 备份预览里嵌了一小条未保存提示，它的暖白描边要跟着夜间压深 */
+:root[data-theme='dark'] .backup-preview .settings-unsaved {
+  border-color: #4a3629;
+}
+
+:root[data-theme='dark'] .settings-scroll::-webkit-scrollbar-thumb {
   background: #3b414e;
   border: 3px solid transparent;
   background-clip: padding-box;

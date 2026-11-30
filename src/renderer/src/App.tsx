@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Book, BookMotion, ReaderTheme } from '@core/types'
+import type { Book, BookMotion } from '@core/types'
 import Library, { primeBooksCache } from './pages/Library'
 import Reader from './pages/Reader'
 import Splash from './components/Splash'
 import BookOpening from './components/BookOpening'
 import BookClosing from './components/BookClosing'
 import type { BookOpenOrigin } from './components/BookOpening'
-import { getAppearanceSnapshot } from './lib/appearance'
+import { getAppearanceSnapshot, useAppearance } from './lib/appearance'
 import { getBookMotionSpec } from './lib/book-motion'
 
 type Route =
@@ -16,7 +16,6 @@ type Route =
 interface OpeningState {
   book: Book
   origin: BookOpenOrigin
-  targetTheme?: ReaderTheme
   motion: BookMotion
   sessionKey: number
 }
@@ -25,7 +24,6 @@ interface ClosingState {
   bookId: string
   book?: Book
   coverSrc?: string | null
-  theme?: ReaderTheme
   motion: BookMotion
 }
 
@@ -55,11 +53,10 @@ export default function App(): React.JSX.Element {
   })
   const [splashLeaving, setSplashLeaving] = useState(false)
   /**
-   * 阅读器当前主题。
-   * 标题条选「同纸色」时不画底色，右上角 − □ × 直接落在当前页面上；
-   * 夜间阅读是深色纸，得把符号换成浅色（见下面的 titlebarSymbolDark）。
+   * 全局外观（主题 / 开合样式）的唯一真源。
+   * 标题条符号色、开书目标纸色、合书起始纸色都读它，不再由 Reader 在底下上报。
    */
-  const [readerTheme, setReaderTheme] = useState<ReaderTheme>('light')
+  const appearance = useAppearance()
   const [opening, setOpening] = useState<OpeningState | null>(null)
   const [closing, setClosing] = useState<ClosingState | null>(null)
   const [closingReader, setClosingReader] = useState<ClosingReaderState | null>(null)
@@ -118,7 +115,7 @@ export default function App(): React.JSX.Element {
    *   的 readerCoverMs 决定，BookClosing 通过 onCovered 通知，不再写死 95ms
    */
   const closeReader = useCallback(
-    (bookId: string, theme?: ReaderTheme) => {
+    (bookId: string) => {
       clearTimers()
       const currentRoute = routeRef.current
       const sessionKey =
@@ -145,7 +142,6 @@ export default function App(): React.JSX.Element {
           bookId,
           book: cached?.book,
           coverSrc: cached?.coverSrc,
-          theme,
           motion
         })
         setClosingReader({
@@ -205,17 +201,13 @@ export default function App(): React.JSX.Element {
     }, 300)
   }, [])
 
-  const onOpeningTheme = useCallback((theme: ReaderTheme) => {
-    setReaderTheme(theme)
-    setOpening((prev) => (prev && prev.targetTheme !== theme ? { ...prev, targetTheme: theme } : prev))
-  }, [])
-
   /**
-   * 当前页面是不是深色纸面（夜间阅读）。
+   * 全局主题是不是深色。
    * 标题条不画底色，纸面直接铺到窗口顶端，所以顶部那三个原生按钮
    * 是落在当前页面的纸上：夜间纸是深色，符号得换成米白。
+   * 书库和阅读器共用同一份主题，不能再按路由判断。
    */
-  const nightChrome = route.name === 'reader' && readerTheme === 'dark'
+  const nightChrome = appearance.theme === 'dark'
 
   useEffect(() => {
     void window.api.app.setTitleBarTone(nightChrome ? 'dark' : 'light').catch(() => {
@@ -266,9 +258,7 @@ export default function App(): React.JSX.Element {
             }
           : null
 
-  const appClass = `app${showSplash ? (splashLeaving ? ' app--splash-revealing' : ' app--splashing') : ''}${
-    nightChrome ? ' app--night' : ''
-  }`
+  const appClass = `app${showSplash ? (splashLeaving ? ' app--splash-revealing' : ' app--splashing') : ''}`
   const readerLeaving = activeReader?.mode === 'leaving'
   // 合书期间 Reader 是否自己做 95ms 微缩淡出：paper 保持现状，新样式等 onCovered 卸载
   const readerFadeOnBack = readerLeaving ? (closingReader?.fadeReaderOnBack ?? true) : true
@@ -303,9 +293,8 @@ export default function App(): React.JSX.Element {
             entering={readerEntering}
             leaving={readerLeaving}
             fadeOnBack={readerFadeOnBack}
-            onBack={(theme) => closeReader(activeReader.bookId, theme)}
+            onBack={() => closeReader(activeReader.bookId)}
             onReady={onReaderReady}
-            onTheme={onOpeningTheme}
           />
         </div>
       )}
@@ -316,7 +305,7 @@ export default function App(): React.JSX.Element {
           origin={opening.origin}
           motion={opening.motion}
           ready={readerReady}
-          targetTheme={opening.targetTheme}
+          targetTheme={appearance.theme}
           onCovered={() => openBookCovered(opening.book.id)}
           onRevealing={onOpeningRevealing}
           onDone={() => setOpening(null)}
@@ -328,7 +317,7 @@ export default function App(): React.JSX.Element {
           bookId={closing.bookId}
           cachedBook={closing.book}
           cachedCoverSrc={closing.coverSrc}
-          fromTheme={closing.theme}
+          fromTheme={appearance.theme}
           motion={closing.motion}
           onCovered={() => setClosingReader(null)}
           onDone={() => setClosing(null)}

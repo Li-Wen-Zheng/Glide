@@ -16,9 +16,9 @@ import type {
 import {
   AI_FONT_SIZE_MAX,
   AI_FONT_SIZE_MIN,
-  DEFAULT_APPEARANCE,
   DEFAULT_INTERACTION,
   DEFAULT_READER_STYLE,
+  isReaderTheme,
   normalizeAppearance
 } from '@core/types'
 import * as booksRepo from '../db/repositories/books'
@@ -56,7 +56,9 @@ function sanitizeInteraction(input: unknown): InteractionSettings {
     : DEFAULT_INTERACTION.sentenceModifier
   // 老数据没有 paragraphSelection：默认开（只有显式 false 才算关）
   const paragraphSelection = raw.paragraphSelection !== false
-  return { sentenceModifier: modifier, paragraphSelection }
+  // 悬停单词是否画底色：老数据没有这个字段时默认开（只有显式 false 才算关）
+  const hoverInk = raw.hoverInk !== false
+  return { sentenceModifier: modifier, paragraphSelection, hoverInk }
 }
 
 /** 只接受合理范围内的字号/行高/段距，防止坏数据把界面搞崩 */
@@ -107,6 +109,33 @@ function readGlobalStyle(): ReaderStyle {
   } catch {
     return DEFAULT_READER_STYLE
   }
+}
+
+/**
+ * 全局外观 = 开合样式 + 全局主题。
+ *
+ * 主题以前存在全局排版里（ReaderStyle.theme），这一轮才提升成全局字段：
+ * 老数据没有 theme 时用全局排版的主题兜底，并把迁移结果回写一次，
+ * 之后读到的就是完整数据，不用每次都再算。
+ */
+function readAppearance(): AppearanceSettings {
+  const legacyTheme = readGlobalStyle().theme
+  const raw = settingsRepo.readSetting(APPEARANCE_KEY)
+  let parsed: unknown = null
+  if (raw) {
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      // 坏 JSON 当作没有记录，下面按默认值 + legacy 主题重建
+      parsed = null
+    }
+  }
+  const clean = normalizeAppearance(parsed, legacyTheme)
+  const storedTheme = (parsed as { theme?: unknown } | null)?.theme
+  if (!raw || !isReaderTheme(storedTheme)) {
+    settingsRepo.writeSetting(APPEARANCE_KEY, JSON.stringify(clean))
+  }
+  return clean
 }
 
 export function registerIpc(): void {
@@ -218,18 +247,11 @@ export function registerIpc(): void {
     return clean
   })
 
-  ipcMain.handle('settings:get-appearance', () => {
-    const raw = settingsRepo.readSetting(APPEARANCE_KEY)
-    if (!raw) return DEFAULT_APPEARANCE
-    try {
-      return normalizeAppearance(JSON.parse(raw))
-    } catch {
-      return DEFAULT_APPEARANCE
-    }
-  })
+  ipcMain.handle('settings:get-appearance', () => readAppearance())
 
   ipcMain.handle('settings:save-appearance', (_e, input: AppearanceSettings) => {
-    const clean = normalizeAppearance(input)
+    // 旧界面可能只传 { motion }：缺 theme 时继承当前全局排版主题，不要硬切成 light
+    const clean = normalizeAppearance(input, readGlobalStyle().theme)
     settingsRepo.writeSetting(APPEARANCE_KEY, JSON.stringify(clean))
     return clean
   })
