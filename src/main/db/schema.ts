@@ -6,7 +6,7 @@
  * 否则老用户的库不会被更新（他们的 user_version 已经越过了那一版）。
  */
 
-export const SCHEMA_VERSION = 5
+export const SCHEMA_VERSION = 6
 
 /** v1：书、进度、设置 */
 const V1 = `
@@ -132,10 +132,37 @@ DROP TABLE IF EXISTS vocab_reviews;
 DROP TABLE IF EXISTS vocab_words;
 `
 
+/**
+ * v6：高亮 / 笔记。
+ *
+ * 锚点按 W3C Web Annotation 的思路存：CFI 定位 + quote 校验 + 前后文；
+ * 重排后 CFI 若漂了，用章内模糊搜索找回并把新 CFI 回写这一行。
+ */
+const V6 = `
+CREATE TABLE IF NOT EXISTS highlights (
+  id            TEXT PRIMARY KEY,
+  book_id       TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  kind          TEXT NOT NULL DEFAULT 'highlight',
+  color         TEXT NOT NULL DEFAULT 'amber',
+  cfi_start     TEXT NOT NULL,
+  cfi_end       TEXT NOT NULL,
+  quote         TEXT NOT NULL,
+  prefix        TEXT NOT NULL DEFAULT '',
+  suffix        TEXT NOT NULL DEFAULT '',
+  note          TEXT NOT NULL DEFAULT '',
+  chapter_index INTEGER NOT NULL DEFAULT 0,
+  chapter_label TEXT NOT NULL DEFAULT '',
+  created_at    INTEGER NOT NULL,
+  updated_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_highlights_book ON highlights(book_id, chapter_index, created_at);
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
   { version: 3, sql: V3 },
   { version: 4, sql: V4 },
-  { version: 5, sql: V5 }
+  { version: 5, sql: V5 },
+  { version: 6, sql: V6 }
 ]

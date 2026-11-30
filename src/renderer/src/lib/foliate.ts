@@ -53,6 +53,8 @@ export interface FoliateViewElement extends HTMLElement {
   prev(): Promise<void>
   /** 把某个 section 内的 Range 转成 EPUB CFI，用于精确回跳 */
   getCFI(index: number, range?: Range): string
+  /** CFI → { section 下标, anchor(doc) → Range/Element }；解析失败由调用方兜底 */
+  resolveCFI(cfi: string): { index: number; anchor: (doc: Document) => unknown } | null
   book: FoliateBook
   renderer: FoliateRenderer
 }

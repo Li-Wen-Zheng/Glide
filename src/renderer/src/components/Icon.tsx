@@ -26,6 +26,10 @@ export type IconName =
   | 'plus'
   | 'info'
   | 'alert'
+  | 'highlight'
+  | 'note'
+  | 'pause'
+  | 'stop'
 
 const PATHS: Record<IconName, React.JSX.Element> = {
   book: (
@@ -154,7 +158,34 @@ const PATHS: Record<IconName, React.JSX.Element> = {
       <path d="M12 9.6v4.8" />
       <path d="M12 17.4h.01" />
     </>
-  )
+  ),
+  /** 荧光笔：笔身 + 笔尖 + 一道下划线 */
+  highlight: (
+    <>
+      <path d="m14.4 4.4 5.2 5.2-7.6 7.6-5.2-5.2z" />
+      <path d="m9 13.2 1.8 1.8" />
+      <path d="M4.2 20.2h15.6" />
+      <path d="m6.8 12 5.2 5.2" />
+    </>
+  ),
+  /** 便签：折角 + 两行字 */
+  note: (
+    <>
+      <path d="M5 3.8h9.2L19 8.6v11.6H5z" />
+      <path d="M14.2 4v4.6H19" />
+      <path d="M8.2 12.6h7.4" />
+      <path d="M8.2 15.8h5" />
+    </>
+  ),
+  /** 暂停：两根竖条 */
+  pause: (
+    <>
+      <path d="M8.2 6.2v11.6" />
+      <path d="M15.8 6.2v11.6" />
+    </>
+  ),
+  /** 停止：圆角方块 */
+  stop: <rect x="6.6" y="6.6" width="10.8" height="10.8" rx="1.8" />
 }
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

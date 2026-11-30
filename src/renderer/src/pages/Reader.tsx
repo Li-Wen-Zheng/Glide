@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import type {
+  Highlight,
+  HighlightPatch,
   InteractionSettings,
   PageTurnMode,
   ReaderFont,
   ReaderSpreadMode,
   ReaderStyle,
   ReaderTheme,
-  SelectionUnit
+  SelectionUnit,
+  TtsEngine
 } from '@core/types'
 import { buildReaderCss } from '@core/epub/style'
 import { LATIN_FONT_OPTIONS, latinFontFaceCss } from '../lib/reader-fonts'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateRenderer, FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
+import {
+  applyStoredHighlights,
+  captureAnchorText,
+  cfiPointsFromRange,
+  clearStoredHighlights
+} from '../lib/highlights'
 import {
   BLOCK_SELECTOR,
   clearAllHighlights,
@@ -48,12 +57,22 @@ import { PageTurnPlayer, captureStage, holdPageButtonsHidden, prefersReducedMoti
 import type { TurnSnapshot } from '../lib/page-turn'
 import AiPanel from '../components/AiPanel'
 import SearchPanel from '../components/SearchPanel'
+import NotesPanel from '../components/NotesPanel'
 import type { AiWordHit } from '../components/AiPanel'
 import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
 import type { SettingsTab } from '../components/SettingsDialog'
 import Toast from '../components/Toast'
 import type { ToastKind, ToastState } from '../components/Toast'
+import { TtsBar } from '../components/TtsBar'
+import {
+  alignTtsWords,
+  clearTtsHighlight,
+  collectTtsTokens,
+  indexAtTime,
+  setTtsHighlight
+} from '../lib/tts-highlight'
+import type { TtsWordSpan } from '../lib/tts-highlight'
 import { Icon } from '../components/Icon'
 import { BrandMark } from '../components/Brand'
 import '../styles/reader.css'
@@ -105,6 +124,16 @@ interface MenuState {
   cfi: string | null
   before: string
   after: string
+  /** 高亮 / 笔记要用的精确锚点（起点 / 终点 point CFI + quote + 前后文） */
+  anchor: {
+    cfiStart: string
+    cfiEnd: string
+    quote: string
+    prefix: string
+    suffix: string
+    chapterIndex: number
+    chapterLabel: string
+  } | null
 }
 
 /** 一次划词解析的结果，同时带着用于高亮的 Range */
@@ -115,6 +144,22 @@ interface ResolvedSelection {
   sentence: string
   range: Range
   block: HTMLElement
+}
+
+/** 朗读播放状态（TtsBar 只认这三态；空闲时整个 bar 不挂载） */
+interface TtsPlaybackState {
+  phase: 'synth' | 'playing' | 'paused'
+  /** 当前词下标；-1 = 还没到第一个词 / 没有逐词时间轴 */
+  wordIndex: number
+  /** 词边界条数；0 = 整句档（Azure 或对齐失败） */
+  wordCount: number
+  engine: TtsEngine | null
+}
+
+/** 这次朗读对应的书页 Range：用于把词边界对齐回活文档并画 Custom Highlight */
+interface TtsSourceRange {
+  doc: Document
+  range: Range
 }
 
 /** 光标下最后停过的那个词：按住/松开修饰键时从这里重新展开 */
@@ -323,6 +368,15 @@ export default function Reader({
   const [showSearch, setShowSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
+  // ---- 高亮 / 笔记 ----
+  const [showNotes, setShowNotes] = useState(false)
+  const [highlights, setHighlights] = useState<Highlight[]>([])
+  /** 新建笔记后要直接进入编辑态的那一条 */
+  const [notesFocusId, setNotesFocusId] = useState<string | null>(null)
+  /** 当前章节在 spine 里的下标（高亮只画当前章） */
+  const [locationIndex, setLocationIndex] = useState(0)
+  /** +1 时重画一次高亮（换章 / 文档重载 / 新建后） */
+  const [highlightTick, setHighlightTick] = useState(0)
   /** 打开设置弹窗时停在哪个分类：加词缺授权码时直接落到「词典配置」 */
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('model')
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
@@ -335,6 +389,10 @@ export default function Reader({
   /** 排版写库的节流计时器，以及"还没写下去的那一份"（卸载时要补写） */
   const styleSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingStyleRef = useRef<{ style: ReaderStyle; bookId: string } | null>(null)
+  /** 当前章节标题：划词/高亮建锚点时用（relocate 里更新，避免闭包读到旧 chapter state） */
+  const chapterLabelRef = useRef('')
+  /** 让"书页文档就绪 / 换章完成"之后重画一次高亮（open effect 里的监听器只能通过 ref 触发） */
+  const highlightTickRef = useRef<() => void>(() => {})
 
   /** 给稳定的键盘 / 滚轮监听读最新值，避免把它们重新挂一遍（重挂会重开书） */
   const styleRef = useRef(style)
@@ -412,6 +470,36 @@ export default function Reader({
   }, [])
   const closeToast = useCallback(() => setToast(null), [])
 
+  // ---- 朗读播放状态：音频元素、逐词高亮、暂停/继续/停止 ----
+  const [ttsPlayback, setTtsPlayback] = useState<TtsPlaybackState | null>(null)
+  /** 朗读音频：只保留一个 <audio>，新的一次朗读先停掉旧的 */
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
+  /**
+   * 播放状态、请求序号、词表、rAF 句柄都放 ref：
+   * rAF 循环、audio 事件、iframe 里的键盘监听读不到最新的 React state。
+   */
+  const ttsPhaseRef = useRef<'idle' | TtsPlaybackState['phase']>('idle')
+  const ttsRequestIdRef = useRef(0)
+  const ttsIndexRef = useRef(-1)
+  const ttsSpansRef = useRef<TtsWordSpan[] | null>(null)
+  const ttsRafRef = useRef<number | null>(null)
+  const ttsDocRef = useRef<Document | null>(null)
+  /** 这次朗读对应的书页 Range，在划词菜单打开时记下 */
+  const ttsSourceRef = useRef<TtsSourceRange | null>(null)
+  /** 停止函数也放 ref：useCallback([]) 的键盘/翻页监听需要稳定入口 */
+  const stopTtsRef = useRef<() => void>(() => {})
+  /** 上一次 relocate 的章节下标：翻页不停朗读，只有换章才停 */
+  const lastSectionRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      // 卸载（回书库）一定停：合书动画期间 Reader 还挂着，声音不能飘到书库
+      stopTtsRef.current()
+    },
+    []
+  )
+
+
   /**
    * 返回书库：把主题交给 App 去开合书层。
    * 阅读页要不要淡出由 App 按当前合书样式的 fadeOnBack 决定（paper 淡、新样式保持
@@ -420,6 +508,8 @@ export default function Reader({
   const requestBack = useCallback(() => {
     if (leavingRef.current) return
     leavingRef.current = true
+    // 回书库：先停朗读并清掉书页上的逐词高亮，合书动画期间不能还有声音
+    stopTtsRef.current()
     onBack(styleRef.current.theme)
   }, [onBack])
 
@@ -471,6 +561,12 @@ export default function Reader({
       return
     }
     if (key === 'Escape') {
+      // 有朗读时 Esc 先停朗读（再按一次才收浮层）
+      if (ttsPhaseRef.current !== 'idle') {
+        event.preventDefault()
+        stopTtsRef.current()
+        return
+      }
       closeOverlaysRef.current()
       return
     }
@@ -504,15 +600,6 @@ export default function Reader({
     menuOpenRef.current = Boolean(menu)
   }, [menu])
 
-  /** 朗读音频：只保留一个 <audio>，新的一次朗读先停掉旧的 */
-  const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
-  useEffect(
-    () => () => {
-      ttsAudioRef.current?.pause()
-    },
-    []
-  )
-
   /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
   useEffect(() => {
     overlayRef.current =
@@ -520,9 +607,10 @@ export default function Reader({
       showSearch ||
       showSettings ||
       showAiSettings ||
+      showNotes ||
       Boolean(aiTarget) ||
       Boolean(menu)
-  }, [showToc, showSearch, showSettings, showAiSettings, aiTarget, menu])
+  }, [showToc, showSearch, showSettings, showAiSettings, showNotes, aiTarget, menu])
 
   useEffect(() => {
     window.api.settings
@@ -747,6 +835,52 @@ export default function Reader({
     clearSelection(doc)
   }, [dropHover])
 
+  /** 书页文档换章 / 重载后延迟一拍再画高亮：文档刚就绪时文本节点可能还没排完 */
+  const scheduleHighlightTick = useCallback(() => {
+    window.setTimeout(() => setHighlightTick((tick) => tick + 1), 120)
+  }, [])
+  highlightTickRef.current = scheduleHighlightTick
+
+  // 本书的高亮 / 笔记：换书时重新读
+  useEffect(() => {
+    let cancelled = false
+    setHighlights([])
+    window.api.highlights
+      .list(bookId)
+      .then((items) => {
+        if (!cancelled) setHighlights(items)
+      })
+      .catch(() => {
+        if (!cancelled) setHighlights([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bookId])
+
+  /**
+   * 把高亮画到当前章节。
+   * 高亮只影响"画"，不改 DOM；CFI 漂了的会用 quote 在章内模糊找回并把新 CFI 回写。
+   */
+  useEffect(() => {
+    if (!ready) return
+    const view = viewRef.current
+    if (!view) return
+    const doc = view.renderer?.document ?? view.renderer?.getContents?.()[0]?.doc
+    if (!doc) return
+    const result = applyStoredHighlights(doc, view, locationIndex, highlights)
+    if (!result.repaired.length) return
+    setHighlights((list) =>
+      list.map((item) => {
+        const repair = result.repaired.find((entry) => entry.id === item.id)
+        return repair ? { ...item, ...repair.patch } : item
+      })
+    )
+    for (const repair of result.repaired) {
+      void window.api.highlights.update(repair.id, repair.patch).catch(() => {})
+    }
+  }, [ready, highlights, locationIndex, highlightTick])
+
   // ---- 打开书、恢复进度 ----
   useEffect(() => {
     let cancelled = false
@@ -819,11 +953,21 @@ export default function Reader({
           setFraction(frac)
           // 重排/换主题时 foliate 不一定再给出 tocItem，不能把已有章节名清空
           const chapterLabel = detail.tocItem?.label ? tocLabel(detail.tocItem.label) : ''
-          if (chapterLabel) setChapter(chapterLabel)
+          if (chapterLabel) {
+            setChapter(chapterLabel)
+            chapterLabelRef.current = chapterLabel
+          }
+          const sectionIndex = detail.section?.current ?? detail.index ?? 0
+          setLocationIndex(sectionIndex)
+          // 换章必须停朗读并清高亮（旧 doc 已销毁，Range 失效）；同一章翻页继续放
+          if (lastSectionRef.current !== null && lastSectionRef.current !== sectionIndex) {
+            stopTtsRef.current()
+          }
+          lastSectionRef.current = sectionIndex
           scheduleSave(detail.cfi ?? null, frac)
           // 页码：本章序号 + 本章当前页；全书页数来自后台测量
           pageLocRef.current = {
-            index: detail.section?.current ?? detail.index ?? 0,
+            index: sectionIndex,
             page: Number(view.renderer.page) || 1
           }
           recomputePage()
@@ -835,6 +979,8 @@ export default function Reader({
           clearSelectionInk(inkDocRef.current)
           inkDocRef.current = null
           menuDocRef.current = null
+          // 新章节文档就绪后再把这一章的高亮画上去
+          highlightTickRef.current()
         })
 
         // ---- 划词：解析 → 高亮 → 菜单 / 直接问 AI ----
@@ -980,6 +1126,7 @@ export default function Reader({
           })
           // 这里只清菜单状态，别换成 closeMenu()：它刚画好墨迹，closeMenu 会把墨迹一起清掉
           setMenu(null)
+          setShowNotes(false)
         }
 
         const openMenuFor = (
@@ -994,7 +1141,31 @@ export default function Reader({
           // 墨迹层已经代表选区，原生选区再留着会叠一层更深的底色
           clearSelection(doc)
           const target = buildTarget(doc, index, resolved)
+          // 高亮 / 笔记的精确锚点：起点、终点各一个 point CFI + 文字与前后文
+          let anchor: MenuState['anchor'] = null
+          const currentView = viewRef.current
+          if (currentView) {
+            try {
+              const points = cfiPointsFromRange(currentView, doc, index, resolved.range)
+              const captured = captureAnchorText(doc, resolved.range)
+              if (points && captured.quote) {
+                anchor = {
+                  cfiStart: points.start,
+                  cfiEnd: points.end,
+                  quote: captured.quote,
+                  prefix: captured.prefix,
+                  suffix: captured.suffix,
+                  chapterIndex: index,
+                  chapterLabel: chapterLabelRef.current
+                }
+              }
+            } catch {
+              anchor = null
+            }
+          }
           menuDocRef.current = doc
+          // 朗读逐词高亮要把服务端词边界对齐回这个 Range；克隆一份，避免后续选区操作影响
+          ttsSourceRef.current = { doc, range: resolved.range.cloneRange() }
           setMenu({
             x: point.x,
             y: point.y,
@@ -1004,7 +1175,8 @@ export default function Reader({
             sentence: resolved.sentence.slice(0, 3000),
             cfi: target.cfi,
             before: target.before,
-            after: target.after
+            after: target.after,
+            anchor
           })
           // 菜单一弹出就预取：用户从菜单移到「朗读」再点下去通常要 300~600ms，
           // 这段时间足够把音频合成好，点下去基本是瞬发；就算不点，也只是多一条缓存。
@@ -1012,6 +1184,7 @@ export default function Reader({
           setShowToc(false)
           setShowSearch(false)
           setShowSettings(false)
+          setShowNotes(false)
         }
 
         view.addEventListener('load', (event: Event) => {
@@ -1020,6 +1193,7 @@ export default function Reader({
           if (!doc) return
           const index = detail?.index ?? 0
           doc.addEventListener('keydown', onKeydown)
+          highlightTickRef.current()
 
           // 左键按下即进入"可能拖选"的状态；这期间不自动选词
           let pointerDown = false
@@ -1307,6 +1481,8 @@ export default function Reader({
 
     return () => {
       cancelled = true
+      // 换书 / 读取出错重建视图前也停朗读（正常卸载由组件顶部的 effect 兜底）
+      stopTtsRef.current()
       flush()
       clearSelectionInk(inkDocRef.current)
       inkDocRef.current = null
@@ -1940,6 +2116,8 @@ export default function Reader({
    * CFI 沿用当前这次解释的位置，问 AI 时仍然能落回书里的那一段。
    */
   const openAiWordMenu = useCallback((hit: AiWordHit) => {
+    // AI 弹窗里的词没有书页 Range：只放声音，不做逐词高亮
+    ttsSourceRef.current = null
     setMenu({
       x: hit.x,
       y: hit.y,
@@ -1949,7 +2127,8 @@ export default function Reader({
       sentence: hit.sentence,
       cfi: aiTarget?.cfi ?? null,
       before: '',
-      after: ''
+      after: '',
+      anchor: null
     })
   }, [aiTarget])
 
@@ -1963,6 +2142,7 @@ export default function Reader({
     setShowToc(false)
     setShowSearch(false)
     setShowSettings(false)
+    setShowNotes(false)
     setAiTarget(null)
     clearSelectionInk(inkDocRef.current)
     inkDocRef.current = null
@@ -1987,7 +2167,7 @@ export default function Reader({
    * 也不能先关面板再重新打开。
    */
   useEffect(() => {
-    if (!showToc && !showSearch && !showSettings && !aiTarget) return
+    if (!showToc && !showSearch && !showSettings && !showNotes && !aiTarget) return
     const onWindowDown = (event: Event): void => {
       const target = event.target
       if (target instanceof Element) {
@@ -2005,7 +2185,7 @@ export default function Reader({
       window.removeEventListener('pointerdown', onWindowDown, true)
       window.removeEventListener('mousedown', onWindowDown, true)
     }
-  }, [showToc, showSearch, showSettings, aiTarget, closeReadPanels])
+  }, [showToc, showSearch, showSettings, showNotes, aiTarget, closeReadPanels])
 
   // ---- 划词菜单的动作 ----
 
@@ -2096,20 +2276,133 @@ export default function Reader({
     }
   }, [menu, showToast, closeMenu])
 
+  // ---- 朗读：合成 → 播放 / 暂停 / 继续 / 停止 + 逐词高亮 ----
+
+  /**
+   * 画当前播放时间对应的词。
+   * 没有逐词时间轴（Azure / 对齐失败）时什么都不做：整段高亮在开播时已经画好。
+   */
+  const paintTtsProgress = useCallback(() => {
+    const spans = ttsSpansRef.current
+    const audio = ttsAudioRef.current
+    const doc = ttsDocRef.current
+    if (!spans?.length || !audio || !doc) return
+    const index = indexAtTime(spans, audio.currentTime * 1000)
+    if (index < 0 || index === ttsIndexRef.current) return
+    ttsIndexRef.current = index
+    try {
+      setTtsHighlight(doc, spans[index].ranges)
+    } catch {
+      // doc 已随换章销毁时忽略
+    }
+    setTtsPlayback((prev) => (prev ? { ...prev, wordIndex: index } : prev))
+  }, [])
+
+  /** rAF 泵：用 audio.currentTime 驱动；timeupdate 只有 ~4Hz，逐词会跳 */
+  const startTtsPump = useCallback(() => {
+    if (ttsRafRef.current !== null) return
+    const loop = (): void => {
+      ttsRafRef.current = null
+      if (ttsPhaseRef.current !== 'playing') return
+      paintTtsProgress()
+      ttsRafRef.current = requestAnimationFrame(loop)
+    }
+    ttsRafRef.current = requestAnimationFrame(loop)
+  }, [paintTtsProgress])
+
+  const stopTtsPump = useCallback(() => {
+    if (ttsRafRef.current !== null) {
+      cancelAnimationFrame(ttsRafRef.current)
+      ttsRafRef.current = null
+    }
+  }, [])
+
+  /** 停朗读：停音频、清高亮、回空闲（新朗读/切章/回书库/Esc/卸载共用） */
+  const stopTts = useCallback(() => {
+    ttsRequestIdRef.current += 1
+    ttsPhaseRef.current = 'idle'
+    stopTtsPump()
+    const audio = ttsAudioRef.current
+    if (audio) {
+      audio.onended = null
+      audio.onerror = null
+      try {
+        audio.pause()
+        audio.currentTime = 0
+        audio.removeAttribute('src')
+        audio.load()
+      } catch {
+        // 元素不可用时忽略
+      }
+    }
+    ttsSpansRef.current = null
+    ttsIndexRef.current = -1
+    const doc = ttsDocRef.current
+    ttsDocRef.current = null
+    ttsSourceRef.current = null
+    if (doc) {
+      try {
+        clearTtsHighlight(doc)
+      } catch {
+        // doc 已销毁
+      }
+    }
+    setTtsPlayback(null)
+  }, [stopTtsPump])
+
+  useEffect(() => {
+    stopTtsRef.current = stopTts
+  }, [stopTts])
+
+  const pauseTts = useCallback(() => {
+    const audio = ttsAudioRef.current
+    if (!audio || ttsPhaseRef.current !== 'playing') return
+    audio.pause()
+    ttsPhaseRef.current = 'paused'
+    stopTtsPump()
+    setTtsPlayback((prev) => (prev ? { ...prev, phase: 'paused' } : prev))
+  }, [stopTtsPump])
+
+  const resumeTts = useCallback(() => {
+    const audio = ttsAudioRef.current
+    if (!audio || ttsPhaseRef.current !== 'paused') return
+    void audio
+      .play()
+      .then(() => {
+        if (ttsPhaseRef.current !== 'paused') return
+        ttsPhaseRef.current = 'playing'
+        setTtsPlayback((prev) => (prev ? { ...prev, phase: 'playing' } : prev))
+        startTtsPump()
+      })
+      .catch(() => {
+        // 续播失败（元素被复位等）：回到空闲，用户可重新点朗读
+        stopTts()
+      })
+  }, [startTtsPump, stopTts])
+
+  const toggleTts = useCallback(() => {
+    if (ttsPhaseRef.current === 'playing') pauseTts()
+    else if (ttsPhaseRef.current === 'paused') resumeTts()
+  }, [pauseTts, resumeTts])
+
   /**
    * 朗读：桌面版走 Edge / Azure 的神经网络音色（主进程合成 + 本地缓存），
    * 浏览器/iOS 由 web-api 退化成系统语音。
    *
-   * 菜单弹出时已经预取过同一段文字，所以正常情况下这里是缓存命中、几乎瞬发。
+   * 菜单弹出时已经预取过同一段文字，所以正常情况下这里是缓存命中、几乎瞬发；
+   * Edge 档会额外返回逐词时间轴，这里把它对齐回书页 Range，用 CSS Custom Highlight 画。
    */
   const speakFromMenu = useCallback(async (): Promise<void> => {
     if (!menu) return
     const text = menu.word ?? menu.text
     const unit = menu.unit
+    // 先取这次菜单对应的 Range：stopTts 会清掉它
+    const source = ttsSourceRef.current
     closeMenu()
 
     // 老版本主进程没有 tts 接口：退回系统语音，别让朗读直接失效
     if (!window.api.tts) {
+      stopTts()
       const utterance = new SpeechSynthesisUtterance(text)
       utterance.lang = /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US'
       utterance.rate = 0.92
@@ -2117,21 +2410,152 @@ export default function Reader({
       return
     }
 
+    // 新朗读取消旧的：请求序号 +1，旧音频与旧高亮一起清掉
+    stopTts()
+    const requestId = ttsRequestIdRef.current
+    ttsSourceRef.current = source
+    ttsPhaseRef.current = 'synth'
+    setTtsPlayback({ phase: 'synth', wordIndex: -1, wordCount: 0, engine: null })
+
     try {
       const result = await window.api.tts.speak(text, unit)
+      if (requestId !== ttsRequestIdRef.current) return
       if (!result.ok || !result.data) {
+        stopTts()
         showToast(result.error ?? '朗读失败：去「设置 → 朗读」看看引擎', 'bad')
         return
       }
+
+      // 服务端词边界 → 书页词 Range；对不上就降级整段（Azure 本来就没有词）
+      let spans: TtsWordSpan[] | null = null
+      if (source && result.words?.length) {
+        try {
+          const tokens = collectTtsTokens(source.doc, source.range)
+          spans = alignTtsWords(tokens, result.words)
+        } catch {
+          spans = null
+        }
+      }
+      ttsSpansRef.current = spans
+      ttsDocRef.current = source?.doc ?? null
+      // 有逐词时间轴就先亮第一个词：服务端首词 offset 有 50~150ms 前导静音，
+      // 不先亮的话播放条会先闪一下「整句」再跳到「1/N」。
+      let initialWordIndex = -1
+      if (spans?.length && source) {
+        try {
+          setTtsHighlight(source.doc, spans[0].ranges)
+          initialWordIndex = 0
+        } catch {
+          initialWordIndex = -1
+        }
+      }
+      ttsIndexRef.current = initialWordIndex
+
       const audio = ttsAudioRef.current ?? new Audio()
       ttsAudioRef.current = audio
-      audio.pause()
+      audio.onended = () => stopTts()
+      audio.onerror = () => {
+        if (ttsPhaseRef.current === 'idle') return
+        stopTts()
+        showToast('朗读音频播放失败', 'bad')
+      }
       audio.src = `data:audio/mpeg;base64,${result.data}`
+      ttsPhaseRef.current = 'playing'
+      setTtsPlayback({
+        phase: 'playing',
+        wordIndex: initialWordIndex,
+        wordCount: spans?.length ?? 0,
+        engine: result.engine ?? null
+      })
+      // 没有逐词时间轴时先亮整段（Azure 句级兜底 / Edge 对齐失败）
+      if ((!spans || !spans.length) && source) {
+        try {
+          setTtsHighlight(source.doc, [source.range])
+        } catch {
+          // Range 失效时只是没有高亮
+        }
+      }
       await audio.play()
+      if (requestId !== ttsRequestIdRef.current) return
+      startTtsPump()
     } catch (e) {
+      if (requestId !== ttsRequestIdRef.current) return
+      stopTts()
       showToast(`朗读失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
     }
-  }, [menu, closeMenu, showToast])
+  }, [menu, closeMenu, showToast, stopTts, startTtsPump])
+
+  // ---- 高亮 / 笔记动作 ----
+
+  const openNotesPanel = useCallback((focusId: string | null = null): void => {
+    setShowNotes(true)
+    setShowToc(false)
+    setShowSearch(false)
+    setShowSettings(false)
+    setNotesFocusId(focusId)
+  }, [])
+
+  const updateHighlightItem = useCallback(async (id: string, patch: HighlightPatch): Promise<void> => {
+    const updated = await window.api.highlights.update(id, patch)
+    setHighlights((list) => list.map((item) => (item.id === id ? updated : item)))
+    setHighlightTick((tick) => tick + 1)
+  }, [])
+
+  const deleteHighlightItem = useCallback(async (id: string): Promise<void> => {
+    await window.api.highlights.remove(id)
+    setHighlights((list) => list.filter((item) => item.id !== id))
+    setHighlightTick((tick) => tick + 1)
+  }, [])
+
+  const jumpToHighlight = useCallback(
+    async (item: Highlight): Promise<void> => {
+      const view = viewRef.current
+      if (!view) return
+      try {
+        await view.goTo(item.cfiStart)
+      } catch {
+        showToast('这条高亮的位置已经在书里找不到了', 'bad')
+      }
+    },
+    [showToast]
+  )
+
+  /** 划词菜单里点「高亮 / 笔记」：把菜单里的精确锚点存库，再画到书上 */
+  const saveHighlightFromMenu = useCallback(
+    async (kind: 'highlight' | 'note'): Promise<void> => {
+      if (!menu?.anchor) {
+        showToast('没有取到可保存的位置，换个地方再试', 'bad')
+        return
+      }
+      const anchor = menu.anchor
+      closeMenu()
+      try {
+        const created = await window.api.highlights.create({
+          bookId,
+          kind,
+          color: kind === 'note' ? 'green' : 'amber',
+          cfiStart: anchor.cfiStart,
+          cfiEnd: anchor.cfiEnd,
+          quote: anchor.quote,
+          prefix: anchor.prefix,
+          suffix: anchor.suffix,
+          chapterIndex: anchor.chapterIndex,
+          chapterLabel: anchor.chapterLabel
+        })
+        setHighlights((list) => [...list, created])
+        setHighlightTick((tick) => tick + 1)
+        if (kind === 'note') {
+          openNotesPanel(created.id)
+          showToast('已加笔记，在右侧面板里写内容', 'ok')
+        } else {
+          showToast('已高亮，可在「笔记」面板管理', 'ok')
+        }
+      } catch (error) {
+        showToast(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+      }
+    },
+    [menu, bookId, closeMenu, openNotesPanel, showToast]
+  )
 
   const percent = Math.round(fraction * 100)
   const showPages = style.flow !== 'scrolled'
@@ -2186,6 +2610,20 @@ export default function Reader({
           >
             <Icon name="search" size={14} />
             搜索
+          </button>
+          <button
+            className={`btn btn--ghost btn--small${showNotes ? ' is-active' : ''}`}
+            onClick={() => {
+              setShowNotes((v) => !v)
+              setShowToc(false)
+              setShowSearch(false)
+              setShowSettings(false)
+            }}
+            title="高亮与笔记"
+          >
+            <Icon name="note" size={14} />
+            笔记
+            {highlights.length > 0 && <span className="reader__badge">{highlights.length}</span>}
           </button>
           <button
             className={`btn btn--ghost btn--small${showToc ? ' is-active' : ''}`}
@@ -2556,6 +2994,20 @@ export default function Reader({
           </aside>
         )}
 
+        {showNotes && (
+          <NotesPanel
+            bookId={bookId}
+            bookTitle={title}
+            highlights={highlights}
+            focusId={notesFocusId}
+            onFocusConsumed={() => setNotesFocusId(null)}
+            onClose={() => setShowNotes(false)}
+            onUpdate={updateHighlightItem}
+            onDelete={deleteHighlightItem}
+            onJump={(item) => void jumpToHighlight(item)}
+          />
+        )}
+
         {aiTarget && (
           <AiPanel
             bookId={bookId}
@@ -2586,11 +3038,24 @@ export default function Reader({
             onLookup={() => void lookupInEudic()}
             onAddWord={() => void addToEudic()}
             onAskAi={sendToAi}
+            onHighlight={() => void saveHighlightFromMenu('highlight')}
+            onNote={() => void saveHighlightFromMenu('note')}
             onCopy={() => void copyFromMenu()}
             onSpeak={speakFromMenu}
           />
         )}
       </div>
+
+      {ttsPlayback && (
+        <TtsBar
+          phase={ttsPlayback.phase}
+          wordIndex={ttsPlayback.wordIndex}
+          wordCount={ttsPlayback.wordCount}
+          engine={ttsPlayback.engine}
+          onToggle={toggleTts}
+          onStop={stopTts}
+        />
+      )}
 
       {showAiSettings && (
         <SettingsDialog

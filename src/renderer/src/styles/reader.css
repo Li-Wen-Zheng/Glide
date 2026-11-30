@@ -233,6 +233,18 @@
   padding-inline: 8px;
 }
 
+/* 顶栏「笔记」按钮上条数角标 */
+.reader__badge {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  font-size: 9.5px;
+  line-height: 15px;
+  text-align: center;
+}
+
 .reader__bar .btn,
 .reader__foot .btn {
   color: var(--reader-ink);

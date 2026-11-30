@@ -75,6 +75,20 @@ const api: AppApi = {
     speak: (text, unit) => ipcRenderer.invoke('tts:speak', text, unit),
     cache: () => ipcRenderer.invoke('tts:cache'),
     clearCache: () => ipcRenderer.invoke('tts:clear-cache')
+  },
+  backup: {
+    // 显式路径只给冒烟测试；正常调用不传，由主进程弹系统保存 / 打开对话框
+    create: (targetPath) => ipcRenderer.invoke('backup:create', targetPath),
+    inspect: (path) => ipcRenderer.invoke('backup:inspect', path),
+    restore: (path) => ipcRenderer.invoke('backup:restore', path)
+  },
+  highlights: {
+    list: (bookId) => ipcRenderer.invoke('highlights:list', bookId),
+    create: (input) => ipcRenderer.invoke('highlights:create', input),
+    update: (id, patch) => ipcRenderer.invoke('highlights:update', id, patch),
+    remove: (id) => ipcRenderer.invoke('highlights:remove', id),
+    exportFile: (bookId, bookTitle, format, targetPath) =>
+      ipcRenderer.invoke('highlights:export', bookId, bookTitle, format, targetPath)
   }
 }
 

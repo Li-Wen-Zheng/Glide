@@ -25,6 +25,9 @@ interface SelectionMenuProps {
   /** 加入欧路生词本（按设置决定是否同时写笔记） */
   onAddWord: () => void
   onAskAi: () => void
+  /** 把当前选区存成高亮 / 带笔记的高亮 */
+  onHighlight: () => void
+  onNote: () => void
   onCopy: () => void
   onSpeak: () => void
 }
@@ -138,6 +141,18 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
           <Icon name="sparkles" size={14} />
         </span>
         问 AI{unit === 'word' ? '（此处意思）' : ''}
+      </button>
+      <button className="sel-menu__item" onClick={props.onHighlight}>
+        <span className="sel-menu__icon">
+          <Icon name="highlight" size={14} />
+        </span>
+        高亮
+      </button>
+      <button className="sel-menu__item" onClick={props.onNote}>
+        <span className="sel-menu__icon">
+          <Icon name="note" size={14} />
+        </span>
+        笔记
       </button>
       <button className="sel-menu__item" onClick={props.onCopy}>
         <span className="sel-menu__icon">

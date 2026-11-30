@@ -1,0 +1,247 @@
+/* ==========================================================================
+   高亮 / 笔记面板：复用阅读器右侧滑出面板的骨架（.panel.panel--right），
+   这里只补列表、编辑器、导出工具条和删除撤销条。
+   ========================================================================== */
+
+.panel--notes {
+  width: 372px;
+  max-width: calc(100vw - 48px);
+}
+
+.notes__count {
+  margin-left: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.notes__toolbar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--reader-line);
+}
+
+.notes__toolbar-label {
+  margin-right: 2px;
+  font-size: 11px;
+  color: var(--reader-soft);
+}
+
+.notes__notice {
+  margin: 0;
+  padding: 7px 13px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--reader-soft);
+}
+
+.notes__notice.is-ok {
+  color: var(--reader-accent);
+}
+
+.notes__notice.is-bad {
+  color: #b4544a;
+}
+
+.notes__body {
+  padding: 8px 10px 12px;
+}
+
+.notes__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes__item {
+  padding: 8px 10px 6px;
+  border: 1px solid var(--reader-line);
+  border-radius: 10px;
+  background: var(--reader-panel-bg);
+  transition: border-color 160ms ease;
+}
+
+.notes__item:hover {
+  border-color: var(--reader-line-strong, var(--reader-line));
+}
+
+.notes__item--note {
+  border-left: 3px solid rgba(232, 179, 74, 0.75);
+  padding-left: 8px;
+}
+
+.notes__main {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.notes__main:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.notes__quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--reader-panel-ink);
+}
+
+.notes__quote::before {
+  content: '「';
+  color: var(--reader-soft);
+}
+
+.notes__quote::after {
+  content: '」';
+  color: var(--reader-soft);
+}
+
+.notes__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--reader-soft);
+}
+
+.notes__tag {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(232, 179, 74, 0.18);
+  color: var(--reader-gold, #b98a2e);
+  font-size: 10px;
+}
+
+.notes__note {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--reader-panel-ink);
+  opacity: 0.86;
+}
+
+.notes__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.notes__delete {
+  color: #b4544a !important;
+}
+
+.notes__edit {
+  margin-top: 7px;
+}
+
+.notes__textarea {
+  width: 100%;
+  min-height: 70px;
+  padding: 7px 9px;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  background: var(--reader-panel-hover);
+  color: var(--reader-panel-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.notes__textarea:focus {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: -1px;
+}
+
+.notes__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.notes__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 13px;
+  border-top: 1px solid var(--reader-line);
+  font-size: 10.5px;
+  color: var(--reader-soft);
+}
+
+.notes__colors {
+  display: flex;
+  gap: 5px;
+}
+
+.notes__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+.notes__dot--amber {
+  background: #e8b34a;
+}
+
+.notes__dot--green {
+  background: #7a9e74;
+}
+
+.notes__dot--blue {
+  background: #6086b0;
+}
+
+.notes__dot--pink {
+  background: #be748e;
+}
+
+.notes__item .notes__dot {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.notes__undo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px;
+  border-top: 1px solid var(--reader-line);
+  background: var(--reader-accent-soft);
+  color: var(--reader-panel-ink);
+  font-size: 11.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes__item {
+    transition: none;
+  }
+}

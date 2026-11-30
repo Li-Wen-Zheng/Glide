@@ -9,7 +9,8 @@ import type {
   TtsEngine,
   TtsPrepareResult,
   TtsSpeakResult,
-  TtsTestResult
+  TtsTestResult,
+  TtsWord
 } from '@core/types'
 import { readSetting, writeSetting } from '../db/repositories/settings'
 import { ttsCacheDir } from '../paths'
@@ -21,18 +22,24 @@ import { clearTtsKey, loadTtsKey, saveTtsKey } from './secrets'
  * 两个引擎：
  *   - edge  ：复刻 Edge 浏览器「大声朗读」的 WebSocket 协议，免 Key、免费；
  *             代价是非官方接口、要联网、微软改协议就得跟着修。
+ *             **能拿逐词时间戳**：开启 wordBoundary metadata 后，服务端会在音频流之间
+ *             插 `Path:audio.metadata` 帧，字段是 ticks(100ns) 的 Offset/Duration + 词文本。
  *   - azure ：官方 REST 接口（同一批神经网络音色），要 Key + 区域；
- *             每月 50 万字符免费，超出约 ¥107/百万字符。
+ *             每月 50 万字符免费，超出约 ¥107/百万字符。**REST 没有词边界**，
+ *             所以 Azure 档只能整句高亮（要逐词得换 Speech SDK，见 D52）。
  *
  * 缓存：按（引擎 + 音色 + 语速 + 文本）哈希落 mp3，200MB 上限，按最近播放淘汰。
+ * 逐词时间戳和音频同 key 落 `<key>.words.json` sidecar —— 否则缓存命中后只能句级。
  * 同一个 key 正在合成时后来的请求直接等它 —— 预取和点播撞车不会合成两遍。
  *
- * 只有主进程碰 Key；渲染进程拿到的永远是 mp3 的 base64。
+ * 只有主进程碰 Key；渲染进程拿到的永远是 mp3 的 base64 + 词边界数组。
  */
 
 const CACHE_MAX_BYTES = 200 * 1024 * 1024
 /** 改了清洗/分句规则就升这个版本，旧缓存自动失效 */
 const TEXT_VERSION = 'tts-v1'
+/** sidecar 格式版本；只影响词边界的解析，不影响音频缓存复用 */
+const WORDS_VERSION = 1
 
 const KEY_ENGINE = 'tts_engine'
 const KEY_VOICE = 'tts_voice'
@@ -48,6 +55,16 @@ const UNIT_RATE: Record<SelectionUnit, number> = {
   sentence: 0.98,
   selection: 0.98,
   paragraph: 0.98
+}
+
+/** 合成结果：音频字节 + 词边界（Azure / 协议没给时为 null） */
+interface SynthResult {
+  buffer: Buffer
+  words: TtsWord[] | null
+}
+
+interface AudioResult extends SynthResult {
+  hit: boolean
 }
 
 function clampRate(value: number): number {
@@ -105,7 +122,7 @@ export function normalizeText(text: string): string {
   return String(text ?? '')
     .replace(/\s+/g, ' ')
     .replace(/^[\s"'“”‘’()[\]{}<>《》〈〉,，.。;；:：!！?？—–\-…·]+/u, '')
-    .replace(/[\s"'“”‘’()[\]{}<>《》〈〉,，.。;；:：!！?？—–\-…·]+$/u, '')
+    .replace(/[\s"'“”‘’()[\]{}<>《》〈〉,，。;；:：!！?？—–\-…·]+$/u, '')
     .trim()
     .slice(0, 800)
 }
@@ -125,12 +142,86 @@ function cacheFile(key: string): string {
   return `${ttsCacheDir()}/${key}.mp3`
 }
 
+function wordsFile(key: string): string {
+  return `${ttsCacheDir()}/${key}.words.json`
+}
+
 async function touch(file: string): Promise<void> {
   const now = new Date()
   try {
     await utimes(file, now, now)
   } catch {
     // 文件被删就算了
+  }
+}
+
+/** 读缓存的 mp3；不存在/空文件返回 null */
+async function readCachedAudio(file: string): Promise<Buffer | null> {
+  try {
+    const buffer = await readFile(file)
+    return buffer.length ? buffer : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 读词边界 sidecar。
+ * `found` 区分「文件不存在」（旧缓存，Edge 档可以懒回填）和「文件在但没有词」
+ * （协议变化/服务端不给，别反复重合成）。
+ */
+async function readWords(key: string): Promise<{ found: boolean; words: TtsWord[] | null }> {
+  try {
+    const raw = await readFile(wordsFile(key), 'utf8')
+    const parsed = JSON.parse(raw) as { words?: unknown }
+    const words = sanitizeWords(parsed?.words)
+    return { found: true, words: words.length ? words : null }
+  } catch {
+    return { found: false, words: null }
+  }
+}
+
+function sanitizeWords(value: unknown): TtsWord[] {
+  if (!Array.isArray(value)) return []
+  const words: TtsWord[] = []
+  for (const item of value) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { offsetMs?: unknown; durationMs?: unknown; text?: unknown }
+    if (typeof rec.offsetMs !== 'number' || !Number.isFinite(rec.offsetMs)) continue
+    if (typeof rec.text !== 'string' || !rec.text.trim()) continue
+    words.push({
+      offsetMs: Math.max(0, Math.round(rec.offsetMs)),
+      durationMs:
+        typeof rec.durationMs === 'number' && Number.isFinite(rec.durationMs)
+          ? Math.max(0, Math.round(rec.durationMs))
+          : 0,
+      text: rec.text
+    })
+  }
+  words.sort((a, b) => a.offsetMs - b.offsetMs)
+  return words
+}
+
+async function writeAtomic(file: string, data: Buffer | string): Promise<void> {
+  await writeFile(`${file}.tmp`, data)
+  await rename(`${file}.tmp`, file)
+}
+
+/** sidecar 只是高亮的附产物：写失败不能影响音频播放 */
+async function writeWords(key: string, words: TtsWord[], meta: { engine: TtsEngine; voice: string; rate: number }): Promise<void> {
+  try {
+    await writeAtomic(
+      wordsFile(key),
+      JSON.stringify({
+        version: WORDS_VERSION,
+        engine: meta.engine,
+        voice: meta.voice,
+        rate: meta.rate,
+        words
+      })
+    )
+  } catch {
+    // 忽略：下次命中会因为没有 sidecar 再试一次
   }
 }
 
@@ -142,13 +233,20 @@ async function pruneCache(): Promise<void> {
   } catch {
     return
   }
-  const files: Array<{ file: string; size: number; mtime: number }> = []
+  const files: Array<{ file: string; key: string; size: number; mtime: number }> = []
   for (const name of names) {
     if (!name.endsWith('.mp3')) continue
     const file = `${ttsCacheDir()}/${name}`
     try {
       const info = await stat(file)
-      files.push({ file, size: info.size, mtime: info.mtimeMs })
+      const key = name.slice(0, -'.mp3'.length)
+      let sidecarBytes = 0
+      try {
+        sidecarBytes = (await stat(wordsFile(key))).size
+      } catch {
+        // 没有 sidecar
+      }
+      files.push({ file, key, size: info.size + sidecarBytes, mtime: info.mtimeMs })
     } catch {
       // 忽略
     }
@@ -160,6 +258,8 @@ async function pruneCache(): Promise<void> {
     if (total <= CACHE_MAX_BYTES) break
     try {
       await unlink(item.file)
+      // sidecar 跟着 mp3 一起删，避免留下没有音频的孤儿时间轴
+      await unlink(wordsFile(item.key)).catch(() => undefined)
       total -= item.size
     } catch {
       // 忽略
@@ -169,25 +269,7 @@ async function pruneCache(): Promise<void> {
 
 // ---------------------------------------------------------------- 引擎
 
-async function synthesizeEdge(text: string, voice: string, rate: number): Promise<Buffer> {
-  const tts = new MsEdgeTTS()
-  try {
-    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
-    const { audioStream } = tts.toStream(text, { rate })
-    const chunks: Buffer[] = []
-    await new Promise<void>((resolve, reject) => {
-      audioStream.on('data', (chunk: Buffer) => chunks.push(chunk))
-      audioStream.on('end', () => resolve())
-      audioStream.on('error', (error: Error) => reject(error))
-    })
-    const buffer = Buffer.concat(chunks)
-    if (!buffer.length) throw new Error('Edge 没有返回音频')
-    return buffer
-  } finally {
-    tts.close()
-  }
-}
-
+/** XML 转义：Edge 的 SSML 是文本注入，书里的 & < > 不转义会让整段合成失败 */
 function escapeXml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -195,6 +277,85 @@ function escapeXml(text: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
+}
+
+/** 服务端回传的词文本是 XML 转义形态（&amp; 会原样回来），对齐前要还原 */
+function unescapeXml(text: string): string {
+  return text
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+}
+
+/** 把 `Path:audio.metadata` 里的 Metadata[] 解析成毫秒词边界 */
+function parseWordBoundaries(items: unknown[]): TtsWord[] | null {
+  const words: TtsWord[] = []
+  for (const item of items) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as { Type?: unknown; Data?: unknown }
+    if (rec.Type !== 'WordBoundary') continue
+    const data = rec.Data as
+      | { Offset?: unknown; Duration?: unknown; text?: { Text?: unknown } | null }
+      | undefined
+    const offsetTicks = Number(data?.Offset)
+    const durationTicks = Number(data?.Duration)
+    const rawText = data?.text?.Text
+    if (!Number.isFinite(offsetTicks) || typeof rawText !== 'string') continue
+    const text = unescapeXml(rawText).trim()
+    if (!text) continue
+    words.push({
+      offsetMs: Math.max(0, Math.round(offsetTicks / 10000)),
+      durationMs: Number.isFinite(durationTicks) ? Math.max(0, Math.round(durationTicks / 10000)) : 0,
+      text
+    })
+  }
+  if (!words.length) return null
+  // 服务端按发送顺序到达，句边界还会夹在词边界中间；统一按 offset 排好
+  words.sort((a, b) => a.offsetMs - b.offsetMs)
+  return words
+}
+
+/**
+ * Edge：开词边界 metadata，音频和 metadata 在同一个 WebSocket 里交错到达。
+ *
+ * 注意两点（实测）：
+ * 1. `metadataStream` 不发 `end`，必须以 audioStream 的 end 作为收尾；
+ *    但服务端保证 turn.end 在最后，audio 'end' 触发时 metadata 帧已经全部 push 完。
+ * 2. 文本必须 XML 转义，否则书里出现 `&`/`<` 时服务端直接断链（没有错误文本）。
+ */
+async function synthesizeEdge(text: string, voice: string, rate: number): Promise<SynthResult> {
+  const tts = new MsEdgeTTS()
+  try {
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+      wordBoundaryEnabled: true,
+      sentenceBoundaryEnabled: false
+    })
+    const { audioStream, metadataStream } = tts.toStream(escapeXml(text), { rate })
+    const chunks: Buffer[] = []
+    const metadataItems: unknown[] = []
+    metadataStream?.on('data', (chunk: Buffer) => {
+      try {
+        const parsed = JSON.parse(chunk.toString()) as { Metadata?: unknown }
+        if (Array.isArray(parsed.Metadata)) metadataItems.push(...parsed.Metadata)
+      } catch {
+        // 单个坏帧忽略，不影响音频
+      }
+    })
+    await new Promise<void>((resolve, reject) => {
+      audioStream.on('data', (chunk: Buffer) => chunks.push(chunk))
+      audioStream.on('end', () => resolve())
+      audioStream.on('error', (error: Error) => reject(error))
+    })
+    const buffer = Buffer.concat(chunks)
+    if (!buffer.length) throw new Error('Edge 没有返回音频')
+    return { buffer, words: parseWordBoundaries(metadataItems) }
+  } finally {
+    tts.close()
+  }
 }
 
 /** en-US-AvaMultilingualNeural → en-US */
@@ -209,7 +370,7 @@ async function synthesizeAzure(
   rate: number,
   region: string,
   key: string
-): Promise<Buffer> {
+): Promise<SynthResult> {
   const percent = Math.round((rate - 1) * 100)
   const prosodyRate = `${percent >= 0 ? '+' : ''}${percent}%`
   const ssml =
@@ -244,7 +405,8 @@ async function synthesizeAzure(
   }
   const buffer = Buffer.from(await response.arrayBuffer())
   if (!buffer.length) throw new Error('Azure 没有返回音频')
-  return buffer
+  // Azure REST 一次请求只有音频，没有词边界；逐词要换 Speech SDK（D52）
+  return { buffer, words: null }
 }
 
 async function synthesize(
@@ -253,7 +415,7 @@ async function synthesize(
   voice: string,
   rate: number,
   region: string
-): Promise<Buffer> {
+): Promise<SynthResult> {
   if (engine === 'azure') {
     const key = await loadTtsKey()
     if (!key) throw new Error('还没配置 Azure 语音 Key：去「设置 → 朗读」填一个，或先切回 Edge')
@@ -271,7 +433,7 @@ function enqueue<T>(task: () => Promise<T>): Promise<T> {
   return run
 }
 
-const inflight = new Map<string, Promise<Buffer>>()
+const inflight = new Map<string, Promise<AudioResult>>()
 
 async function ensureAudio(
   engine: TtsEngine,
@@ -280,41 +442,53 @@ async function ensureAudio(
   rate: number,
   region: string,
   key: string
-): Promise<{ buffer: Buffer; hit: boolean }> {
+): Promise<AudioResult> {
   const file = cacheFile(key)
-  try {
-    const buffer = await readFile(file)
-    if (buffer.length) {
+  const cached = await readCachedAudio(file)
+  if (cached) {
+    const sidecar = await readWords(key)
+    // Azure 没有 sidecar 是正常的；Edge 的 sidecar 存在（哪怕是空数组）才算完整命中
+    if (sidecar.found || engine !== 'edge') {
       await touch(file)
-      return { buffer, hit: true }
+      return { buffer: cached, words: sidecar.words, hit: true }
     }
-  } catch {
-    // 未命中
+    // Edge 老缓存（启用逐词之前落的 mp3）：下面懒回填一次 sidecar，失败就退回无高亮
   }
 
   let job = inflight.get(key)
   if (!job) {
-    job = enqueue(async () => {
+    const created = enqueue(async (): Promise<AudioResult> => {
       // 排队期间可能已被另一个请求写好
-      try {
-        const buffer = await readFile(file)
-        if (buffer.length) {
+      const again = await readCachedAudio(file)
+      if (again) {
+        const sidecar = await readWords(key)
+        if (sidecar.found || engine !== 'edge') {
           await touch(file)
-          return buffer
+          return { buffer: again, words: sidecar.words, hit: true }
         }
-      } catch {
-        // 未命中
       }
-      const buffer = await synthesize(engine, text, voice, rate, region)
-      await writeFile(`${file}.tmp`, buffer)
-      await rename(`${file}.tmp`, file)
+      const fresh = await synthesize(engine, text, voice, rate, region)
+      await writeAtomic(file, fresh.buffer)
+      // Edge 就算这一轮没拿到词也写空数组：避免每次命中都重合成
+      if (engine === 'edge') await writeWords(key, fresh.words ?? [], { engine, voice, rate })
       await pruneCache()
-      return buffer
+      return { buffer: fresh.buffer, words: fresh.words, hit: false }
     })
-    inflight.set(key, job)
-    void job.finally(() => inflight.delete(key))
+    inflight.set(key, created)
+    void created.finally(() => inflight.delete(key))
+    job = created
   }
-  return { buffer: await job, hit: false }
+
+  try {
+    return await job
+  } catch (error) {
+    // 懒回填失败：旧音频还能播，只是没有逐词高亮
+    if (cached) {
+      await touch(file)
+      return { buffer: cached, words: null, hit: true }
+    }
+    throw error
+  }
 }
 
 // ---------------------------------------------------------------- 对外
@@ -328,8 +502,15 @@ export async function prepare(text: string, unit: SelectionUnit): Promise<TtsPre
   const rate = rateForUnit(unit, config.rate)
   const key = cacheKey(config.engine, config.voice, rate, clean)
   try {
-    const { hit } = await ensureAudio(config.engine, clean, config.voice, rate, config.azureRegion, key)
-    return { ok: true, hit, ms: Date.now() - startedAt }
+    const { words, hit } = await ensureAudio(
+      config.engine,
+      clean,
+      config.voice,
+      rate,
+      config.azureRegion,
+      key
+    )
+    return { ok: true, hit, ms: Date.now() - startedAt, hasWords: Boolean(words?.length) }
   } catch (error) {
     return {
       ok: false,
@@ -349,7 +530,7 @@ export async function speak(text: string, unit: SelectionUnit): Promise<TtsSpeak
   const rate = rateForUnit(unit, config.rate)
   const key = cacheKey(config.engine, config.voice, rate, clean)
   try {
-    const { buffer, hit } = await ensureAudio(
+    const { buffer, words, hit } = await ensureAudio(
       config.engine,
       clean,
       config.voice,
@@ -361,7 +542,9 @@ export async function speak(text: string, unit: SelectionUnit): Promise<TtsSpeak
       ok: true,
       source: hit ? 'cache' : 'network',
       ms: Date.now() - startedAt,
-      data: buffer.toString('base64')
+      data: buffer.toString('base64'),
+      words: words ?? null,
+      engine: config.engine
     }
   } catch (error) {
     return {
@@ -377,7 +560,7 @@ export async function test(): Promise<TtsTestResult> {
   const config = readRawConfig()
   const startedAt = Date.now()
   try {
-    const buffer = await synthesize(
+    const { buffer } = await synthesize(
       config.engine,
       'Hello, this is AYreader speaking.',
       config.voice,
@@ -429,7 +612,7 @@ export async function clearCache(): Promise<TtsCacheInfo> {
     // 忽略
   }
   for (const name of names) {
-    if (!name.endsWith('.mp3') && !name.endsWith('.tmp')) continue
+    if (!name.endsWith('.mp3') && !name.endsWith('.tmp') && !name.endsWith('.words.json')) continue
     try {
       await unlink(`${ttsCacheDir()}/${name}`)
     } catch {

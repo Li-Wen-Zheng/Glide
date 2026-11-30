@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AiConfig,
   AiTestResult,
+  BackupPreview,
   BookMotion,
   EudicConfig,
   EudicConfigInput,
@@ -25,7 +26,7 @@ import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import '../styles/settings.css'
 
-export type SettingsTab = 'appearance' | 'model' | 'dictionary' | 'tts'
+export type SettingsTab = 'appearance' | 'model' | 'dictionary' | 'tts' | 'backup'
 
 interface SettingsDialogProps {
   onClose: () => void
@@ -57,8 +58,28 @@ const TABS: Array<{ id: SettingsTab; label: string; hint: string; icon: IconName
   { id: 'appearance', label: '界面', hint: '动效与划词', icon: 'appearance' },
   { id: 'model', label: '模型设置', hint: '接口与回答', icon: 'sparkles' },
   { id: 'dictionary', label: '词典配置', hint: '欧路词典', icon: 'dict' },
-  { id: 'tts', label: '朗读', hint: 'Edge / Azure', icon: 'speaker' }
+  { id: 'tts', label: '朗读', hint: 'Edge / Azure', icon: 'speaker' },
+  // 备份/恢复只有 Electron 桌面版有（主进程 + 系统对话框），浏览器/iOS 不显示
+  { id: 'backup', label: '备份 / 恢复', hint: '导出与还原', icon: 'upload' }
 ]
+
+/** 字节数给普通人看：一律按 1024 进，最多一位小数 */
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KB', 'MB', 'GB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${unit === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`
+}
+
+function formatBackupTime(iso: string): string {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString('zh-CN', { hour12: false })
+}
 
 export default function SettingsDialog({
   onClose,
@@ -68,6 +89,8 @@ export default function SettingsDialog({
 }: SettingsDialogProps): React.JSX.Element {
   /** 桌面/手机/浏览器：决定文案怎么写、哪些选项该藏起来 */
   const shell = getShell()
+  /** 备份/恢复是 Windows 桌面版能力：其他 shell 连分类都不显示 */
+  const tabs = shell === 'electron' ? TABS : TABS.filter((tab) => tab.id !== 'backup')
   const appearance = useAppearance()
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab)
   const [baseUrl, setBaseUrl] = useState('')
@@ -94,6 +117,10 @@ export default function SettingsDialog({
   const [ttsBusy, setTtsBusy] = useState(false)
   const [ttsResult, setTtsResult] = useState<TtsTestResult | null>(null)
   const [ttsCache, setTtsCache] = useState<TtsCacheInfo>({ files: 0, bytes: 0 })
+  const [backupBusy, setBackupBusy] = useState<'create' | 'inspect' | 'restore' | null>(null)
+  const [backupPreview, setBackupPreview] = useState<BackupPreview | null>(null)
+  const [backupConfirm, setBackupConfirm] = useState(false)
+  const [backupNotice, setBackupNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>(() => getLogs())
   const [copiedLogs, setCopiedLogs] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -500,6 +527,9 @@ export default function SettingsDialog({
         { id: 'settings-sec-eudic-note', label: '加词时写笔记' }
       ]
     }
+    if (activeTab === 'backup') {
+      return [{ id: 'settings-sec-backup', label: '备份 / 恢复' }]
+    }
     const items = [
       { id: 'settings-sec-tts-engine', label: '朗读引擎' },
       { id: 'settings-sec-tts-voice', label: '音色与语速' }
@@ -563,15 +593,15 @@ export default function SettingsDialog({
   }
 
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
-    const index = TABS.findIndex((tab) => tab.id === activeTab)
+    const index = tabs.findIndex((tab) => tab.id === activeTab)
     let next = -1
-    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % TABS.length
-    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = (index + 1) % tabs.length
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = (index - 1 + tabs.length) % tabs.length
     else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = TABS.length - 1
+    else if (event.key === 'End') next = tabs.length - 1
     if (next < 0) return
     event.preventDefault()
-    focusTab(TABS[next].id)
+    focusTab(tabs[next].id)
   }
 
   const renderLoading = (text: string): React.JSX.Element => (
@@ -1118,6 +1148,9 @@ export default function SettingsDialog({
               <strong>Azure</strong>：微软官方语音接口，音色和 Edge 是同一批；每月 50 万字符免费，
               超出约 ¥107 / 百万字符。需要自己申请 Key 和区域，发布版建议用它。
               <br />
+              <strong>逐词高亮只有 Edge 档有</strong>（Edge 会回传每个词的时间戳）；Azure 官方 REST
+              接口只返回音频、没有词边界，朗读时整段亮起。发布版仍建议 Azure，授权优先。
+              <br />
               两种引擎读的都是合成音，不是真人录音；同一次点击的结果会缓存在本地，第二次不用重新合成。
             </p>
           </>
@@ -1252,6 +1285,224 @@ export default function SettingsDialog({
     )
   }
 
+  // ---------------------------------------------------------------- 备份 / 恢复
+
+  const resetBackupPreview = (): void => {
+    if (backupBusy) return
+    setBackupPreview(null)
+    setBackupConfirm(false)
+  }
+
+  const createBackupNow = async (): Promise<void> => {
+    setBackupBusy('create')
+    setBackupNotice(null)
+    try {
+      const result = await window.api.backup.create()
+      if (result.canceled) return
+      if (result.error) {
+        setBackupNotice({ ok: false, text: `备份失败：${result.error}` })
+        return
+      }
+      setBackupNotice({
+        ok: true,
+        text: `备份完成：${result.path}（${result.fileCount ?? 0} 个文件，${formatBytes(result.bytes ?? 0)}）`
+      })
+    } catch (error) {
+      setBackupNotice({
+        ok: false,
+        text: `备份失败：${error instanceof Error ? error.message : String(error)}`
+      })
+    } finally {
+      setBackupBusy(null)
+    }
+  }
+
+  const inspectBackupNow = async (): Promise<void> => {
+    setBackupBusy('inspect')
+    setBackupNotice(null)
+    setBackupPreview(null)
+    setBackupConfirm(false)
+    try {
+      const result = await window.api.backup.inspect()
+      if (result.canceled) return
+      if (result.error || !result.preview) {
+        setBackupNotice({ ok: false, text: `无法读取备份：${result.error ?? '未知原因'}` })
+        return
+      }
+      setBackupPreview(result.preview)
+    } catch (error) {
+      setBackupNotice({
+        ok: false,
+        text: `无法读取备份：${error instanceof Error ? error.message : String(error)}`
+      })
+    } finally {
+      setBackupBusy(null)
+    }
+  }
+
+  const restoreBackupNow = async (): Promise<void> => {
+    if (!backupPreview) return
+    setBackupBusy('restore')
+    setBackupNotice(null)
+    try {
+      const outcome = await window.api.backup.restore(backupPreview.path)
+      if (!outcome.ok || !outcome.result) {
+        setBackupNotice({ ok: false, text: `恢复失败：${outcome.error ?? '未知原因'}` })
+        setBackupConfirm(false)
+        return
+      }
+      const result = outcome.result
+      setBackupPreview(null)
+      setBackupConfirm(false)
+      setBackupNotice({
+        ok: true,
+        text: result.migratedFrom
+          ? `恢复完成（数据从 v${result.migratedFrom} 迁移到当前版本），正在重新载入…`
+          : '恢复完成，正在重新载入…'
+      })
+      window.setTimeout(() => window.location.reload(), 900)
+    } catch (error) {
+      setBackupNotice({
+        ok: false,
+        text: `恢复失败：${error instanceof Error ? error.message : String(error)}`
+      })
+      setBackupConfirm(false)
+    } finally {
+      setBackupBusy(null)
+    }
+  }
+
+  const renderBackup = (): React.JSX.Element => {
+    const preview = backupPreview
+    return (
+      <section className="settings-section" id="settings-sec-backup">
+        <h3 className="settings-section__title">
+          <Icon name="upload" size={13} />
+          备份 / 恢复
+        </h3>
+        <p className="field__hint">
+          备份是一个 .zip：数据库一致性快照（VACUUM INTO）、书文件、封面，以及列出
+          schemaVersion / appVersion / deviceId / createdAt 和逐文件 sha256 的 manifest.json。
+          不包含 API Key、朗读缓存和日志；可以存到 OneDrive 这类网盘目录。
+        </p>
+        <div className="modal__actions">
+          <button className="btn" onClick={() => void createBackupNow()} disabled={backupBusy !== null}>
+            {backupBusy === 'create' ? '正在备份…' : '新建备份'}
+          </button>
+          <button
+            className="btn btn--primary"
+            onClick={() => void inspectBackupNow()}
+            disabled={backupBusy !== null}
+          >
+            {backupBusy === 'inspect' ? '读取中…' : '从备份恢复…'}
+          </button>
+        </div>
+        <p className="field__hint">
+          恢复会覆盖当前书库、阅读进度与设置。确认前会先预览备份内容，并在恢复前把当前数据库
+          另存一份安全快照（数据目录下 <code>backups/</code>）。
+        </p>
+
+        {backupNotice && (
+          <div
+            className={`notice ${backupNotice.ok ? 'notice--ok' : 'notice--bad'}`}
+            role="status"
+            aria-live="polite"
+          >
+            {backupNotice.text}
+          </div>
+        )}
+
+        {preview && (
+          <div className="backup-preview">
+            <div className="backup-preview__head">
+              <span className="backup-preview__title">备份预览</span>
+              <button
+                className="btn btn--ghost btn--small"
+                onClick={resetBackupPreview}
+                disabled={backupBusy !== null}
+              >
+                关闭预览
+              </button>
+            </div>
+            <dl className="backup-preview__meta">
+              <div>
+                <dt>备份时间</dt>
+                <dd>{formatBackupTime(preview.manifest.createdAt)}</dd>
+              </div>
+              <div>
+                <dt>AYreader 版本</dt>
+                <dd>{preview.manifest.appVersion || '未知'}</dd>
+              </div>
+              <div>
+                <dt>数据版本</dt>
+                <dd>v{preview.manifest.schemaVersion}</dd>
+              </div>
+              <div>
+                <dt>书 / 封面</dt>
+                <dd>
+                  {preview.bookCount} 本 / {preview.coverCount} 张
+                </dd>
+              </div>
+              <div>
+                <dt>书文件大小</dt>
+                <dd>{formatBytes(preview.libraryBytes)}</dd>
+              </div>
+              <div>
+                <dt>备份文件大小</dt>
+                <dd>{formatBytes(preview.bytes)}</dd>
+              </div>
+              <div className="backup-preview__wide">
+                <dt>文件</dt>
+                <dd className="backup-preview__path" title={preview.path}>
+                  {preview.path}
+                </dd>
+              </div>
+            </dl>
+            {preview.warnings.map((warning) => (
+              <p className="field__hint" key={warning}>
+                {warning}
+              </p>
+            ))}
+
+            {!backupConfirm ? (
+              <div className="modal__actions">
+                <button
+                  className="btn btn--primary"
+                  onClick={() => setBackupConfirm(true)}
+                  disabled={backupBusy !== null}
+                >
+                  恢复这个备份
+                </button>
+              </div>
+            ) : (
+              <div className="settings-unsaved" role="alert">
+                <span className="settings-unsaved__text">
+                  确认覆盖当前书库、阅读进度与设置？此操作无法撤销（当前数据库会先另存快照）。
+                </span>
+                <div className="settings-unsaved__actions">
+                  <button
+                    className="btn btn--ghost btn--small"
+                    onClick={() => setBackupConfirm(false)}
+                    disabled={backupBusy !== null}
+                  >
+                    取消
+                  </button>
+                  <button
+                    className="btn btn--small"
+                    onClick={() => void restoreBackupNow()}
+                    disabled={backupBusy !== null}
+                  >
+                    {backupBusy === 'restore' ? '正在恢复…' : '确认恢复'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    )
+  }
+
   return (
     <div
       className={`modal-backdrop${closing ? ' is-closing' : ''}`}
@@ -1283,7 +1534,7 @@ export default function SettingsDialog({
             aria-orientation="vertical"
             onKeyDown={onTabKeyDown}
           >
-            {TABS.map((tab) => {
+            {tabs.map((tab) => {
               const active = activeTab === tab.id
               return (
                 <button
@@ -1344,6 +1595,7 @@ export default function SettingsDialog({
                 {activeTab === 'model' && renderModel()}
                 {activeTab === 'dictionary' && renderDictionary()}
                 {activeTab === 'tts' && renderTts()}
+                {activeTab === 'backup' && renderBackup()}
               </div>
             </div>
 

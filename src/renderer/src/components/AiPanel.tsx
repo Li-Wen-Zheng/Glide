@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
+import remend from 'remend'
 import remarkGfm from 'remark-gfm'
 import { AI_FONT_SIZE_MAX, AI_FONT_SIZE_MIN } from '@core/types'
 import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
@@ -68,6 +69,34 @@ const WORD_BLOCK_SELECTOR = [
 
 /** 中日韩文字：没有分词器，右键它们不该顺手"跳"到旁边的英文单词 */
 const CJK_CHAR = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/
+
+/**
+ * remend 只补"成对定界符"（`**文字` → `**文字**`），下面三类尾巴它不补、
+ * 会按字面量露一两个 token，流式慢时肉眼可见：
+ *  1) 末尾只剩一个开定界符：`**` / `` ` `` / `~~`（后面还没有内容）；
+ *  2) 方括号已经闭合、但 `(url)` 还没到：`[简单句]`（会先渲染成真的方括号）；
+ *  3) 有序列表的序号先到、点还没到：`1`（先当正文，随后又跳成列表标记）。
+ * 先摘掉这一小段再交给 remend；完整内容不受影响：闭合定界符会由 remend 原样补回。
+ */
+const STREAM_TAIL_PATTERNS = [
+  /[ \t]*!?\[[^[\]\n]{1,200}\][ \t]*$/,
+  /[ \t]*(?:\*{1,3}|`{1,3}|~{1,2})[ \t]*$/,
+  /\n[ \t]*\d{1,2}[ \t]*$/
+]
+
+/** 流式阶段补全半截 Markdown；done 阶段只走 remend，保证最终显示 = content */
+function markdownForDisplay(content: string, streaming: boolean): string {
+  let text = content
+  if (streaming) {
+    // 摘掉一类尾巴可能让另一类露出来（如 `**[x]**`），最多跑 4 轮直到稳定
+    for (let i = 0; i < 4; i += 1) {
+      const next = STREAM_TAIL_PATTERNS.reduce((acc, pattern) => acc.replace(pattern, ''), text)
+      if (next === text) break
+      text = next
+    }
+  }
+  return remend(text, { linkMode: 'text-only' })
+}
 
 /** 右键位置 → 英文单词 + 它所在的句子；中文没有分词器，返回 null */
 function wordUnderPoint(x: number, y: number): { word: string; sentence: string } | null {
@@ -314,7 +343,15 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
 
             {content && (
               <div className="ai-markdown">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown>
+                {/*
+                 * 流式内容随时可能停在半截 Markdown 上（未闭合的 **、反引号、
+                 * [链接](url）。直接把原始 content 交给 ReactMarkdown，会把
+                 * 标记符号当正文露出来，还会在闭合时整段重排。渲染前先让
+                 * remend 把未闭合的块补齐。复制 / 重新生成用的仍是原始 content。
+                 */}
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {markdownForDisplay(content, phase === 'streaming')}
+                </ReactMarkdown>
                 {phase === 'streaming' && <span className="ai-caret" />}
               </div>
             )}

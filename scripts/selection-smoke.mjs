@@ -409,7 +409,12 @@ try {
   })()`)
   record(
     '弹窗里右键单词弹出划词菜单',
-    panelMenuOpen === 'ok' && panelMenu?.unit === '单词' && panelMenu?.text === panelWord?.word && panelMenu?.items.length === 5,
+    panelMenuOpen === 'ok' &&
+      panelMenu?.unit === '单词' &&
+      panelMenu?.text === panelWord?.word &&
+      panelMenu?.items.includes('高亮') &&
+      panelMenu?.items.includes('笔记') &&
+      panelMenu.items.length === 7,
     { expected: panelWord?.word, menu: panelMenu }
   )
   await shot('sel-3b-ai-word-menu.png')
@@ -461,7 +466,15 @@ try {
     `Array.from(document.querySelectorAll('.sel-menu__item')).map(b => b.textContent.trim())`
   )
   const menuUnit = await evaluate(`document.querySelector('.sel-menu__unit')?.textContent ?? ''`)
-  record('点击弹出菜单且含五项', menuOpen === 'ok' && menuItems.length === 5, menuItems)
+  // D51 起菜单多了「高亮 / 笔记」两项：仍要求原有五项都在，并新增这两项
+  const requiredMenuItems = ['查词（欧路）', '加入生词本（欧路）', '问 AI', '高亮', '笔记', '复制', '朗读']
+  record(
+    '点击弹出菜单且含七项（含高亮/笔记）',
+    menuOpen === 'ok' &&
+      menuItems.length === requiredMenuItems.length &&
+      requiredMenuItems.every((label) => menuItems.some((item) => item.includes(label))),
+    menuItems
+  )
   record('菜单标记选中的是单词', menuUnit === '单词', { menuUnit })
   await shot('sel-4-menu.png')
 

@@ -27,7 +27,9 @@ import * as settingsRepo from '../db/repositories/settings'
 import * as bookStylesRepo from '../db/repositories/bookStyles'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
+import { registerBackupIpc } from './backup'
 import { registerEudicIpc } from './eudic'
+import { registerHighlightsIpc } from './highlights'
 import { registerReaderIpc } from './reader'
 import { registerTtsIpc } from './tts'
 import { titleBarOverlay, usesCustomChrome, type TitleBarTone } from '../window-chrome'
@@ -256,7 +258,9 @@ export function registerIpc(): void {
   })
 
   registerAiIpc()
+  registerBackupIpc()
   registerEudicIpc()
+  registerHighlightsIpc()
   registerReaderIpc()
   registerTtsIpc()
 }

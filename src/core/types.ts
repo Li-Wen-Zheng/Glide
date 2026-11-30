@@ -119,6 +119,41 @@ export interface AppApi {
     cache(): Promise<TtsCacheInfo>
     clearCache(): Promise<TtsCacheInfo>
   }
+  /**
+   * 备份 / 恢复（Windows 桌面版）。
+   *
+   * targetPath / 传路径的重载只给冒烟测试用：正常入口一律走主进程的
+   * 系统保存 / 打开对话框，渲染层拿不到任意写盘能力。
+   */
+  backup: {
+    /** 弹保存对话框 → 打包；取消返回 { canceled: true } */
+    create(targetPath?: string): Promise<BackupCreateResult>
+    /** 弹打开对话框 → 只读 manifest 做预览与兼容性检查；取消返回 { canceled: true } */
+    inspect(path?: string): Promise<BackupInspectResult>
+    /** 用户二次确认后真正覆盖恢复；失败不动现场数据 */
+    restore(path: string): Promise<BackupRestoreOutcome>
+  }
+  /**
+   * 高亮 / 笔记。
+   *
+   * 锚点存 CFI + quote + prefix/suffix：CFI 负责精确定位，quote 负责校验与
+   * 重排后的恢复（章内模糊搜索），prefix/suffix 帮忙在同文多处时选对那一段。
+   * 渲染走 CSS Custom Highlight，不改书页 DOM。
+   */
+  highlights: {
+    list(bookId: string): Promise<Highlight[]>
+    create(input: HighlightInput): Promise<Highlight>
+    /** 编辑笔记 / 改颜色 / 恢复后回写锚点 */
+    update(id: string, patch: HighlightPatch): Promise<Highlight>
+    remove(id: string): Promise<void>
+    /** 导出 JSON / CSV / Markdown；targetPath 只给冒烟测试用 */
+    exportFile(
+      bookId: string,
+      bookTitle: string,
+      format: HighlightExportFormat,
+      targetPath?: string
+    ): Promise<HighlightExportResult>
+  }
 }
 
 export interface Book {
@@ -518,6 +553,20 @@ export interface TtsConfigInput {
   azureKey?: string
 }
 
+/**
+ * 一条词边界（逐词高亮用）。
+ *
+ * 只有 Edge 档能拿到（Azure REST 没有词边界，见 docs/11 D52）。
+ * `offsetMs` / `durationMs` 相对**音频开头**，服务端原始单位是 100ns ticks，
+ * 主进程已换算成毫秒；`text` 是服务端回传的原文片段，可能把相邻词合成一条
+ * （例如 "to St. Louis" / "Nov. 3rd"），渲染层对齐时会拆成多个 Range。
+ */
+export interface TtsWord {
+  offsetMs: number
+  durationMs: number
+  text: string
+}
+
 export interface TtsSpeakResult {
   ok: boolean
   /** cache = 命中本地缓存；network = 现场合成；system = 系统语音兜底（浏览器/iOS） */
@@ -526,6 +575,10 @@ export interface TtsSpeakResult {
   ms?: number
   /** mp3 的 base64，直接塞进 <audio> 的 data: URL */
   data?: string
+  /** 逐词时间轴；null / undefined = 这档引擎没有（Azure），渲染层降级整句 */
+  words?: TtsWord[] | null
+  /** 这次实际用的引擎：TtsBar 据此显示「逐词」还是「整句」 */
+  engine?: TtsEngine
   error?: string
 }
 
@@ -533,6 +586,8 @@ export interface TtsPrepareResult {
   ok: boolean
   hit: boolean
   ms: number
+  /** 预取到的音频是否带逐词时间轴（渲染层据此决定要不要提前切词） */
+  hasWords?: boolean
   error?: string
 }
 
@@ -545,4 +600,130 @@ export interface TtsTestResult {
 export interface TtsCacheInfo {
   files: number
   bytes: number
+}
+
+// ---------------------------------------------------------------- 备份 / 恢复
+
+/** 备份清单里的一个文件；path 相对数据目录，POSIX 分隔符 */
+export interface BackupFileEntry {
+  path: string
+  size: number
+  sha256: string
+}
+
+/** 备份 zip 里的 manifest.json */
+export interface BackupManifest {
+  kind: 'ayreader-backup'
+  /** 生成备份时数据库的 PRAGMA user_version；比当前程序高就拒绝恢复 */
+  schemaVersion: number
+  appVersion: string
+  deviceId: string
+  createdAt: string
+  files: BackupFileEntry[]
+}
+
+export interface BackupPreview {
+  path: string
+  /** 备份 zip 本身的字节数 */
+  bytes: number
+  manifest: BackupManifest
+  bookCount: number
+  coverCount: number
+  libraryBytes: number
+  /** 给人看的提醒（旧版本自动迁移、来自另一台设备等） */
+  warnings: string[]
+}
+
+export interface BackupCreateResult {
+  canceled: boolean
+  path?: string
+  bytes?: number
+  fileCount?: number
+  createdAt?: string
+  error?: string
+}
+
+export interface BackupInspectResult {
+  canceled: boolean
+  preview?: BackupPreview
+  error?: string
+}
+
+export interface BackupRestoreOutcome {
+  ok: boolean
+  error?: string
+  result?: {
+    schemaVersion: number
+    appVersion: string
+    deviceId: string
+    createdAt: string
+    restoredFiles: number
+    /** 恢复前当前数据库的安全快照（绝对路径） */
+    safetyBackup: string
+    /** 旧版本备份恢复时被自动迁移的版本号；没迁移就没有这个字段 */
+    migratedFrom?: number
+  }
+}
+
+// ---------------------------------------------------------------- 高亮 / 笔记
+
+/** 纯高亮，或"高亮 + 笔记" */
+export type HighlightKind = 'highlight' | 'note'
+
+/** 颜色是固定的几档，方便 CSS 里预置 ::highlight 样式 */
+export type HighlightColor = 'amber' | 'green' | 'blue' | 'pink'
+
+export interface Highlight {
+  id: string
+  bookId: string
+  kind: HighlightKind
+  color: HighlightColor
+  /** 起点 / 终点的 EPUB CFI（都是 collapsed range 生成的 point CFI） */
+  cfiStart: string
+  cfiEnd: string
+  /** 归一化后的选中文字；重排后用它校验 CFI 有没有漂 */
+  quote: string
+  /** 选区前后各一小段正文，同文多处时用来挑对位置 */
+  prefix: string
+  suffix: string
+  note: string
+  /** 章节在 spine 里的下标与当时的目录标题（面板按章分组 / 跳转用） */
+  chapterIndex: number
+  chapterLabel: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface HighlightInput {
+  bookId: string
+  kind: HighlightKind
+  color: HighlightColor
+  cfiStart: string
+  cfiEnd: string
+  quote: string
+  prefix: string
+  suffix: string
+  note?: string
+  chapterIndex: number
+  chapterLabel: string
+}
+
+/** 编辑笔记 / 改颜色 / 恢复锚点后回写 CFI */
+export interface HighlightPatch {
+  kind?: HighlightKind
+  color?: HighlightColor
+  note?: string
+  cfiStart?: string
+  cfiEnd?: string
+  chapterIndex?: number
+  chapterLabel?: string
+}
+
+export type HighlightExportFormat = 'json' | 'csv' | 'markdown'
+
+export interface HighlightExportResult {
+  canceled: boolean
+  path?: string
+  bytes?: number
+  error?: string
 }

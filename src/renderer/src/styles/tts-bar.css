@@ -1,0 +1,69 @@
+/* 朗读播放条：贴着阅读页底部、底栏上方浮着的一条玻璃小药丸。
+   只做透明度入场：带位移的关键帧会和 translateX(-50%) 的居中抢 transform。 */
+.tts-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 58px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  color: var(--reader-ink);
+  font-size: 12.5px;
+  white-space: nowrap;
+  background: var(--reader-glass);
+  box-shadow: 0 6px 20px rgba(71, 51, 28, 0.18);
+  backdrop-filter: blur(14px) saturate(1.06);
+  pointer-events: auto;
+  transform: translateX(-50%);
+  animation: tts-bar-in 140ms ease-out both;
+}
+
+.tts-bar__text {
+  color: var(--reader-soft);
+}
+
+/* 当前词序号提亮一档，一眼能扫到进度 */
+.tts-bar__text b {
+  color: var(--reader-ink);
+  font-weight: 600;
+}
+
+/* 和底栏的翻页键同一套观感：默认柔色，悬停提亮 */
+.tts-bar__btn {
+  width: 28px;
+  height: 28px;
+  color: var(--reader-soft) !important;
+}
+
+.tts-bar__btn:hover:not(:disabled) {
+  color: var(--reader-ink) !important;
+  background: rgba(32, 36, 46, 0.06);
+}
+
+@keyframes tts-bar-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 小屏把播放条再压低一点，给底栏留出更多呼吸空间 */
+@media (max-width: 720px) {
+  .tts-bar {
+    bottom: 52px;
+    font-size: 12px;
+    padding: 6px 9px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tts-bar {
+    animation: none;
+  }
+}

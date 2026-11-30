@@ -707,6 +707,26 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       },
       cache: async () => ({ files: 0, bytes: 0 }),
       clearCache: async () => ({ files: 0, bytes: 0 })
+    },
+    // 备份/恢复是主进程 + 系统对话框能力，浏览器与 iOS 没有（Windows-only）
+    backup: {
+      create: async () => ({ canceled: true, error: '备份/恢复只在 Windows 桌面版可用' }),
+      inspect: async () => ({ canceled: true, error: '备份/恢复只在 Windows 桌面版可用' }),
+      restore: async () => ({ ok: false, error: '备份/恢复只在 Windows 桌面版可用' })
+    },
+    // 高亮/笔记同样只有桌面版；浏览器预览里给空列表 + 明确报错，别假装能用
+    highlights: {
+      list: async () => [],
+      create: async () => {
+        throw new Error('高亮 / 笔记只在 Windows 桌面版可用')
+      },
+      update: async () => {
+        throw new Error('高亮 / 笔记只在 Windows 桌面版可用')
+      },
+      remove: async () => {
+        throw new Error('高亮 / 笔记只在 Windows 桌面版可用')
+      },
+      exportFile: async () => ({ canceled: true, error: '导出只在 Windows 桌面版可用' })
     }
   }
 }

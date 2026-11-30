@@ -59,6 +59,34 @@ export interface ReaderCssOptions {
   fontFaceCss?: string
 }
 
+/**
+ * 存储的高亮 / 笔记：颜色 × 重叠层级 = 一个 CSS Custom Highlight 名。
+ * 名字必须和渲染层 `lib/highlights.ts::storedHighlightName` 完全一致；
+ * 层级越高盖在越上面（重叠时短句盖住整段）。
+ */
+function storedHighlightCss(p: Palette): string {
+  const palette: Record<string, string> = {
+    amber: 'rgba(232, 179, 74, 0.32)',
+    green: 'rgba(122, 158, 116, 0.30)',
+    blue: 'rgba(96, 134, 176, 0.28)',
+    pink: 'rgba(190, 116, 142, 0.26)'
+  }
+  const layers = 5
+  const lines: string[] = ['    /* 存储的高亮 / 笔记：颜色 × 层级（层级高的盖在重叠处上面） */']
+  for (const [color, background] of Object.entries(palette)) {
+    for (let layer = 0; layer < layers; layer += 1) {
+      lines.push(
+        `    ::highlight(ayreader-hl-${color}-${layer}) { background-color: ${background}; color: inherit; }`
+      )
+      // 笔记再加一条虚线下划线，和纯高亮区分开
+      lines.push(
+        `    ::highlight(ayreader-hl-note-${color}-${layer}) { background-color: ${background}; color: inherit; text-decoration-line: underline; text-decoration-style: dashed; text-decoration-color: ${p.muted}; text-underline-offset: 3px; }`
+      )
+    }
+  }
+  return lines.join('\n')
+}
+
 export function buildReaderCss(style: ReaderStyle, options?: ReaderCssOptions): string {
   const p = PALETTES[style.theme]
   const cjkStack = FONT_STACKS[style.fontFamily] ?? FONT_STACKS.serif
@@ -188,6 +216,18 @@ export function buildReaderCss(style: ReaderStyle, options?: ReaderCssOptions): 
       background-color: rgba(232, 179, 74, 0.16);
       color: inherit;
     }
+
+    /*
+     * 朗读逐词高亮：临时状态，只在播放期间存在。
+     * Edge 档用服务端词边界逐词推进；Azure 档/对齐失败时整段亮这一层。
+     * 名字必须和渲染层 lib/tts-highlight.ts::TTS_HIGHLIGHT 一致；
+     * 渲染层把 priority 设得比存储高亮高，重叠时正在读的词可见。
+     */
+    ::highlight(ayreader-tts) {
+      background-color: ${style.theme === 'dark' ? 'rgba(232, 179, 74, 0.34)' : 'rgba(217, 164, 65, 0.46)'};
+      color: inherit;
+    }
+${storedHighlightCss(p)}
 
     /* 拖选出来的 native 选区：用同色系标出，和悬停色区分开 */
     ::selection {
