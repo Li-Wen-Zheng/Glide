@@ -35,6 +35,18 @@ let lastGridScrollTop = 0
 let lastBooksCache: Book[] = []
 
 /**
+ * 合书前由 App 用刚查到的书库列表预置缓存。
+ *
+ * 打开一本书会调 markOpened，排序（COALESCE(last_opened_at, added_at) DESC）随之变化：
+ * 从第 2 位打开的书，回库时应排到第 1 位。如果这里还用打开前的旧缓存挂载书库，
+ * BookClosing 在 layout effect 里量到的就是旧位置，合书动画会飞回一个已经不属于它的格子。
+ * App 在 closeReader 里先 await 到最新列表再调这里，保证"量目标卡那一帧"的顺序与数据库一致。
+ */
+export function primeBooksCache(list: Book[]): void {
+  lastBooksCache = list
+}
+
+/**
  * Uint8Array → 独立 ArrayBuffer。
  * 不直接传 Uint8Array 给 File 构造函数：TS 严格模式下对 SharedArrayBuffer 视图不友好，
  * 复制一份还能避免 Blob 引用到别处会改的内存。

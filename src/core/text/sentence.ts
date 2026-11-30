@@ -69,31 +69,84 @@ export interface SentenceSpan {
   end: number
 }
 
+/** 左边最近一个句末标点的下标；没有返回 -1 */
+function lastTerminatorBefore(text: string, index: number): number {
+  for (let i = index - 1; i >= 0; i--) {
+    if (isSentenceEnd(text, i)) return i
+  }
+  return -1
+}
+
+/** 以 terminator 结尾的这句从哪里开始（返回起点下标） */
+function sentenceStartFor(text: string, terminator: number): number {
+  for (let i = terminator - 1; i >= 0; i--) {
+    if (isSentenceEnd(text, i)) return i + 1
+  }
+  return 0
+}
+
+/** 句末标点之后紧跟的收尾引号/括号一起算进本句，返回吞完后的结束下标 */
+function closersEnd(text: string, from: number): number {
+  let end = from
+  while (end < text.length && CLOSERS.has(text[end])) end++
+  return end
+}
+
 /**
  * 找到 offset 所在的句子。
+ *
  * 找不到合适的边界（整段没有标点）时返回整段，保证永远有东西可发。
+ *
+ * 两种"光标停在句末标点之后"的情况要归到**左边那一句**，不能往后找下一句：
+ * - 段末的收尾引号/空白（用户截图 4：整段高亮）；向后已经找不到句末标点；
+ * - 英文对话里句号后的收尾引号（`"I'm fine." She turned.`）：停在 `”` 上时要的是
+ *   `"I'm fine."`，不是 `She turned.`。
  */
 export function findSentenceAt(text: string, offset: number): SentenceSpan {
   const length = text.length
   const clamped = Math.max(0, Math.min(offset, length))
 
-  // 向前找上一句的结束
-  let start = 0
-  for (let i = clamped - 1; i >= 0; i--) {
-    if (isSentenceEnd(text, i)) {
-      start = i + 1
-      break
+  // 光标正好停在收尾引号/括号上，且它和左边最近的句末标点之间只有收尾符/标点/空白：
+  // 这一格属于左边那一句。
+  let preferLeftEnd = -1
+  if (clamped > 0 && CLOSERS.has(text[clamped] ?? '')) {
+    const leftEnd = lastTerminatorBefore(text, clamped)
+    if (leftEnd >= 0 && /^[^A-Za-z0-9]*$/.test(text.slice(leftEnd + 1, clamped))) {
+      preferLeftEnd = leftEnd
     }
   }
 
-  // 向后找本句的结束
-  let end = length
-  for (let i = clamped; i < length; i++) {
-    if (isSentenceEnd(text, i)) {
-      end = i + 1
-      // 把紧随其后的收尾引号/括号吞进本句
-      while (end < length && CLOSERS.has(text[end])) end++
-      break
+  let start = 0
+  let end = -1
+
+  if (preferLeftEnd >= 0) {
+    start = sentenceStartFor(text, preferLeftEnd)
+    end = closersEnd(text, preferLeftEnd + 1)
+  } else {
+    // 向前找上一句的结束
+    for (let i = clamped - 1; i >= 0; i--) {
+      if (isSentenceEnd(text, i)) {
+        start = i + 1
+        break
+      }
+    }
+    // 向后找本句的结束；句末标点后紧跟的收尾引号/括号吞进本句
+    for (let i = clamped; i < length; i++) {
+      if (isSentenceEnd(text, i)) {
+        end = closersEnd(text, i + 1)
+        break
+      }
+    }
+  }
+
+  if (end < 0) {
+    // 向后没有句末标点：回到左边最近的那个，取以它结束的整句（含收尾引号）
+    const lastEnd = lastTerminatorBefore(text, clamped)
+    if (lastEnd >= 0) {
+      start = sentenceStartFor(text, lastEnd)
+      end = closersEnd(text, lastEnd + 1)
+    } else {
+      end = length
     }
   }
 

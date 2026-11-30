@@ -139,7 +139,24 @@ const WORD_CHAR = /[A-Za-z0-9'\u2019-]/
 const CJK_CHAR = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 
 /**
- * 取 offset 所在的那个英文单词。
+ * 中日韩标点（。、，！？「」等全角标点）。
+ * 中文没有分词器，悬停到这些标点上仍应退化成"整句"，和汉字一个待遇。
+ */
+const CJK_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/
+
+/**
+ * 句末 / 收尾标点：从标点向左找词时跳过它们。
+ * 只跳标点、不跳空白——跳过空白就会跨行/跨词，又回到"选到隔壁那个词"的老毛病。
+ */
+const TRAILING_PUNCT =
+  /[.,!?;:'"\u2018\u2019\u201c\u201d\u2014\u2013\u2026\u00b7\u203a\u2039)\]}>\u3001\u3002\uff0c\uff01\uff1f\uff1b\uff1a\uff09\u300d\u300f\u3011\u300b\u3009\u3008]/
+
+/**
+ * 取 offset 所在（或紧挨着）的那个英文单词。
+ *
+ * 光标落在标点上时**先向左找**：人指的是标点前面那个词（`go,` 要的是 go、
+ * `parted.` 要的是 parted）。旧实现只会向右扫，行末逗号于是跨过换行选到了
+ * 下一行开头那个词（用户截图 3）。向左找不到词时才退回向右找最近的一个词。
  * 中文没有分词器，这里会返回 null，调用方退化成"整句"。
  */
 export function wordAtOffset(text: string, offset: number): WordSpan | null {
@@ -147,7 +164,19 @@ export function wordAtOffset(text: string, offset: number): WordSpan | null {
 
   let index = Math.min(offset, text.length - 1)
   if (!WORD_CHAR.test(text[index])) {
-    // 光标落在空白/标点上，向右找最近的一个词
+    // 标点：先向左跳过句末/收尾标点，找紧挨着的那个词
+    let left = index
+    while (left >= 0 && TRAILING_PUNCT.test(text[left])) left -= 1
+    if (left >= 0 && WORD_CHAR.test(text[left])) {
+      let start = left
+      let end = left + 1
+      while (start > 0 && WORD_CHAR.test(text[start - 1])) start -= 1
+      while (end < text.length && WORD_CHAR.test(text[end])) end += 1
+      while (start < end && /['\u2018\u2019-]/.test(text[start])) start += 1
+      while (end > start && /['\u2018\u2019-]/.test(text[end - 1])) end -= 1
+      if (end > start) return { start, end, text: text.slice(start, end) }
+    }
+    // 向左没有词（行首标点、括号等）→ 退回向右找最近的一个词
     let j = index
     while (j < text.length && !WORD_CHAR.test(text[j])) j++
     if (j >= text.length) return null
@@ -188,12 +217,28 @@ function insideRect(rect: DOMRect, x: number, y: number, pad: number): boolean {
   return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad
 }
 
+/** 两个字符盒子是否在视觉上的同一行（容差半行高，斜体/超链接的 1px 抖动也算同行） */
+function sameLine(a: DOMRect, b: DOMRect): boolean {
+  const tolerance = Math.max(2, Math.min(a.height, b.height) * 0.5)
+  return Math.abs(a.top - b.top) < tolerance
+}
+
 /** 点到矩形的距离（在内部时为 0）：两个候选都擦边时挑更近的那个 */
 function distanceToRect(rect: DOMRect, x: number, y: number): number {
   const dx = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0
   const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
   return Math.hypot(dx, dy)
 }
+
+/**
+ * 命中的是什么。
+ * - word：字格里的字母/数字（正常取词）
+ * - space：空白字符（只可能落到"取后面那个词"或空白两种结果）
+ * - punct：英文标点（向左取词；取不到就当空白）
+ * - cjk：汉字 / 假名 / 谚文 / 中文标点（没有分词器，调用方退化成整句）
+ * - blank：指针下没有字（段右侧留白、行间空隙）
+ */
+export type WordPointKind = 'word' | 'space' | 'punct' | 'cjk' | 'blank'
 
 /** 指针下命中的那一处 */
 export interface WordPoint {
@@ -203,6 +248,10 @@ export interface WordPoint {
   word: WordSpan | null
   /** 指针是否真的落在字格里；false = 停在段右侧留白/行间空隙，不该取词 */
   onText: boolean
+  /** 命中的字符类别：悬停/点击据此决定"选词、退化成整句、还是当空白" */
+  kind: WordPointKind
+  /** 命中的那个字符（调试与测试用） */
+  char: string
 }
 
 /**
@@ -226,7 +275,9 @@ export function wordAtPoint(doc: Document, block: HTMLElement, x: number, y: num
     const rect = charRectAt(doc, block, offset)
     if (rect) candidates.push({ offset, rect })
   }
-  if (!candidates.length) return { offset: base, word: null, onText: false }
+  if (!candidates.length) {
+    return { offset: base, word: null, onText: false, kind: 'blank', char: '' }
+  }
 
   // 先判"正落在字格里"；都不在时再用容差，取离指针最近的那个
   const exact = candidates.find((item) => insideRect(item.rect, x, y, 0))
@@ -237,16 +288,40 @@ export function wordAtPoint(doc: Document, block: HTMLElement, x: number, y: num
     candidates
       .filter((item) => insideRect(item.rect, x, y, pad))
       .sort((a, b) => distanceToRect(a.rect, x, y) - distanceToRect(b.rect, x, y))[0]
-  if (!hit) return { offset: base, word: null, onText: false }
+  if (!hit) return { offset: base, word: null, onText: false, kind: 'blank', char: '' }
 
   const char = text[hit.offset] ?? ''
-  // 中文没有分词器：命中的是汉字/假名/谚文时**不要**向右找英文词，
+  // 中文没有分词器：命中的是汉字/假名/谚文/中文标点时**不要**向右找英文词，
   // 否则悬停「第」会把后面老远的「3」点亮，还会让欧路词典以为选到了单词。
   // 交给调用方退化成"整句"，和 docs/11「中文取词仍退化整句」保持一致。
-  const word = CJK_CHAR.test(char) ? null : wordAtOffset(text, hit.offset)
-  // 段尾的空白字符（收尾的换行/空格）不算"文字"：它后面已经没有词了，点它应当视作点空白
-  const blank = !word && /\s/.test(char)
-  return { offset: hit.offset, word, onText: !blank }
+  if (CJK_CHAR.test(char) || CJK_PUNCT.test(char)) {
+    return { offset: hit.offset, word: null, onText: true, kind: 'cjk', char }
+  }
+
+  const word = wordAtOffset(text, hit.offset)
+  if (word) {
+    // 标点/空白上取到的词必须和指针命中的那个字在**同一视觉行**：
+    // 行末逗号向右找词会跨过换行，点亮下一行开头那个词（用户截图 3）。
+    if (!WORD_CHAR.test(char)) {
+      const anchorIndex = Math.min(Math.max(hit.offset, word.start), word.end - 1)
+      const anchorRect = charRectAt(doc, block, anchorIndex)
+      if (anchorRect && !sameLine(anchorRect, hit.rect)) {
+        return { offset: hit.offset, word: null, onText: false, kind: 'blank', char }
+      }
+    }
+    const kind: WordPointKind = WORD_CHAR.test(char)
+      ? 'word'
+      : /\s/.test(char)
+        ? 'space'
+        : 'punct'
+    return { offset: hit.offset, word, onText: true, kind, char }
+  }
+
+  // 取不到词：空白当点空（不取词）；标点标成 punct，让点击仍能退化成"整句"
+  if (!char || /\s/.test(char)) {
+    return { offset: hit.offset, word: null, onText: false, kind: 'blank', char }
+  }
+  return { offset: hit.offset, word: null, onText: true, kind: 'punct', char }
 }
 
 /** 用户自己拖出来的一段选区（可能跨段、可能是中文），菜单里统一叫"选区" */
@@ -314,6 +389,10 @@ export const HOVER_INK_CLASS = 'ayreader-hover-ink'
  *
  * `getClientRects()` 会把一行文字拆成很多小段（斜体、<em>、标点都会断），
  * 直接逐段画会变成一串碎片。这里按 top 分组取并集，一行只留一个盒子。
+ *
+ * 但"同一 top"不等于"同一行"：双页/双栏排版里左右两栏同一高度的行 top 相同，
+ * 只按 top 合并会把两条栏并成一条横跨中缝的宽条（用户截图 4 的"背景重复/条纹"）。
+ * 所以合并再加一个水平距离条件——只接上同一栏里被行内元素切开的相邻碎片。
  */
 function mergeLineRects(rects: DOMRect[]): DOMRect[] {
   const sorted = rects
@@ -324,7 +403,10 @@ function mergeLineRects(rects: DOMRect[]): DOMRect[] {
   for (const rect of sorted) {
     const last = lines[lines.length - 1]
     // 同一行的判定放宽到半行高：超链接/斜体造成的 1px 上下抖动也算同一行
-    if (last && Math.abs(rect.top - last.top) < Math.max(2, last.height * 0.5)) {
+    const sameRow = last && Math.abs(rect.top - last.top) < Math.max(2, last.height * 0.5)
+    // 行内碎片之间的空隙很小；跨栏的空隙是整条中缝/页边，宽度远大于一个字高
+    const nearEnough = last && rect.left - last.right <= Math.max(6, last.height * 0.8)
+    if (last && sameRow && nearEnough) {
       const left = Math.min(last.left, rect.left)
       const top = Math.min(last.top, rect.top)
       const right = Math.max(last.right, rect.right)

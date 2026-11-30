@@ -131,8 +131,8 @@ interface HoverPoint {
   sentenceText: string
   /** 整句在块文本里的起始偏移，同样用来区分"文字相同、位置不同"的两处 */
   sentenceStart: number
-  /** 现在画的是词还是整句 */
-  tone: 'word' | 'range'
+  /** 现在画的是词 / 整句 / 整段（Ctrl+Shift） */
+  tone: 'word' | 'range' | 'block'
 }
 
 /** 修饰键的按住状态：鼠标事件里没有"只按键不动鼠标"的时刻，只能自己记 */
@@ -493,6 +493,15 @@ export default function Reader({
     menuOpenRef.current = Boolean(menu)
   }, [menu])
 
+  /** 朗读音频：只保留一个 <audio>，新的一次朗读先停掉旧的 */
+  const ttsAudioRef = useRef<HTMLAudioElement | null>(null)
+  useEffect(
+    () => () => {
+      ttsAudioRef.current?.pause()
+    },
+    []
+  )
+
   /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
   useEffect(() => {
     overlayRef.current =
@@ -545,26 +554,36 @@ export default function Reader({
    *
    * 但**词要比位置**：同一段里 the…the 这种重复词，只比文字会让高亮停在旧的那一处。
    * 整句不比词的位置——按住 Shift 在句子里换词时，整句底衬应当保持稳定，
-   * 不能每换一个词就重新从词向两端长一次。
+   * 不能每换一个词就重新从词向两端长一次。整段同理：同一块里移动不重画。
    */
   const sameHoverSpot = (a: HoverPoint | null, b: HoverPoint | null): boolean => {
     if (!a || !b) return false
     if (a.block !== b.block || a.tone !== b.tone) return false
     if (b.tone === 'word') return a.wordStart === b.wordStart && b.wordText.length > 0
+    if (b.tone === 'block') return true
     return a.sentenceStart === b.sentenceStart && b.sentenceText.length > 0
   }
 
   /**
-   * 光标位置 → 高亮。按住修饰键时从"当前词"向整句扩开。
+   * 光标位置 → 高亮。
    *
-   * `sentence` 由调用方给，而不是从事件里读：键盘按下/松开修饰键时也要重画；
-   * 那种时刻没有鼠标事件。
+   * - 按住 Ctrl+Shift（且设置里开着「选整段」）→ 整段底色，悬停在段末标点/留白上也亮；
+   * - 按住整句修饰键 → 整句底色（中文 / 标点也照旧退化成整句）；
+   * - 不按键 → 只亮指针下那个词；停在标点上时亮它左边那个词；
+   *   停在留白 / 行间空隙上则清掉高亮，**不**退化成整句或整段（用户截图 2/3/4）。
    *
-   * 命中判定交给 `wordAtPoint`：它用指针左右两个字格的矩形判断"到底点在哪个字上"，
-   * 停在段右侧留白时返回 onText=false——这时候要清掉高亮，而不是选下一行的词。
+   * `sentence` / `paragraph` 由调用方给，而不是从事件里读：键盘按下/松开修饰键时
+   * 也要重画，那种时刻没有鼠标事件。
    */
   const updateHover = useCallback(
-    (doc: Document, target: EventTarget | null, x: number, y: number, sentence: boolean): void => {
+    (
+      doc: Document,
+      target: EventTarget | null,
+      x: number,
+      y: number,
+      sentence: boolean,
+      paragraph: boolean
+    ): void => {
       const block = (target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
       const raw = block?.textContent ?? ''
       if (!block || !raw.trim()) {
@@ -573,16 +592,47 @@ export default function Reader({
       }
 
       const point = wordAtPoint(doc, block, x, y)
-      if (!point.onText) {
-        clearHover()
-        return
-      }
-
       const word = point.word
       const wordRange = word ? rangeFromOffsets(doc, block, word.start, word.end) : null
       const span = findSentenceAt(raw, point.offset)
       const sentenceRange = rangeFromOffsets(doc, block, span.start, span.end)
       const sentenceText = normalizeWhitespace(raw.slice(span.start, span.end))
+
+      // 整段手势：只要落在这一段上就亮整段（包括段末标点、段内留白）
+      if (paragraph) {
+        const blockRange = doc.createRange()
+        blockRange.selectNodeContents(block)
+        const next: HoverPoint = {
+          doc,
+          block,
+          x,
+          y,
+          wordRange,
+          wordText: word?.text ?? '',
+          wordStart: word?.start ?? -1,
+          sentenceRange,
+          sentenceText,
+          sentenceStart: span.start,
+          tone: 'block'
+        }
+        if (sameHoverSpot(hoverRef.current, next)) {
+          hoverRef.current = next
+          return
+        }
+        hoverRef.current = next
+        paintHoverInk(doc, blockRange, { tone: 'range' })
+        return
+      }
+
+      if (!point.onText) {
+        clearHover()
+        return
+      }
+
+      // 整句修饰键：不管命中词/标点/中文，都按整句画；
+      // 不按键时只有中文（没有分词器）才退化成整句，英文标点只亮它左边的词。
+      const sentenceHighlight = sentence || point.kind === 'cjk'
+      const tone: 'word' | 'range' = sentenceHighlight && sentenceRange ? 'range' : 'word'
 
       const next: HoverPoint = {
         doc,
@@ -592,13 +642,17 @@ export default function Reader({
         wordRange,
         wordText: word?.text ?? '',
         wordStart: word?.start ?? -1,
-        // 中文没有分词器：没有"词"的时候退化成整句
         sentenceRange,
         sentenceText,
         sentenceStart: span.start,
-        tone: sentence && sentenceRange ? 'range' : 'word'
+        tone
       }
-      if (next.tone === 'word' && !wordRange) next.tone = 'range'
+
+      if (tone === 'word' && !wordRange) {
+        // 命中标点但左右都取不到词（例如只有一个破折号）：别退化成整句，直接不亮
+        clearHover()
+        return
+      }
 
       if (sameHoverSpot(hoverRef.current, next)) {
         hoverRef.current = next
@@ -606,13 +660,11 @@ export default function Reader({
       }
       hoverRef.current = next
 
-      if (next.tone === 'range' && sentenceRange) {
+      if (tone === 'range' && sentenceRange) {
         // 从当前词的位置向两端长出去（origin = 词的范围）
         paintHoverInk(doc, sentenceRange, { tone: 'range', origin: wordRange })
       } else if (wordRange) {
         paintHoverInk(doc, wordRange, { tone: 'word' })
-      } else if (sentenceRange) {
-        paintHoverInk(doc, sentenceRange, { tone: 'range' })
       } else {
         fadeHoverInk(doc)
       }
@@ -632,7 +684,12 @@ export default function Reader({
         : modifier === 'Alt'
           ? modifierDownRef.current.alt
           : modifierDownRef.current.control
-    updateHover(hover.doc, hover.block, hover.x, hover.y, held)
+    // Ctrl+Shift 选整段优先于整句修饰键（用户把整句键设成 Ctrl 时两者会重叠）
+    const paragraph =
+      interactionRef.current.paragraphSelection &&
+      modifierDownRef.current.control &&
+      modifierDownRef.current.shift
+    updateHover(hover.doc, hover.block, hover.x, hover.y, held, paragraph)
   }, [updateHover])
 
   /** 焦点可能不在书页 iframe 里（比如刚点过顶栏）：主窗口也听一遍修饰键 */
@@ -774,12 +831,28 @@ export default function Reader({
           return event.ctrlKey
         }
 
-        /** 光标位置 → 词或整句；菜单 / AI / 右键都从这一个入口取内容 */
+        /**
+         * 按住 Ctrl+Shift 选整段（设置里可关，默认开）。
+         * 整段优先于整句：用户的整句键可能是 Ctrl，Ctrl+Shift 会同时命中两者。
+         */
+        const isParagraphMode = (event: MouseEvent): boolean =>
+          interactionRef.current.paragraphSelection && event.ctrlKey && event.shiftKey
+
+        /** 光标位置 → 词 / 整句 / 整段；菜单 / AI / 右键都从这一个入口取内容 */
         const resolveAt = (doc: Document, event: MouseEvent): ResolvedSelection | null => {
           const block = (event.target as Element | null)?.closest(BLOCK_SELECTOR) as HTMLElement | null
           if (!block) return null
           const raw = block.textContent ?? ''
           if (!raw.trim()) return null
+
+          // Ctrl+Shift：整段。不要求准点在某字上——段末标点、段内留白都算这一段
+          if (isParagraphMode(event)) {
+            const range = doc.createRange()
+            range.selectNodeContents(block)
+            const text = normalizeWhitespace(raw)
+            if (!text) return null
+            return { unit: 'paragraph', text, word: null, sentence: text, range, block }
+          }
 
           // 先做字格命中判定：点在段右侧留白/行间空隙时直接返回 null，不当成"选了下一句"
           const point = wordAtPoint(doc, block, event.clientX, event.clientY)
@@ -788,7 +861,9 @@ export default function Reader({
 
           if (!isSentenceMode(event)) {
             const word = point.word
-            if (word) {
+            // 标点上取到的 word 是"左边那个词"（悬停时亮它）；点击标点仍然应该给整句菜单，
+            // 只有真点在词/词间空隙上才按单词处理。
+            if (word && point.kind !== 'punct' && point.kind !== 'cjk') {
               const range = rangeFromOffsets(doc, block, word.start, word.end)
               if (range) {
                 const sentenceSpan = findSentenceAt(raw, offset)
@@ -913,6 +988,9 @@ export default function Reader({
             before: target.before,
             after: target.after
           })
+          // 菜单一弹出就预取：用户从菜单移到「朗读」再点下去通常要 300~600ms，
+          // 这段时间足够把音频合成好，点下去基本是瞬发；就算不点，也只是多一条缓存。
+          void window.api.tts?.prepare?.(resolved.text, resolved.unit)
           setShowToc(false)
           setShowSettings(false)
         }
@@ -963,7 +1041,14 @@ export default function Reader({
               modifierDownRef.current.shift = mouse.shiftKey
               modifierDownRef.current.alt = mouse.altKey
               modifierDownRef.current.control = mouse.ctrlKey
-              updateHover(doc, mouse.target, mouse.clientX, mouse.clientY, isSentenceMode(mouse))
+              updateHover(
+                doc,
+                mouse.target,
+                mouse.clientX,
+                mouse.clientY,
+                isSentenceMode(mouse),
+                isParagraphMode(mouse)
+              )
             })
           })
 
@@ -1107,8 +1192,8 @@ export default function Reader({
             }
             mouse.preventDefault()
             mouse.stopPropagation()
-            // 按住修饰键点左键 = 直接把这一句发给 AI（等价于旧版的 Ctrl+点击）
-            if (isSentenceMode(mouse)) {
+            // 按住修饰键点左键 = 直接把这一句（Ctrl+Shift 时是整段）发给 AI
+            if (isParagraphMode(mouse) || isSentenceMode(mouse)) {
               askAiDirect(doc, index, resolved)
               return
             }
@@ -1991,17 +2076,42 @@ export default function Reader({
     }
   }, [menu, showToast, closeMenu])
 
-  const speakFromMenu = useCallback(() => {
+  /**
+   * 朗读：桌面版走 Edge / Azure 的神经网络音色（主进程合成 + 本地缓存），
+   * 浏览器/iOS 由 web-api 退化成系统语音。
+   *
+   * 菜单弹出时已经预取过同一段文字，所以正常情况下这里是缓存命中、几乎瞬发。
+   */
+  const speakFromMenu = useCallback(async (): Promise<void> => {
     if (!menu) return
     const text = menu.word ?? menu.text
+    const unit = menu.unit
     closeMenu()
 
-    // 本地词典的真人发音随词典一起移除；这里用系统 TTS
-    const utterance = new SpeechSynthesisUtterance(text)
-    utterance.lang = menu.word ? 'en-US' : /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US'
-    utterance.rate = 0.92
-    window.speechSynthesis.speak(utterance)
-  }, [menu, closeMenu])
+    // 老版本主进程没有 tts 接口：退回系统语音，别让朗读直接失效
+    if (!window.api.tts) {
+      const utterance = new SpeechSynthesisUtterance(text)
+      utterance.lang = /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US'
+      utterance.rate = 0.92
+      window.speechSynthesis.speak(utterance)
+      return
+    }
+
+    try {
+      const result = await window.api.tts.speak(text, unit)
+      if (!result.ok || !result.data) {
+        showToast(result.error ?? '朗读失败：去「设置 → 朗读」看看引擎', 'bad')
+        return
+      }
+      const audio = ttsAudioRef.current ?? new Audio()
+      ttsAudioRef.current = audio
+      audio.pause()
+      audio.src = `data:audio/mpeg;base64,${result.data}`
+      await audio.play()
+    } catch (e) {
+      showToast(`朗读失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
+    }
+  }, [menu, closeMenu, showToast])
 
   const percent = Math.round(fraction * 100)
   const showPages = style.flow !== 'scrolled'
@@ -2035,7 +2145,14 @@ export default function Reader({
           )}
         </div>
         <span className="reader__hint">
-          悬停选词 · <kbd>{modifierLabel}</kbd> 选整句 · 点击出菜单
+          悬停选词 · <kbd>{modifierLabel}</kbd> 选整句
+          {interaction.paragraphSelection && (
+            <>
+              {' · '}
+              <kbd>Ctrl+Shift</kbd> 选整段
+            </>
+          )}
+          {' · '}点击出菜单
         </span>
         <div className="reader__actions">
           <button

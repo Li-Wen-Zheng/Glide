@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Book, BookMotion, ReaderTheme } from '@core/types'
-import Library from './pages/Library'
+import Library, { primeBooksCache } from './pages/Library'
 import Reader from './pages/Reader'
 import Splash from './components/Splash'
 import BookOpening from './components/BookOpening'
@@ -61,6 +61,13 @@ export default function App(): React.JSX.Element {
   const [readerEntering, setReaderEntering] = useState(false)
   const bookCacheRef = useRef<Map<string, { book: Book; coverSrc: string | null }>>(new Map())
   const readerSessionRef = useRef(0)
+  /**
+   * 已经发起合书的阅读会话。
+   * Reader 自己的 leavingRef 已经挡了重复点击，这里再按会话去重一层：closeReader 现在要先
+   * await 一次查库再挂书库，连点/StrictMode 双跑如果进来两次，第二次会在第一个 await 期间
+   * 通过 route 检查，导致合书层被重复挂载、动画重播。
+   */
+  const closingSessionRef = useRef<number | null>(null)
   const openingRef = useRef<OpeningState | null>(null)
   openingRef.current = opening
   const routeRef = useRef<Route>(route)
@@ -97,7 +104,10 @@ export default function App(): React.JSX.Element {
 
   /**
    * 从阅读器退出：
-   * - 书库立即挂载在底层（恢复滚动位置，合书动画当帧就能量到目标书卡坐标）
+   * - 先等一次最新的书库列表：打开这本书时 Reader 已经 markOpened，排序（最近读的在前）
+   *   会把它挪到第 1 位；合书动画必须量"回来以后"的书卡位置，所以挂书库之前要把顺序
+   *   同步给 Library 的缓存，不能让它在旧缓存上先量一帧再被 refresh 挪走。
+   * - 然后书库立即挂载在底层（恢复滚动位置，合书动画当帧就能量到目标书卡坐标）
    * - Reader 在同一 React 槽位保留到纸幕盖住它为止；具体多久由当前开合样式
    *   的 readerCoverMs 决定，BookClosing 通过 onCovered 通知，不再写死 95ms
    */
@@ -107,6 +117,9 @@ export default function App(): React.JSX.Element {
       const currentRoute = routeRef.current
       const sessionKey =
         currentRoute.name === 'reader' ? currentRoute.sessionKey : readerSessionRef.current
+      // 同一个阅读会话只合一次：第二个请求会在下面的 await 窗口里进来
+      if (closingSessionRef.current === sessionKey) return
+      closingSessionRef.current = sessionKey
       const cached = bookCacheRef.current.get(bookId)
       // 一套样式同时决定开与合：合书这一刻把样式冻结下来，Reader 自淡出与否、
       // 舞台时间线都按它走
@@ -116,22 +129,37 @@ export default function App(): React.JSX.Element {
       // 书库马上要挂到底下接住合上的书：这一份实例不再播入场淡入
       returnedLibraryRef.current = true
 
-      setOpening(null)
-      setReaderReady(false)
-      setReaderEntering(false)
-      setClosing({
-        bookId,
-        book: cached?.book,
-        coverSrc: cached?.coverSrc,
-        theme,
-        motion
-      })
-      setClosingReader({
-        bookId,
-        sessionKey,
-        fadeReaderOnBack: closeSpec.fadeReaderOnBack
-      })
-      setRoute({ name: 'library' })
+      const mountLibrary = (): void => {
+        // await 期间如果已经开始了下一次开书，这次合书作废（防御：正常交互不会发生）
+        if (readerSessionRef.current !== sessionKey) return
+        setOpening(null)
+        setReaderReady(false)
+        setReaderEntering(false)
+        setClosing({
+          bookId,
+          book: cached?.book,
+          coverSrc: cached?.coverSrc,
+          theme,
+          motion
+        })
+        setClosingReader({
+          bookId,
+          sessionKey,
+          fadeReaderOnBack: closeSpec.fadeReaderOnBack
+        })
+        setRoute({ name: 'library' })
+      }
+
+      // 为什么 await 查库、而不是本地乐观重排：
+      // Reader 的 books.touch 是 fire-and-forget 的 IPC；如果它还没落库，本地把书挪到最前
+      // 就会和数据库最终顺序不一致。而 touch 先于这次 list 发出，同一渲染进程到主进程的
+      // invoke 按发送顺序处理，所以这里查到的列表就是回来以后书库的最终顺序。
+      // 查库失败（IPC 异常）就沿用旧缓存继续挂载——合书动画不能因为一次读取失败不播。
+      void window.api.books
+        .list()
+        .then((list) => primeBooksCache(list))
+        .catch((error: unknown) => console.warn('合书前刷新书库顺序失败，沿用旧缓存', error))
+        .then(mountLibrary)
     },
     [clearTimers]
   )

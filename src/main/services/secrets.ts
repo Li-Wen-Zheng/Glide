@@ -18,15 +18,22 @@ import { join } from 'node:path'
  * 每个密钥一个文件：AI Key 沿用历史文件名 secrets.bin，欧路授权码用 secrets-eudic.bin，
  * 这样老用户的 secrets.bin 不用迁移，两个功能也不会互相覆盖。
  */
-type SecretName = 'ai' | 'eudic'
+type SecretName = 'ai' | 'eudic' | 'tts'
+
+const SECRET_FILES: Record<SecretName, string> = {
+  ai: 'secrets.bin',
+  eudic: 'secrets-eudic.bin',
+  tts: 'secrets-tts.bin'
+}
 
 const secretFile = (name: SecretName): string =>
-  join(app.getPath('userData'), name === 'ai' ? 'secrets.bin' : 'secrets-eudic.bin')
+  join(app.getPath('userData'), SECRET_FILES[name])
 
 /** 报错时给用户看的名字，避免把欧路授权码说成 API Key */
 const SECRET_LABEL: Record<SecretName, string> = {
   ai: 'API Key',
-  eudic: '欧路授权码'
+  eudic: '欧路授权码',
+  tts: 'Azure 语音 Key'
 }
 
 async function saveSecret(name: SecretName, value: string): Promise<void> {
@@ -78,3 +85,9 @@ export const clearApiKey = (): Promise<void> => clearSecret('ai')
 export const saveEudicToken = (token: string): Promise<void> => saveSecret('eudic', token)
 export const loadEudicToken = (): Promise<string | null> => loadSecret('eudic')
 export const clearEudicToken = (): Promise<void> => clearSecret('eudic')
+
+// ---------------------------------------------------------------- Azure 语音 Key
+
+export const saveTtsKey = (key: string): Promise<void> => saveSecret('tts', key)
+export const loadTtsKey = (): Promise<string | null> => loadSecret('tts')
+export const clearTtsKey = (): Promise<void> => clearSecret('tts')

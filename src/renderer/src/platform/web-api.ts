@@ -16,7 +16,8 @@ import type {
   EudicOpenResult,
   EudicVerifyResult,
   ReadingProgress,
-  ReaderStyle
+  ReaderStyle,
+  TtsConfig
 } from '@core/types'
 import {
   DEFAULT_APPEARANCE,
@@ -56,6 +57,7 @@ const LS = {
   appearance: 'ayreader.web.appearance',
   pageMaps: 'ayreader.web.page-maps',
   ai: 'ayreader.web.ai',
+  tts: 'ayreader.web.tts',
   seeded: 'ayreader.web.seeded',
   coverMime: 'ayreader.web.cover-mime'
 } as const
@@ -287,6 +289,23 @@ function readAiConfig(): AiConfig {
     thinking: false
   })
   return { ...saved, hasKey: Boolean(readApiKey()) }
+}
+
+/** 浏览器/手机只存引擎和音色偏好，实际发声走系统语音；Azure Key 不在这边存 */
+function readTtsConfig(): TtsConfig {
+  const saved = readJson<Omit<TtsConfig, 'hasAzureKey'>>(LS.tts, {
+    engine: 'edge',
+    voice: 'en-US-AvaMultilingualNeural',
+    rate: 1,
+    azureRegion: 'eastasia'
+  })
+  return {
+    engine: saved.engine === 'azure' ? 'azure' : 'edge',
+    voice: saved.voice || 'en-US-AvaMultilingualNeural',
+    rate: Number.isFinite(saved.rate) ? Math.min(1.3, Math.max(0.7, saved.rate)) : 1,
+    azureRegion: saved.azureRegion || 'eastasia',
+    hasAzureKey: false
+  }
 }
 
 function emit(id: string, event: AiStreamEvent): void {
@@ -647,6 +666,43 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         aiState.listeners.add(listener)
         return () => aiState.listeners.delete(listener)
       }
+    },
+
+    /**
+     * 朗读：浏览器/手机没有主进程代理，拿不到 Edge 的 WebSocket 头，也跨不过
+     * Azure 的 CORS，所以这里统一退化成系统语音（WKWebView 里就是 AVSpeechSynthesizer）。
+     * Edge / Azure 只在桌面版可用，设置页会据此显示说明。
+     */
+    tts: {
+      getConfig: async () => readTtsConfig(),
+      saveConfig: async (input) => {
+        const current = readTtsConfig()
+        const next = {
+          engine: input.engine === 'azure' ? 'azure' : input.engine ?? current.engine,
+          voice: input.voice?.trim() || current.voice,
+          rate: Number.isFinite(input.rate) ? Math.min(1.3, Math.max(0.7, input.rate as number)) : current.rate,
+          azureRegion: input.azureRegion?.trim() || current.azureRegion
+        }
+        writeJson(LS.tts, next)
+        return { ...next, hasAzureKey: false }
+      },
+      test: async () => ({
+        ok: false,
+        engine: readTtsConfig().engine,
+        message: '浏览器/手机版用系统语音，Edge 和 Azure 只在桌面版可用'
+      }),
+      prepare: async () => ({ ok: false, hit: false, ms: 0, error: '浏览器/手机版不支持预取' }),
+      speak: async (text, unit) => {
+        if (!('speechSynthesis' in window)) return { ok: false, error: '系统不支持语音合成' }
+        const utterance = new SpeechSynthesisUtterance(text)
+        utterance.lang = /[\u4e00-\u9fa5]/.test(text) ? 'zh-CN' : 'en-US'
+        utterance.rate = unit === 'word' ? 0.86 : 0.98
+        window.speechSynthesis.cancel()
+        window.speechSynthesis.speak(utterance)
+        return { ok: true, source: 'system', ms: 0 }
+      },
+      cache: async () => ({ files: 0, bytes: 0 }),
+      clearCache: async () => ({ files: 0, bytes: 0 })
     }
   }
 }

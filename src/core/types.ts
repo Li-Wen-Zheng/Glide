@@ -89,6 +89,22 @@ export interface AppApi {
     /** 订阅流式事件，返回取消订阅的函数 */
     onEvent(listener: (requestId: string, event: AiStreamEvent) => void): () => void
   }
+  /**
+   * 朗读。
+   *
+   * 桌面版走 Edge / Azure 的神经网络音色；浏览器和 iOS 没有自定义 WebSocket 与
+   * 主进程代理，退化成系统语音。Key 只进主进程的加密文件，界面永远看不到明文。
+   */
+  tts: {
+    getConfig(): Promise<TtsConfig>
+    saveConfig(input: TtsConfigInput): Promise<TtsConfig>
+    test(): Promise<TtsTestResult>
+    /** 选中/弹菜单时先合成到本地缓存，点「朗读」就不用等 */
+    prepare(text: string, unit: SelectionUnit): Promise<TtsPrepareResult>
+    speak(text: string, unit: SelectionUnit): Promise<TtsSpeakResult>
+    cache(): Promise<TtsCacheInfo>
+    clearCache(): Promise<TtsCacheInfo>
+  }
 }
 
 export interface Book {
@@ -334,11 +350,19 @@ export const DEFAULT_AI_CONFIG: AiConfig = {
 export type SelectionModifier = 'Shift' | 'Alt' | 'Control'
 
 export interface InteractionSettings {
+  /** 按住它把"词"扩成"整句"（可在设置里换 Shift / Alt / Ctrl） */
   sentenceModifier: SelectionModifier
+  /**
+   * 是否启用「Ctrl+Shift 选整段」：悬停高亮整段、点左键把整段发给 AI。
+   * 默认开；老数据没有这个字段时读成 true（只有显式关掉才失效），
+   * 关掉后 Ctrl+Shift 会落回原来的「整句修饰键」行为。
+   */
+  paragraphSelection: boolean
 }
 
 export const DEFAULT_INTERACTION: InteractionSettings = {
-  sentenceModifier: 'Shift'
+  sentenceModifier: 'Shift',
+  paragraphSelection: true
 }
 
 /** 本机欧路词典的探测结果；找不到时前端会自动退到剪贴板 */
@@ -443,5 +467,67 @@ export interface BookPageMap {
   total: number
 }
 
-/** 划词的单位：单词 / 一句话 / 用户自己拖出来的选区 */
-export type SelectionUnit = 'word' | 'sentence' | 'selection'
+/** 划词的单位：单词 / 一句话 / 用户自己拖出来的选区 / 整个段落（Ctrl+Shift 手势） */
+export type SelectionUnit = 'word' | 'sentence' | 'selection' | 'paragraph'
+
+// ---------------------------------------------------------------- 朗读（TTS）
+
+/**
+ * 朗读引擎。
+ *
+ * - `edge`：复刻 Edge 浏览器「大声朗读」的接口，免 Key、免费，音色就是 Azure Neural；
+ *   代价是非官方接口、要联网、微软随时可能改协议。
+ * - `azure`：微软官方语音接口，同一批音色；每月 50 万字符免费，超出约 ¥107/百万字符。
+ *   要自己申请 Key + 区域，发布给别人时应该用这个。
+ */
+export type TtsEngine = 'edge' | 'azure'
+
+export interface TtsConfig {
+  engine: TtsEngine
+  /** 音色短名，例如 en-US-AvaMultilingualNeural；Edge 与 Azure 用同一套名字 */
+  voice: string
+  /** 用户语速倍率 0.8~1.2；单词/句子还会各自再调整一点 */
+  rate: number
+  /** Azure 区域，例如 eastasia / eastus */
+  azureRegion: string
+  /** 只回「有没有配」，永远不回传明文 */
+  hasAzureKey: boolean
+}
+
+export interface TtsConfigInput {
+  engine?: TtsEngine
+  voice?: string
+  rate?: number
+  azureRegion?: string
+  /** undefined = 不改；空字符串 = 清除 */
+  azureKey?: string
+}
+
+export interface TtsSpeakResult {
+  ok: boolean
+  /** cache = 命中本地缓存；network = 现场合成；system = 系统语音兜底（浏览器/iOS） */
+  source?: 'cache' | 'network' | 'system'
+  /** 从调用到拿到音频的毫秒数（含排队） */
+  ms?: number
+  /** mp3 的 base64，直接塞进 <audio> 的 data: URL */
+  data?: string
+  error?: string
+}
+
+export interface TtsPrepareResult {
+  ok: boolean
+  hit: boolean
+  ms: number
+  error?: string
+}
+
+export interface TtsTestResult {
+  ok: boolean
+  message: string
+  engine: TtsEngine
+}
+
+export interface TtsCacheInfo {
+  files: number
+  bytes: number
+}

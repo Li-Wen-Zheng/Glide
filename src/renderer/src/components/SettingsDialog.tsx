@@ -9,7 +9,10 @@ import type {
   EudicNoteMode,
   InteractionSettings,
   ReaderTheme,
-  SelectionModifier
+  SelectionModifier,
+  TtsCacheInfo,
+  TtsConfig,
+  TtsTestResult
 } from '@core/types'
 import { DEFAULT_INTERACTION } from '@core/types'
 import { getShell } from '../platform'
@@ -22,7 +25,7 @@ import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import '../styles/settings.css'
 
-export type SettingsTab = 'appearance' | 'model' | 'dictionary'
+export type SettingsTab = 'appearance' | 'model' | 'dictionary' | 'tts'
 
 interface SettingsDialogProps {
   onClose: () => void
@@ -40,10 +43,21 @@ const MODIFIERS: Array<{ key: SelectionModifier; label: string }> = [
   { key: 'Control', label: 'Ctrl' }
 ]
 
+/** 主进程没热更新时 IPC 可能永不返回；给个上限，别让设置页卡死 */
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      window.setTimeout(() => reject(new Error('朗读接口超时：请完全退出应用再打开')), ms)
+    })
+  ])
+}
+
 const TABS: Array<{ id: SettingsTab; label: string; hint: string; icon: IconName }> = [
   { id: 'appearance', label: '界面', hint: '动效与划词', icon: 'appearance' },
   { id: 'model', label: '模型设置', hint: '接口与回答', icon: 'sparkles' },
-  { id: 'dictionary', label: '词典配置', hint: '欧路词典', icon: 'dict' }
+  { id: 'dictionary', label: '词典配置', hint: '欧路词典', icon: 'dict' },
+  { id: 'tts', label: '朗读', hint: 'Edge / Azure', icon: 'speaker' }
 ]
 
 export default function SettingsDialog({
@@ -74,6 +88,12 @@ export default function SettingsDialog({
   const [eudicToken, setEudicToken] = useState('')
   const [eudicBusy, setEudicBusy] = useState(false)
   const [eudicResult, setEudicResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const [ttsConfig, setTtsConfig] = useState<TtsConfig | null>(null)
+  const [ttsError, setTtsError] = useState<string | null>(null)
+  const [ttsKey, setTtsKey] = useState('')
+  const [ttsBusy, setTtsBusy] = useState(false)
+  const [ttsResult, setTtsResult] = useState<TtsTestResult | null>(null)
+  const [ttsCache, setTtsCache] = useState<TtsCacheInfo>({ files: 0, bytes: 0 })
   const [logs, setLogs] = useState<LogEntry[]>(() => getLogs())
   const [copiedLogs, setCopiedLogs] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -155,6 +175,19 @@ export default function SettingsDialog({
         setInteraction(interactionSettings)
         setEudic(eudicInfo)
         setEudicConfig(eudicCfg)
+        // 朗读配置单独读：主进程没热更新时这里会失败，不能让整个设置页卡在"读取中"
+        try {
+          if (!window.api.tts) throw new Error('当前版本没有朗读接口：请完全退出应用再打开')
+          const [ttsCfg, ttsCacheInfo] = await Promise.all([
+            withTimeout(window.api.tts.getConfig(), 4000),
+            withTimeout(window.api.tts.cache(), 4000)
+          ])
+          setTtsConfig(ttsCfg)
+          setTtsCache(ttsCacheInfo)
+          setTtsError(null)
+        } catch (e) {
+          setTtsError(e instanceof Error ? e.message : String(e))
+        }
       } catch (e) {
         setError(String(e))
       } finally {
@@ -174,6 +207,18 @@ export default function SettingsDialog({
   /** 修饰键即选即存：这是"手感"设置，不该还要点保存 */
   const changeModifier = async (modifier: SelectionModifier): Promise<void> => {
     const next = { ...interaction, sentenceModifier: modifier }
+    setInteraction(next)
+    try {
+      const saved = await window.api.settings.saveInteraction(next)
+      setInteraction(saved)
+    } catch {
+      // 保存失败就保留本地状态，下次打开会重新读
+    }
+  }
+
+  /** 「Ctrl+Shift 选整段」开关：同样是即改即存 */
+  const changeParagraphSelection = async (enabled: boolean): Promise<void> => {
+    const next = { ...interaction, paragraphSelection: enabled }
     setInteraction(next)
     try {
       const saved = await window.api.settings.saveInteraction(next)
@@ -258,6 +303,92 @@ export default function SettingsDialog({
       setEudicResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
     }
   }
+
+  // ---------------------------------------------------------------- 朗读
+
+  /** 引擎 / 音色 / 语速 / 区域：即选即存（和修饰键一样，这是手感设置） */
+  const patchTts = async (patch: Partial<TtsConfig> & { azureKey?: string }): Promise<void> => {
+    setTtsResult(null)
+    try {
+      setTtsConfig(await window.api.tts.saveConfig(patch))
+    } catch (e) {
+      setTtsResult({
+        ok: false,
+        engine: ttsConfig?.engine ?? 'edge',
+        message: e instanceof Error ? e.message : String(e)
+      })
+    }
+  }
+
+  const testTts = async (): Promise<void> => {
+    setTtsBusy(true)
+    setTtsResult(null)
+    try {
+      setTtsResult(await window.api.tts.test())
+    } catch (e) {
+      setTtsResult({
+        ok: false,
+        engine: ttsConfig?.engine ?? 'edge',
+        message: e instanceof Error ? e.message : String(e)
+      })
+    } finally {
+      setTtsBusy(false)
+    }
+  }
+
+  const saveTtsKey = async (): Promise<void> => {
+    const key = ttsKey.trim()
+    if (!key) {
+      setTtsResult({ ok: false, engine: 'azure', message: '先粘贴 Azure 语音 Key' })
+      return
+    }
+    setTtsBusy(true)
+    setTtsResult(null)
+    try {
+      setTtsConfig(await window.api.tts.saveConfig({ azureKey: key }))
+      setTtsKey('')
+      setTtsResult(await window.api.tts.test())
+    } catch (e) {
+      setTtsResult({ ok: false, engine: 'azure', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setTtsBusy(false)
+    }
+  }
+
+  const removeTtsKey = async (): Promise<void> => {
+    setTtsBusy(true)
+    try {
+      setTtsConfig(await window.api.tts.saveConfig({ azureKey: '' }))
+      setTtsResult({ ok: true, engine: 'azure', message: '已清除 Azure 语音 Key' })
+    } catch (e) {
+      setTtsResult({ ok: false, engine: 'azure', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setTtsBusy(false)
+    }
+  }
+
+  const clearTtsCache = async (): Promise<void> => {
+    try {
+      setTtsCache(await window.api.tts.clearCache())
+    } catch {
+      // 清缓存失败不打扰用户
+    }
+  }
+
+  /** 读取失败时手动重试；主进程刚重启过时也能把状态救回来 */
+  const reloadTts = async (): Promise<void> => {
+    setTtsError(null)
+    try {
+      if (!window.api.tts) throw new Error('当前版本没有朗读接口：请完全退出应用再打开')
+      setTtsConfig(await withTimeout(window.api.tts.getConfig(), 4000))
+      setTtsCache(await window.api.tts.cache().catch(() => ({ files: 0, bytes: 0 })))
+    } catch (e) {
+      setTtsError(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const formatBytes = (bytes: number): string =>
+    bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 
   const save = async (): Promise<AiConfig | null> => {
     setSaving(true)
@@ -405,25 +536,47 @@ export default function SettingsDialog({
         {loading ? (
           renderLoading('读取中…')
         ) : shell === 'electron' ? (
-          <div className="field">
-            <span className="field__label">选中整句的修饰键</span>
-            <div className="settings-modifiers">
-              {MODIFIERS.map((item) => (
-                <button
-                  key={item.key}
-                  className={`btn btn--small${interaction.sentenceModifier === item.key ? ' is-active' : ''}`}
-                  onClick={() => void changeModifier(item.key)}
-                >
-                  {item.label}
-                </button>
-              ))}
+          <>
+            <div className="field">
+              <span className="field__label">选中整句的修饰键</span>
+              <div className="settings-modifiers">
+                {MODIFIERS.map((item) => (
+                  <button
+                    key={item.key}
+                    className={`btn btn--small${interaction.sentenceModifier === item.key ? ' is-active' : ''}`}
+                    onClick={() => void changeModifier(item.key)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <span className="field__hint">
+                按住它把鼠标移到书上，选中的是一整句；不按就是单个词。
+                <br />
+                按住它点左键 = 直接把这一句发给 AI（不经过菜单）。
+              </span>
             </div>
-            <span className="field__hint">
-              按住它把鼠标移到书上，选中的是一整句；不按就是单个词。
-              <br />
-              按住它点左键 = 直接把这一句发给 AI（不经过菜单）。
-            </span>
-          </div>
+
+            <div className="field">
+              <span className="field__label">Ctrl+Shift 选整段</span>
+              <div className="settings-modifiers">
+                {[true, false].map((enabled) => (
+                  <button
+                    key={String(enabled)}
+                    className={`btn btn--small${interaction.paragraphSelection === enabled ? ' is-active' : ''}`}
+                    onClick={() => void changeParagraphSelection(enabled)}
+                  >
+                    {enabled ? '开' : '关'}
+                  </button>
+                ))}
+              </div>
+              <span className="field__hint">
+                按住 Ctrl+Shift 移到书上 = 高亮整段；按住 Ctrl+Shift 点左键 = 把整段发给 AI。
+                <br />
+                关掉后 Ctrl+Shift 会落回「整句修饰键」的行为。默认开。
+              </span>
+            </div>
+          </>
         ) : (
           <div className="field">
             <span className="field__label">触屏划词</span>
@@ -810,6 +963,200 @@ export default function SettingsDialog({
     </>
   )
 
+  const renderTts = (): React.JSX.Element => {
+    // 配置没读出来时不要显示"读取配置…"转圈到天荒地老：明确报错并给重试
+    if (!loading && !ttsConfig) {
+      return (
+        <section className="settings-section">
+          <h3 className="settings-section__title">
+            <Icon name="speaker" size={13} />
+            朗读
+          </h3>
+          <div className="notice notice--bad" role="alert">
+            朗读配置读取失败{ttsError ? `：${ttsError}` : '：主进程没有响应'}。
+            <br />
+            如果是刚更新过版本，请<strong>完全退出应用</strong>再打开（主进程不会热更新）。
+          </div>
+          <div className="modal__actions">
+            <button className="btn btn--small" onClick={() => void reloadTts()}>
+              重试
+            </button>
+          </div>
+        </section>
+      )
+    }
+    return (
+    <>
+      <section className="settings-section">
+        <h3 className="settings-section__title">
+          <Icon name="speaker" size={13} />
+          朗读引擎
+        </h3>
+        {loading || !ttsConfig ? (
+          renderLoading('读取配置…')
+        ) : (
+          <>
+            {shell !== 'electron' && (
+              <div className="notice notice--info" role="status">
+                Edge / Azure 只在桌面版可用；手机和浏览器会用系统语音朗读。
+              </div>
+            )}
+            <div className="settings-modifiers">
+              <button
+                className={`btn btn--small${ttsConfig.engine === 'edge' ? ' is-active' : ''}`}
+                onClick={() => void patchTts({ engine: 'edge' })}
+              >
+                Edge（免费）
+              </button>
+              <button
+                className={`btn btn--small${ttsConfig.engine === 'azure' ? ' is-active' : ''}`}
+                onClick={() => void patchTts({ engine: 'azure' })}
+              >
+                Azure（官方）
+              </button>
+            </div>
+            <p className="field__hint">
+              <strong>Edge</strong>：就是 Edge 浏览器「大声朗读」用的那批神经网络音色，免 Key、
+              免费用，听感接近真人。代价是要联网，而且是
+              <strong>非官方接口</strong>（微软没给商用授权）：自己用没问题，要发布给别人就该换 Azure。
+              <br />
+              <strong>Azure</strong>：微软官方语音接口，音色和 Edge 是同一批；每月 50 万字符免费，
+              超出约 ¥107 / 百万字符。需要自己申请 Key 和区域，发布版建议用它。
+              <br />
+              两种引擎读的都是合成音，不是真人录音；同一次点击的结果会缓存在本地，第二次不用重新合成。
+            </p>
+          </>
+        )}
+      </section>
+
+      <section className="settings-section">
+        <h3 className="settings-section__title">
+          <Icon name="sparkles" size={13} />
+          音色与语速
+        </h3>
+        {loading || !ttsConfig ? (
+          renderLoading('读取配置…')
+        ) : (
+          <>
+            <label className="field">
+              <span className="field__label">音色</span>
+              <select
+                className="field__input"
+                value={ttsConfig.voice}
+                onChange={(e) => void patchTts({ voice: e.target.value })}
+              >
+                <option value="en-US-AvaMultilingualNeural">美音 · Ava（女）</option>
+                <option value="en-US-AndrewMultilingualNeural">美音 · Andrew（男）</option>
+                <option value="en-GB-SoniaNeural">英音 · Sonia（女）</option>
+                <option value="en-GB-RyanNeural">英音 · Ryan（男）</option>
+              </select>
+              <span className="field__hint">
+                现在的音色都是英音/美音，读英文书最自然；读中文书会带口音，中文内容建议另配中文音色。
+              </span>
+            </label>
+
+            <div className="field">
+              <span className="field__label">语速</span>
+              <div className="settings-modifiers">
+                {[
+                  { value: 0.9, label: '慢一点' },
+                  { value: 1, label: '正常' },
+                  { value: 1.1, label: '快一点' }
+                ].map((item) => (
+                  <button
+                    key={item.value}
+                    className={`btn btn--small${
+                      Math.abs(ttsConfig.rate - item.value) < 0.001 ? ' is-active' : ''
+                    }`}
+                    onClick={() => void patchTts({ rate: item.value })}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+              <span className="field__hint">
+                单词会再自动慢一点（0.82 倍），句子按这里的倍率读；改完立即生效。
+              </span>
+            </div>
+
+            <div className="modal__actions">
+              <button className="btn btn--small" onClick={() => void testTts()} disabled={ttsBusy}>
+                {ttsBusy ? '测试中…' : '测试发音'}
+              </button>
+              <button className="btn btn--small btn--ghost" onClick={() => void clearTtsCache()}>
+                清空缓存（{ttsCache.files} 个 · {formatBytes(ttsCache.bytes)}）
+              </button>
+            </div>
+            {ttsResult && (
+              <p className={`settings-eudic__result${ttsResult.ok ? ' is-ok' : ' is-bad'}`}>
+                {ttsResult.message}
+              </p>
+            )}
+            <p className="field__hint">
+              缓存按「引擎 + 音色 + 语速 + 文本」存本地 mp3，上限 200MB，最久没播过的先删。
+            </p>
+          </>
+        )}
+      </section>
+
+      {ttsConfig?.engine === 'azure' && (
+        <section className="settings-section">
+          <h3 className="settings-section__title">
+            <Icon name="dict" size={13} />
+            Azure 语音 Key
+          </h3>
+          <label className="field">
+            <span className="field__label">区域</span>
+            <input
+              className="field__input"
+              value={ttsConfig.azureRegion}
+              onChange={(e) => void patchTts({ azureRegion: e.target.value })}
+              placeholder="eastasia"
+              spellCheck={false}
+            />
+            <span className="field__hint">
+              在 Azure 门户「语音服务」资源里看到的区域，例如 eastasia、eastus、southeastasia。
+            </span>
+          </label>
+          <label className="field">
+            <span className="field__label">
+              Key
+              {ttsConfig.hasAzureKey && <span className="badge">已保存</span>}
+            </span>
+            <div className="settings-eudic__token">
+              <input
+                className="field__input"
+                type="password"
+                value={ttsKey}
+                onChange={(e) => setTtsKey(e.target.value)}
+                placeholder={ttsConfig.hasAzureKey ? '已保存 Key，留空表示不改' : '粘贴 Azure 语音 Key'}
+                spellCheck={false}
+                autoComplete="off"
+              />
+              <button
+                className="btn btn--small"
+                onClick={() => void saveTtsKey()}
+                disabled={ttsBusy}
+              >
+                {ttsBusy ? '测试中…' : '保存并测试'}
+              </button>
+              {ttsConfig.hasAzureKey && (
+                <button className="btn btn--small" onClick={() => void removeTtsKey()} disabled={ttsBusy}>
+                  清除
+                </button>
+              )}
+            </div>
+            <span className="field__hint">
+              Key 用系统加密存储（Windows DPAPI），不进数据库、不上传、界面永远不回显明文。
+              在 Azure 门户「语音服务」里可以免费领 50 万字符/月（F0 层）。
+            </span>
+          </label>
+        </section>
+      )}
+    </>
+    )
+  }
+
   return (
     <div
       className={`modal-backdrop${closing ? ' is-closing' : ''}`}
@@ -886,6 +1233,7 @@ export default function SettingsDialog({
                 {activeTab === 'appearance' && renderAppearance()}
                 {activeTab === 'model' && renderModel()}
                 {activeTab === 'dictionary' && renderDictionary()}
+                {activeTab === 'tts' && renderTts()}
               </div>
             </div>
 

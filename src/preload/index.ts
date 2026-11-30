@@ -63,6 +63,15 @@ const api: AppApi = {
         ipcRenderer.removeListener('ai:event', handler)
       }
     }
+  },
+  tts: {
+    getConfig: () => ipcRenderer.invoke('tts:get-config'),
+    saveConfig: (input) => ipcRenderer.invoke('tts:save-config', input),
+    test: () => ipcRenderer.invoke('tts:test'),
+    prepare: (text, unit) => ipcRenderer.invoke('tts:prepare', text, unit),
+    speak: (text, unit) => ipcRenderer.invoke('tts:speak', text, unit),
+    cache: () => ipcRenderer.invoke('tts:cache'),
+    clearCache: () => ipcRenderer.invoke('tts:clear-cache')
   }
 }
 

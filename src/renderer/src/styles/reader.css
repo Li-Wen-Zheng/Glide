@@ -969,6 +969,28 @@
   animation-delay: 150ms;
 }
 
+/*
+ * 排版面板一共 11 行，延迟必须一直写到第 11 行。
+ * 旧规则只写到 nth-child(7)，于是「双页显示 / 翻页动画 / 左右翻页键 / 两端对齐」
+ * 这四行没有延迟——它们和面板容器同帧开始，看起来像"这几行没有打开动画"
+ * （用户圈出来的正是这四行）。新增设置行时记得继续往下补。
+ */
+.setting:nth-child(8) {
+  animation-delay: 175ms;
+}
+
+.setting:nth-child(9) {
+  animation-delay: 200ms;
+}
+
+.setting:nth-child(10) {
+  animation-delay: 225ms;
+}
+
+.setting:nth-child(11) {
+  animation-delay: 250ms;
+}
+
 .setting:last-child {
   border-bottom: 0;
 }

@@ -15,6 +15,9 @@ export const booksDir = (): string => join(dataDir(), 'library', 'books')
 
 export const coversDir = (): string => join(dataDir(), 'library', 'covers')
 
+/** 朗读音频缓存：按文本 hash 落 mp3，LRU 淘汰（见 services/tts.ts） */
+export const ttsCacheDir = (): string => join(dataDir(), 'cache', 'tts')
+
 /** 把数据库里存的相对路径（相对 dataDir）还原成绝对路径 */
 export const resolveDataPath = (relative: string): string => join(dataDir(), relative)
 
@@ -25,7 +28,7 @@ export const toDataPath = (absolute: string): string => {
 }
 
 export function ensureDataDirs(): void {
-  for (const dir of [booksDir(), coversDir(), dirname(dbFile())]) {
+  for (const dir of [booksDir(), coversDir(), ttsCacheDir(), dirname(dbFile())]) {
     mkdirSync(dir, { recursive: true })
   }
 }

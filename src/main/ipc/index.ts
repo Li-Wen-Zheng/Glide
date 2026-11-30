@@ -29,6 +29,7 @@ import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
 import { registerEudicIpc } from './eudic'
 import { registerReaderIpc } from './reader'
+import { registerTtsIpc } from './tts'
 
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
@@ -49,7 +50,9 @@ function sanitizeInteraction(input: unknown): InteractionSettings {
   const modifier = MODIFIERS.includes(candidate as SelectionModifier)
     ? (candidate as SelectionModifier)
     : DEFAULT_INTERACTION.sentenceModifier
-  return { sentenceModifier: modifier }
+  // 老数据没有 paragraphSelection：默认开（只有显式 false 才算关）
+  const paragraphSelection = raw.paragraphSelection !== false
+  return { sentenceModifier: modifier, paragraphSelection }
 }
 
 /** 只接受合理范围内的字号/行高/段距，防止坏数据把界面搞崩 */
@@ -236,4 +239,5 @@ export function registerIpc(): void {
   registerAiIpc()
   registerEudicIpc()
   registerReaderIpc()
+  registerTtsIpc()
 }

@@ -22,7 +22,8 @@ interface SelectionMenuProps {
 const UNIT_LABEL: Record<SelectionUnit, string> = {
   word: '单词',
   sentence: '句子',
-  selection: '选区'
+  selection: '选区',
+  paragraph: '段落'
 }
 
 /**
