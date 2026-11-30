@@ -76,6 +76,15 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+
+  /* ---- 原生窗口 chrome ----
+     Windows 上主进程把系统标题栏藏掉了（见 src/main/window-chrome.ts），只在
+     右上角留三个原生按钮，纸色背景反而能一直铺到窗口顶端。这两个值就是那块
+     区域的尺寸，由 Chromium 的 Window Controls Overlay 提供：
+       桌面版 → 36px 高、宽度正好是"按钮左边"那一段；
+       浏览器 / iOS → 没有这套东西，env 回落到 0 / 100%，布局和以前一模一样。 */
+  --titlebar-h: env(titlebar-area-height, 0px);
+  --titlebar-w: env(titlebar-area-width, 100%);
 }
 
 * {
@@ -155,6 +164,25 @@ img {
   position: relative;
   height: 100%;
   isolation: isolate;
+}
+
+/* 标题条不画底色：纸面直接铺到窗口顶端，顶部只剩右上角三个原生按钮
+   （系统标题栏已隐藏，见 src/main/window-chrome.ts）。拖动区在下面 .app-drag。 */
+/**
+ * 窗口拖动区。
+ * 系统标题栏被藏掉之后，窗口只能靠页面自己声明「这块能拖」：透明的一条，
+ * 高度/宽度取 Chromium 给的 titlebar-area（正好避开右上角三个原生按钮）。
+ * 浏览器与 iOS 上 --titlebar-h 是 0，这条带子不存在。
+ */
+.app-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--titlebar-w);
+  height: var(--titlebar-h);
+  /* 盖在开屏、开书过场之上：任何时候都能拖窗口；这条带子里没有可点的内容 */
+  z-index: 200;
+  -webkit-app-region: drag;
 }
 
 .app-bg {

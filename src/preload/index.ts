@@ -8,7 +8,10 @@ import type { AiStreamEvent, AppApi, CaptureRect } from '../core/types'
 const api: AppApi = {
   app: {
     getVersion: () => ipcRenderer.invoke('app:get-version') as Promise<string>,
-    getDataDir: () => ipcRenderer.invoke('app:get-data-dir') as Promise<string>
+    getDataDir: () => ipcRenderer.invoke('app:get-data-dir') as Promise<string>,
+    setTitleBarTone: (tone) => ipcRenderer.invoke('app:set-titlebar-tone', tone),
+    // 单向发送：排障日志不需要回执，也不该让界面等主进程写盘
+    logError: (message) => ipcRenderer.send('app:log-error', message)
   },
   books: {
     list: () => ipcRenderer.invoke('books:list'),

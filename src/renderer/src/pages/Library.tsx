@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useAutoAnimate } from '@formkit/auto-animate/react'
 import type { Book } from '@core/types'
 import { bytesToBlob, makeBook } from '../lib/foliate'
 import { normalizeMeta } from '@core/epub/metadata'
@@ -237,6 +238,25 @@ export default function Library({
   const [query, setQuery] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const gridRef = useRef<HTMLUListElement | null>(null)
+  /**
+   * 书卡增删/换位的补间交给 auto-animate（约 3.5KB，只在列表变化时用 WAAPI 动 transform）。
+   * - 关掉 add：入场仍由 `.book-card` 的 card-in 负责——它只动位移、不动透明度，
+   *   窗口被遮住或被节流时书卡也必须是看得见的；auto-animate 的默认 add 是 scale+opacity，
+   *   两条一起跑会互相抢 transform，后段还会跳一下。
+   * - 减少动效由库自己判断 `prefers-reduced-motion`，这里不重复处理。
+   */
+  const [animateGridRef] = useAutoAnimate<HTMLUListElement>({
+    duration: 220,
+    easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+    animations: { add: false }
+  })
+  const setGridNode = useCallback(
+    (node: HTMLUListElement | null) => {
+      gridRef.current = node
+      animateGridRef(node)
+    },
+    [animateGridRef]
+  )
   const dragDepthRef = useRef(0)
   /** 从阅读器返回后，本次挂载不再播放入场动画（否则关书一结束书卡又弹一次） */
   const returnedRef = useRef(returning)
@@ -512,7 +532,7 @@ export default function Library({
       ) : (
         <ul
           className="library__grid"
-          ref={gridRef}
+          ref={setGridNode}
           onScroll={(e) => {
             lastGridScrollTop = e.currentTarget.scrollTop
           }}

@@ -431,7 +431,11 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
       getDataDir: async () =>
         shell === 'native'
           ? 'iOS 沙盒：书与封面在 Documents，设置存在 localStorage'
-          : '浏览器预览：书存在 Filesystem（退化为 IndexedDB），设置存在 localStorage'
+          : '浏览器预览：书存在 Filesystem（退化为 IndexedDB），设置存在 localStorage',
+      // 浏览器和 iOS 没有系统窗口按钮，标题栏由系统/浏览器自己画
+      setTitleBarTone: async () => {},
+      // 浏览器 / iOS 没有主进程落盘，诊断日志仍走内存里的 debug-log
+      logError: () => {}
     },
 
     books: {

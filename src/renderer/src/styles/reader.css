@@ -26,6 +26,9 @@
   display: flex;
   flex-direction: column;
   position: relative;
+  /* 顶部让开原生窗口按钮：.reader 自己的纸色铺满这一条，窗口按钮就落在读者的纸面上，
+     而不是压在顶栏的按钮上（浏览器/iOS 上 --titlebar-h 是 0，布局不变） */
+  padding-top: var(--titlebar-h);
   background: var(--reader-bg);
   color: var(--reader-ink);
   transform-origin: center center;
@@ -1224,4 +1227,86 @@
   .panel {
     width: min(312px, 42vw);
   }
+}
+
+/* ---- 书内全文搜索 ---- */
+
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.search__input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+
+.search__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+
+.search__status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.search__status--bad {
+  color: var(--danger);
+}
+
+.search__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.search__hit {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  cursor: pointer;
+}
+
+.search__hit:hover {
+  background: var(--accent-wash);
+}
+
+.search__hit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.search__hit mark {
+  background: rgba(217, 164, 65, 0.32);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.reader[data-theme='dark'] .search__input {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--ink-inverse);
 }

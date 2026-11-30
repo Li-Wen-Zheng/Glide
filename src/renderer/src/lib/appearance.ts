@@ -68,7 +68,7 @@ export async function setAppearanceMotion(motion: BookMotion): Promise<void> {
   if (state.motion === motion) return
 
   const previous = state
-  state = { motion }
+  state = { ...state, motion }
   emit()
 
   try {

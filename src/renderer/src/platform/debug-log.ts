@@ -35,10 +35,27 @@ function push(level: LogEntry['level'], parts: unknown[]): void {
   if (!text.trim()) return
   entries.push({ at: Date.now(), level, text })
   if (entries.length > MAX_ENTRIES) entries.splice(0, entries.length - MAX_ENTRIES)
+  if (level === 'error') forward(text)
   for (const listener of listeners) listener()
 }
 
 let installed = false
+/** 单次会话最多转发多少条到主进程：控制台刷屏时不要把 main.log 也刷爆 */
+let forwarded = 0
+const MAX_FORWARD = 50
+
+/** 错误同时落一份到主进程的 electron-log（Windows 上是 %APPDATA%\AYreader\logs\main.log） */
+function forward(text: string): void {
+  if (forwarded >= MAX_FORWARD) return
+  try {
+    const api = window.api
+    if (!api?.app?.logError) return
+    forwarded += 1
+    api.app.logError(text)
+  } catch {
+    // 转发失败不能反过来影响界面
+  }
+}
 
 /** 在 render 之前调用一次；重复调用是安全的 */
 export function installDebugLog(): void {

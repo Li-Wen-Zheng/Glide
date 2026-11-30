@@ -3,7 +3,9 @@
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding: 20px 26px 10px;
+  /* 顶部让开原生窗口按钮那一条（见 global.css 的 --titlebar-h）：
+     桌面版纸色一直铺到窗口顶端，页头不能钻到 − □ × 底下；浏览器/iOS 上它是 0 */
+  padding: calc(var(--titlebar-h) + 20px) 26px 10px;
   gap: 14px;
   overflow: hidden;
   transform-origin: center 42%;
@@ -946,7 +948,7 @@
 
 @media (max-width: 960px) {
   .library {
-    padding: 16px 18px 8px;
+    padding: calc(var(--titlebar-h) + 16px) 18px 8px;
   }
 
   .library__hero {
@@ -975,7 +977,7 @@
 @media (max-height: 700px) {
   .library {
     gap: 10px;
-    padding-top: 14px;
+    padding-top: calc(var(--titlebar-h) + 14px);
   }
 
   .library__hero {

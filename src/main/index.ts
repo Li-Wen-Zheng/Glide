@@ -3,6 +3,11 @@ import { join } from 'node:path'
 import { closeDb, getDb } from './db/connection'
 import { ensureDataDirs } from './paths'
 import { registerIpc } from './ipc'
+import { titleBarOverlay, usesCustomChrome } from './window-chrome'
+import log, { initLogger } from './logger'
+
+// 越早越好：连"窗口还没建就崩"也要有记录
+initLogger()
 
 // 单实例锁：避免用户双击两次出现两个窗口、两份数据库连接。
 const gotLock = app.requestSingleInstanceLock()
@@ -23,6 +28,11 @@ function createWindow(): void {
     // 首次渲染前露出的窗口底色：和开屏、书库同一张纸，避免一闪而过的深色/白色
     backgroundColor: '#f7f1e6',
     title: 'AYreader',
+    // Windows：藏掉系统标题栏，纸色一路铺到窗口顶端，右上角只留三个原生按钮。
+    // 不这么做的话，系统会按深色模式画一条纯黑标题栏，和纸面完全打架。
+    ...(usesCustomChrome
+      ? { titleBarStyle: 'hidden' as const, titleBarOverlay: titleBarOverlay('light') }
+      : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true, // 必须 true
@@ -83,6 +93,16 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
+// 渲染进程崩了（OOM、GPU 进程掉线）在界面上只剩白屏，这里留一条记录
+app.on('render-process-gone', (_event, _contents, details) => {
+  log.error('render-process-gone', details)
+})
+
+app.on('child-process-gone', (_event, details) => {
+  log.error('child-process-gone', details)
+})
+
 app.on('will-quit', () => {
+  log.info('app quitting')
   closeDb()
 })

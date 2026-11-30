@@ -99,6 +99,9 @@ export default function SettingsDialog({
   const [closing, setClosing] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
   const [appearanceError, setAppearanceError] = useState<string | null>(null)
+  /** 右栏二级菜单里当前高亮的分组 */
+  const [activeSection, setActiveSection] = useState('')
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const closingRef = useRef(false)
   const closeTimerRef = useRef<number | null>(null)
   const onCloseRef = useRef(onClose)
@@ -467,6 +470,98 @@ export default function SettingsDialog({
     window.requestAnimationFrame(() => tabRefs.current[id]?.focus())
   }
 
+  /**
+   * 左栏每个分类在右栏的分组（二级菜单）。
+   *
+   * 不为了做菜单去重新组织 JSX：分组就是已有的 `.settings-section`，这里只维护
+   * 「id + 标题」这张表，点击滚到对应 section。隐藏的分组（手机上的诊断日志、
+   * 非 Azure 的 Key 区）不列出来，免得点了个不存在的锚点。
+   */
+  const sections = useMemo((): Array<{ id: string; label: string }> => {
+    if (activeTab === 'appearance') {
+      return [
+        { id: 'settings-sec-motion', label: '开书 / 合书动画' },
+        { id: 'settings-sec-selection', label: '划词交互' }
+      ]
+    }
+    if (activeTab === 'model') {
+      return shell === 'electron'
+        ? [{ id: 'settings-sec-ai', label: 'AI 服务' }]
+        : [
+            { id: 'settings-sec-ai', label: 'AI 服务' },
+            { id: 'settings-sec-log', label: '诊断日志' }
+          ]
+    }
+    if (activeTab === 'dictionary') {
+      if (shell !== 'electron') return [{ id: 'settings-sec-eudic', label: '本机欧路词典' }]
+      return [
+        { id: 'settings-sec-eudic', label: '本机欧路词典' },
+        { id: 'settings-sec-eudic-account', label: '欧路账号' },
+        { id: 'settings-sec-eudic-note', label: '加词时写笔记' }
+      ]
+    }
+    const items = [
+      { id: 'settings-sec-tts-engine', label: '朗读引擎' },
+      { id: 'settings-sec-tts-voice', label: '音色与语速' }
+    ]
+    if (ttsConfig?.engine === 'azure') items.push({ id: 'settings-sec-tts-key', label: 'Azure Key' })
+    return items
+  }, [activeTab, shell, ttsConfig?.engine])
+
+  /** 切分类：右栏回到顶部，二级菜单回到第一项。
+      只认 activeTab：切朗读引擎会让分组表多/少一项，那时不该把右栏滚回顶部。 */
+  const sectionsRef = useRef(sections)
+  sectionsRef.current = sections
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 })
+    setActiveSection(sectionsRef.current[0]?.id ?? '')
+  }, [activeTab])
+
+  /** 分组不存在（例如朗读引擎从 Azure 切回 Edge）时退到第一项，别留一个点不中的高亮 */
+  useEffect(() => {
+    if (sections.some((section) => section.id === activeSection)) return
+    setActiveSection(sections[0]?.id ?? '')
+  }, [sections, activeSection])
+
+  /** 滚动时高亮"当前看到的那个分组"：取最后一个已经滚过分组顶部的项 */
+  useEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller) return
+    let frame = 0
+    const measure = (): void => {
+      frame = 0
+      const base = scroller.getBoundingClientRect().top
+      let current = sections[0]?.id ?? ''
+      for (const section of sections) {
+        const el = document.getElementById(section.id)
+        if (!el) continue
+        if (el.getBoundingClientRect().top - base <= 30) current = section.id
+      }
+      setActiveSection(current)
+    }
+    const onScroll = (): void => {
+      if (frame) return
+      frame = window.requestAnimationFrame(measure)
+    }
+    measure()
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      scroller.removeEventListener('scroll', onScroll)
+      if (frame) window.cancelAnimationFrame(frame)
+    }
+  }, [sections])
+
+  /** 点二级菜单：把分组标题滚到可视区顶部（留 6px，不贴边） */
+  const jumpToSection = (id: string): void => {
+    const scroller = scrollRef.current
+    const el = document.getElementById(id)
+    if (!scroller || !el) return
+    const top =
+      el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 6
+    scroller.scrollTo({ top, behavior: reduced ? 'auto' : 'smooth' })
+    setActiveSection(id)
+  }
+
   const onTabKeyDown = (event: React.KeyboardEvent<HTMLElement>): void => {
     const index = TABS.findIndex((tab) => tab.id === activeTab)
     let next = -1
@@ -488,7 +583,7 @@ export default function SettingsDialog({
 
   const renderAppearance = (): React.JSX.Element => (
     <>
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-motion">
         <div className="settings-section__head">
           <h3 className="settings-section__title">
             <Icon name="book" size={13} />
@@ -528,7 +623,7 @@ export default function SettingsDialog({
         )}
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-selection">
         <h3 className="settings-section__title">
           <Icon name="sparkles" size={13} />
           划词交互
@@ -594,7 +689,7 @@ export default function SettingsDialog({
 
   const renderModel = (): React.JSX.Element => (
     <>
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-ai">
         <h3 className="settings-section__title">
           <Icon name="sparkles" size={13} />
           AI 服务
@@ -696,7 +791,7 @@ export default function SettingsDialog({
 
       {/* 手机上连不了调试器：最近的错误在这里能看到、能复制出去 */}
       {shell !== 'electron' && (
-        <section className="settings-section">
+        <section className="settings-section" id="settings-sec-log">
           <h3 className="settings-section__title">
             <Icon name="info" size={13} />
             诊断日志
@@ -747,7 +842,7 @@ export default function SettingsDialog({
 
   const renderDictionary = (): React.JSX.Element => (
     <>
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-eudic">
         <h3 className="settings-section__title">
           <Icon name="dict" size={13} />
           本机欧路词典
@@ -810,7 +905,7 @@ export default function SettingsDialog({
 
       {shell === 'electron' && (
         <>
-          <section className="settings-section">
+          <section className="settings-section" id="settings-sec-eudic-account">
             <h3 className="settings-section__title">
               <Icon name="dict" size={13} />
               欧路账号（写入生词本）
@@ -912,7 +1007,7 @@ export default function SettingsDialog({
             )}
           </section>
 
-          <section className="settings-section">
+          <section className="settings-section" id="settings-sec-eudic-note">
             <h3 className="settings-section__title">
               <Icon name="plus" size={13} />
               加词时写笔记
@@ -987,7 +1082,7 @@ export default function SettingsDialog({
     }
     return (
     <>
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-tts-engine">
         <h3 className="settings-section__title">
           <Icon name="speaker" size={13} />
           朗读引擎
@@ -1029,7 +1124,7 @@ export default function SettingsDialog({
         )}
       </section>
 
-      <section className="settings-section">
+      <section className="settings-section" id="settings-sec-tts-voice">
         <h3 className="settings-section__title">
           <Icon name="sparkles" size={13} />
           音色与语速
@@ -1100,7 +1195,7 @@ export default function SettingsDialog({
       </section>
 
       {ttsConfig?.engine === 'azure' && (
-        <section className="settings-section">
+        <section className="settings-section" id="settings-sec-tts-key">
           <h3 className="settings-section__title">
             <Icon name="dict" size={13} />
             Azure 语音 Key
@@ -1221,8 +1316,23 @@ export default function SettingsDialog({
             })}
           </nav>
 
+          {/* 二级菜单：当前分类里的分组，点一下滚过去，滚动时跟着高亮 */}
+          <nav className="settings-subnav" aria-label="当前分类的分组">
+            {sections.map((section) => (
+              <button
+                key={section.id}
+                className={`settings-subnav__item${
+                  activeSection === section.id ? ' is-active' : ''
+                }`}
+                onClick={() => jumpToSection(section.id)}
+              >
+                {section.label}
+              </button>
+            ))}
+          </nav>
+
           <div className="settings-main">
-            <div className="settings-scroll">
+            <div className="settings-scroll" ref={scrollRef}>
               <div
                 key={activeTab}
                 className="settings-panel"

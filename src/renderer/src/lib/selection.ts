@@ -145,6 +145,53 @@ const CJK_CHAR = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\u
 const CJK_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/
 
 /**
+ * 中文分词器：Chromium 自带 ICU（Electron 45 可用），不需要额外依赖。
+ * 初始化失败（极老的运行时）时返回 null，调用方退回"整句"。
+ */
+let zhSegmenter: Intl.Segmenter | null | undefined
+
+function getZhSegmenter(): Intl.Segmenter | null {
+  if (zhSegmenter !== undefined) return zhSegmenter
+  try {
+    zhSegmenter =
+      typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', { granularity: 'word' }) : null
+  } catch {
+    zhSegmenter = null
+  }
+  return zhSegmenter
+}
+
+/** 文本里有没有中日韩字符：欧路查词与 AI"词模式"只对英文有意义 */
+export function hasCjk(text: string): boolean {
+  return CJK_CHAR.test(text)
+}
+
+/**
+ * 取 offset 所在的中文/日文/韩文词。
+ *
+ * 只对 offset 左右各 120 字做分词，悬停时不会把整章重新切一遍。
+ * 单字词（"的""了"）不算词：查了没意义，仍然退回整句。
+ */
+export function cjkWordAtOffset(text: string, offset: number): WordSpan | null {
+  const segmenter = getZhSegmenter()
+  if (!segmenter || !text) return null
+  const index = Math.min(Math.max(offset, 0), text.length - 1)
+  if (!CJK_CHAR.test(text[index])) return null
+
+  const windowStart = Math.max(0, index - 120)
+  const windowEnd = Math.min(text.length, index + 120)
+  for (const part of segmenter.segment(text.slice(windowStart, windowEnd))) {
+    if (!part.isWordLike) continue
+    const start = windowStart + part.index
+    const end = start + part.segment.length
+    if (index < start || index >= end) continue
+    if (end - start < 2) return null
+    return { start, end, text: part.segment }
+  }
+  return null
+}
+
+/**
  * 句末 / 收尾标点：从标点向左找词时跳过它们。
  * 只跳标点、不跳空白——跳过空白就会跨行/跨词，又回到"选到隔壁那个词"的老毛病。
  */
@@ -291,11 +338,11 @@ export function wordAtPoint(doc: Document, block: HTMLElement, x: number, y: num
   if (!hit) return { offset: base, word: null, onText: false, kind: 'blank', char: '' }
 
   const char = text[hit.offset] ?? ''
-  // 中文没有分词器：命中的是汉字/假名/谚文/中文标点时**不要**向右找英文词，
-  // 否则悬停「第」会把后面老远的「3」点亮，还会让欧路词典以为选到了单词。
-  // 交给调用方退化成"整句"，和 docs/11「中文取词仍退化整句」保持一致。
+  // 中文：ICU 能切出词就选词（≥2 字），切不出（标点、单字）仍退回"整句"，
+  // 不要向右找英文词——那会把「第」后面的「3」点亮，还会让欧路以为选到了单词。
   if (CJK_CHAR.test(char) || CJK_PUNCT.test(char)) {
-    return { offset: hit.offset, word: null, onText: true, kind: 'cjk', char }
+    const word = CJK_CHAR.test(char) ? cjkWordAtOffset(text, hit.offset) : null
+    return { offset: hit.offset, word, onText: true, kind: 'cjk', char }
   }
 
   const word = wordAtOffset(text, hit.offset)

@@ -8,7 +8,7 @@
 
 /* 用两个类压过 ui.css 的 .modal（打包后 ui.css 在组件样式之后） */
 .modal.modal--settings {
-  width: 820px;
+  width: 900px;
   height: min(680px, calc(100vh - 56px));
   height: min(680px, calc(100dvh - 56px));
   max-width: calc(100vw - 48px);
@@ -125,6 +125,58 @@
   border-radius: 50%;
   background: var(--gold);
   box-shadow: 0 0 0 2px var(--settings-item-active);
+}
+
+/* ---------------- 二级：当前分类的分组 ----------------
+ * 左栏只管"去哪"，这一列是当前分类里的分组（`.settings-section`），
+ * 点一下滚过去、滚动时高亮。分组本身还是原来的 section，没有重新组织内容。 */
+.settings-subnav {
+  flex: 0 0 132px;
+  width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+}
+
+.settings-subnav__item {
+  position: relative;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease;
+}
+
+.settings-subnav__item:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.settings-subnav__item.is-active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-subnav__item.is-active::before {
+  content: '';
+  position: absolute;
+  left: -8px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: linear-gradient(180deg, var(--gold), var(--accent));
 }
 
 /* ---------------- 右栏：滚动内容 + 钉底信息 ---------------- */
@@ -572,6 +624,11 @@
     flex-direction: column;
   }
 
+  /* 窄窗口放不下三列：二级菜单收起，分组仍然都在下面滚得到 */
+  .settings-subnav {
+    display: none;
+  }
+
   .settings-nav {
     width: auto;
     flex: 0 0 auto;
@@ -676,6 +733,23 @@
 
 .reader[data-theme='dark'] .settings-nav__dot {
   box-shadow: 0 0 0 2px var(--settings-item-active);
+}
+
+.reader[data-theme='dark'] .settings-subnav {
+  border-color: #2b2f37;
+}
+
+.reader[data-theme='dark'] .settings-subnav__item {
+  color: #8c857a;
+}
+
+.reader[data-theme='dark'] .settings-subnav__item:hover {
+  color: #e3dccf;
+  background: #23262e;
+}
+
+.reader[data-theme='dark'] .settings-subnav__item.is-active {
+  color: #e0b56f;
 }
 
 .reader[data-theme='dark'] .settings-hint {

@@ -1,4 +1,4 @@
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
 import { readFileSync, unlinkSync } from 'node:fs'
 import type {
   AppearanceSettings,
@@ -30,6 +30,8 @@ import { registerAiIpc } from './ai'
 import { registerEudicIpc } from './eudic'
 import { registerReaderIpc } from './reader'
 import { registerTtsIpc } from './tts'
+import { titleBarOverlay, usesCustomChrome, type TitleBarTone } from '../window-chrome'
+import log from '../logger'
 
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
@@ -108,6 +110,18 @@ function readGlobalStyle(): ReaderStyle {
 export function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
   ipcMain.handle('app:get-data-dir', () => app.getPath('userData'))
+
+  /**
+   * 隐藏系统标题栏后，原生窗口按钮是直接压在页面上的：夜间阅读时纸底变深，
+   * 深墨色符号会看不见。渲染层切主题时把 tone 递过来，这里只换符号色，
+   * 底色始终透明（背景由页面自己画）。
+   */
+  ipcMain.handle('app:set-titlebar-tone', (event, tone: TitleBarTone) => {
+    if (!usesCustomChrome) return
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed()) return
+    win.setTitleBarOverlay(titleBarOverlay(tone === 'dark' ? 'dark' : 'light'))
+  })
 
   ipcMain.handle('books:list', () => booksRepo.listBooks())
 
@@ -234,6 +248,11 @@ export function registerIpc(): void {
   ipcMain.handle('settings:save-page-map', (_e, bookId: string, map: BookPageMap) => {
     if (!bookId || !Array.isArray(map?.perSection)) return
     settingsRepo.writeSetting(PAGE_MAP_PREFIX + bookId, JSON.stringify({ ...map, savedAt: Date.now() }))
+  })
+
+  // 渲染进程的未捕获错误：只写盘，不回执（排障用，不能反过来拖慢界面）
+  ipcMain.on('app:log-error', (_event, message: unknown) => {
+    if (typeof message === 'string' && message.trim()) log.error('[renderer]', message.slice(0, 2000))
   })
 
   registerAiIpc()

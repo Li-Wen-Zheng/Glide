@@ -1,4 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  autoUpdate,
+  computePosition,
+  flip,
+  offset,
+  shift,
+  type VirtualElement
+} from '@floating-ui/dom'
 import type { SelectionUnit } from '@core/types'
 import { Icon } from './Icon'
 
@@ -10,6 +18,8 @@ interface SelectionMenuProps {
   text: string
   /** 只有选中单词时才能查词 / 加生词本（整句 / 选区不查） */
   canLookup: boolean
+  /** canLookup 为 false 时右侧的小字说明（中文词与整句的原因不一样） */
+  lookupNote?: string
   onClose: () => void
   onLookup: () => void
   /** 加入欧路生词本（按设置决定是否同时写笔记） */
@@ -32,7 +42,7 @@ const UNIT_LABEL: Record<SelectionUnit, string> = {
  * 位置用 fixed 定位 + 边界翻转，避免贴边时跑到屏幕外。
  */
 export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Element {
-  const { x, y, unit, text, canLookup, onClose } = props
+  const { x, y, unit, text, canLookup, onClose, lookupNote = '仅单词' } = props
   const ref = useRef<HTMLDivElement | null>(null)
 
   // 点外面或按 Esc 关闭
@@ -53,21 +63,54 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
     }
   }, [onClose])
 
-  // 防止菜单超出窗口（宽度与 styles/menu.css 的 .sel-menu width 保持一致）
-  const width = 218
-  const estimatedHeight = 236
-  const left = Math.min(x, window.innerWidth - width - 12)
-  const above = y + estimatedHeight > window.innerHeight
-  const top = above ? Math.max(12, y - estimatedHeight - 8) : y + 8
+  // 贴边定位交给 floating-ui：虚拟参考点 = 鼠标位置，菜单实测尺寸后自动翻转/平移。
+  // 以前是手算 `Math.min(x, innerWidth - width - 12)` + 估高，菜单长一点就会算出界。
+  const [pos, setPos] = useState<{ left: number; top: number; placement: 'top' | 'bottom' } | null>(
+    null
+  )
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const reference: VirtualElement = {
+      getBoundingClientRect: () => ({
+        x,
+        y,
+        width: 0,
+        height: 0,
+        top: y,
+        left: x,
+        right: x,
+        bottom: y
+      })
+    }
+    const update = (): void => {
+      void computePosition(reference, el, {
+        placement: 'bottom-start',
+        strategy: 'fixed',
+        middleware: [offset(8), flip({ padding: 12 }), shift({ padding: 12 })]
+      }).then((result) => {
+        setPos({
+          left: result.x,
+          top: result.y,
+          placement: result.placement.startsWith('top') ? 'top' : 'bottom'
+        })
+      })
+    }
+    // autoUpdate 负责窗口缩放 / 滚动 / 菜单自身尺寸变化时的重算
+    return autoUpdate(reference, el, update)
+  }, [x, y])
 
   return (
     <div
       ref={ref}
       className="sel-menu"
       style={{
-        left: Math.max(8, left),
-        top,
-        transformOrigin: `14px ${above ? '100%' : '0%'}`
+        left: pos?.left ?? 0,
+        top: pos?.top ?? 0,
+        // 首帧还没量出位置：先藏起来，避免在左上角闪一下
+        visibility: pos ? 'visible' : 'hidden',
+        transformOrigin: `14px ${pos?.placement === 'top' ? '100%' : '0%'}`
       }}
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -81,14 +124,14 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
           <Icon name="dict" size={14} />
         </span>
         查词（欧路）
-        {!canLookup && <span className="sel-menu__note">仅单词</span>}
+        {!canLookup && <span className="sel-menu__note">{lookupNote}</span>}
       </button>
       <button className="sel-menu__item" onClick={props.onAddWord} disabled={!canLookup}>
         <span className="sel-menu__icon">
           <Icon name="plus" size={14} />
         </span>
         加入生词本（欧路）
-        {!canLookup && <span className="sel-menu__note">仅单词</span>}
+        {!canLookup && <span className="sel-menu__note">{lookupNote}</span>}
       </button>
       <button className="sel-menu__item" onClick={props.onAskAi}>
         <span className="sel-menu__icon">

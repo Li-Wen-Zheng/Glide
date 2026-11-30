@@ -14,6 +14,20 @@ export interface AppApi {
   app: {
     getVersion(): Promise<string>
     getDataDir(): Promise<string>
+    /**
+     * 原生窗口按钮的明暗。
+     *
+     * Windows 上系统标题栏被藏掉了（见 main/window-chrome.ts），− □ × 三个
+     * 符号直接压在页面上：夜间阅读时纸色是深色，深墨符号会隐进背景。
+     * 渲染层在主题变化时调用这里换符号色。
+     * 浏览器 / iOS 没有系统窗口按钮，实现为空。
+     */
+    setTitleBarTone(tone: 'light' | 'dark'): Promise<void>
+    /**
+     * 渲染进程的未捕获错误转发到主进程写盘（electron-log）。
+     * 浏览器 / iOS 没有主进程，实现为空；只用于排障，不保证送达。
+     */
+    logError(message: string): void
   }
   books: {
     list(): Promise<Book[]>
@@ -260,6 +274,7 @@ export function isBookMotion(value: unknown): value is BookMotion {
  *   2. 上一版开合分开 `{ openMotion, closeMotion }`——取 openMotion；缺失时再用 closeMotion
  *   3. 更早开合共用一个值 `{ bookMotion }`
  * 非法 / 已下线的样式（gate、feather、未知值）一律回落到默认纸页，不需要 DB 迁移。
+ * 旧版本存过的 `titlebar` 字段直接忽略：标题条固定同纸色（见 main/window-chrome.ts）。
  */
 export function normalizeAppearance(input: unknown): AppearanceSettings {
   const raw = (input ?? {}) as {

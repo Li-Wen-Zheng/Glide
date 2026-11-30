@@ -20,6 +20,7 @@ import {
   clearSelection,
   clearSelectionInk,
   fadeHoverInk,
+  hasCjk,
   paintHoverInk,
   paintSelectionInk,
   rangeFromOffsets,
@@ -46,6 +47,7 @@ import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
 import { PageTurnPlayer, captureStage, holdPageButtonsHidden, prefersReducedMotion } from '../lib/page-turn'
 import type { TurnSnapshot } from '../lib/page-turn'
 import AiPanel from '../components/AiPanel'
+import SearchPanel from '../components/SearchPanel'
 import type { AiWordHit } from '../components/AiPanel'
 import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
@@ -318,6 +320,7 @@ export default function Reader({
   const [ready, setReady] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showToc, setShowToc] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
   /** 打开设置弹窗时停在哪个分类：加词缺授权码时直接落到「词典配置」 */
@@ -459,6 +462,14 @@ export default function Reader({
       return
     }
     const key = (event as KeyboardEvent).key
+    // Ctrl+F：搜这本书。Chromium 的默认查找条在 Electron 里没有，不会抢这个键
+    if ((event as KeyboardEvent).ctrlKey && key.toLowerCase() === 'f') {
+      event.preventDefault()
+      setShowSearch((v) => !v)
+      setShowToc(false)
+      setShowSettings(false)
+      return
+    }
     if (key === 'Escape') {
       closeOverlaysRef.current()
       return
@@ -505,8 +516,13 @@ export default function Reader({
   /** 有浮层时滚轮只给浮层用，别在背后悄悄翻页 */
   useEffect(() => {
     overlayRef.current =
-      showToc || showSettings || showAiSettings || Boolean(aiTarget) || Boolean(menu)
-  }, [showToc, showSettings, showAiSettings, aiTarget, menu])
+      showToc ||
+      showSearch ||
+      showSettings ||
+      showAiSettings ||
+      Boolean(aiTarget) ||
+      Boolean(menu)
+  }, [showToc, showSearch, showSettings, showAiSettings, aiTarget, menu])
 
   useEffect(() => {
     window.api.settings
@@ -630,8 +646,8 @@ export default function Reader({
       }
 
       // 整句修饰键：不管命中词/标点/中文，都按整句画；
-      // 不按键时只有中文（没有分词器）才退化成整句，英文标点只亮它左边的词。
-      const sentenceHighlight = sentence || point.kind === 'cjk'
+      // 不按键时中文能切出词就亮词（ICU 分词），切不出才退化成整句。
+      const sentenceHighlight = sentence || (point.kind === 'cjk' && !word)
       const tone: 'word' | 'range' = sentenceHighlight && sentenceRange ? 'range' : 'word'
 
       const next: HoverPoint = {
@@ -863,7 +879,7 @@ export default function Reader({
             const word = point.word
             // 标点上取到的 word 是"左边那个词"（悬停时亮它）；点击标点仍然应该给整句菜单，
             // 只有真点在词/词间空隙上才按单词处理。
-            if (word && point.kind !== 'punct' && point.kind !== 'cjk') {
+            if (word && point.kind !== 'punct') {
               const range = rangeFromOffsets(doc, block, word.start, word.end)
               if (range) {
                 const sentenceSpan = findSentenceAt(raw, offset)
@@ -952,10 +968,12 @@ export default function Reader({
           clearHover()
           lockSelectionInk(doc, resolved.range)
           clearSelection(doc)
+          // 中文词不走"词模式"：那套模板是给英文词准备的（词性/搭配/例句）
+          const wordMode = resolved.unit === 'word' && !!resolved.word && !hasCjk(resolved.word)
           setAiTarget({
             text: resolved.text.slice(0, 3000),
-            word: resolved.unit === 'word' ? (resolved.word ?? undefined) : undefined,
-            mode: resolved.unit === 'word' ? 'word' : 'passage',
+            word: wordMode ? (resolved.word ?? undefined) : undefined,
+            mode: wordMode ? 'word' : 'passage',
             cfi: target.cfi,
             before: target.before,
             after: target.after
@@ -992,6 +1010,7 @@ export default function Reader({
           // 这段时间足够把音频合成好，点下去基本是瞬发；就算不点，也只是多一条缓存。
           void window.api.tts?.prepare?.(resolved.text, resolved.unit)
           setShowToc(false)
+          setShowSearch(false)
           setShowSettings(false)
         }
 
@@ -1942,6 +1961,7 @@ export default function Reader({
    */
   const closeReadPanels = useCallback(() => {
     setShowToc(false)
+    setShowSearch(false)
     setShowSettings(false)
     setAiTarget(null)
     clearSelectionInk(inkDocRef.current)
@@ -1967,7 +1987,7 @@ export default function Reader({
    * 也不能先关面板再重新打开。
    */
   useEffect(() => {
-    if (!showToc && !showSettings && !aiTarget) return
+    if (!showToc && !showSearch && !showSettings && !aiTarget) return
     const onWindowDown = (event: Event): void => {
       const target = event.target
       if (target instanceof Element) {
@@ -1985,7 +2005,7 @@ export default function Reader({
       window.removeEventListener('pointerdown', onWindowDown, true)
       window.removeEventListener('mousedown', onWindowDown, true)
     }
-  }, [showToc, showSettings, aiTarget, closeReadPanels])
+  }, [showToc, showSearch, showSettings, aiTarget, closeReadPanels])
 
   // ---- 划词菜单的动作 ----
 
@@ -2156,9 +2176,22 @@ export default function Reader({
         </span>
         <div className="reader__actions">
           <button
+            className={`btn btn--ghost btn--small${showSearch ? ' is-active' : ''}`}
+            onClick={() => {
+              setShowSearch((v) => !v)
+              setShowToc(false)
+              setShowSettings(false)
+            }}
+            title="全文搜索（Ctrl+F）"
+          >
+            <Icon name="search" size={14} />
+            搜索
+          </button>
+          <button
             className={`btn btn--ghost btn--small${showToc ? ' is-active' : ''}`}
             onClick={() => {
               setShowToc((v) => !v)
+              setShowSearch(false)
               setShowSettings(false)
             }}
             title="目录"
@@ -2170,6 +2203,7 @@ export default function Reader({
             className={`btn btn--ghost btn--small${showSettings ? ' is-active' : ''}`}
             onClick={() => {
               setShowSettings((v) => !v)
+              setShowSearch(false)
               setShowToc(false)
             }}
             title="排版"
@@ -2289,6 +2323,14 @@ export default function Reader({
               )}
             </div>
           </aside>
+        )}
+
+        {showSearch && (
+          <SearchPanel
+            view={viewRef.current}
+            onClose={() => setShowSearch(false)}
+            onJumped={() => setShowSearch(false)}
+          />
         )}
 
         {showSettings && (
@@ -2538,7 +2580,8 @@ export default function Reader({
             y={menu.y}
             unit={menu.unit}
             text={menu.text}
-            canLookup={Boolean(menu.word)}
+            canLookup={Boolean(menu.word) && !hasCjk(menu.word ?? '')}
+            lookupNote={menu.word && hasCjk(menu.word) ? '中文词' : '仅单词'}
             onClose={closeMenu}
             onLookup={() => void lookupInEudic()}
             onAddWord={() => void addToEudic()}

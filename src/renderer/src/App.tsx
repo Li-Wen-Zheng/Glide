@@ -54,6 +54,12 @@ export default function App(): React.JSX.Element {
     }
   })
   const [splashLeaving, setSplashLeaving] = useState(false)
+  /**
+   * 阅读器当前主题。
+   * 标题条选「同纸色」时不画底色，右上角 − □ × 直接落在当前页面上；
+   * 夜间阅读是深色纸，得把符号换成浅色（见下面的 titlebarSymbolDark）。
+   */
+  const [readerTheme, setReaderTheme] = useState<ReaderTheme>('light')
   const [opening, setOpening] = useState<OpeningState | null>(null)
   const [closing, setClosing] = useState<ClosingState | null>(null)
   const [closingReader, setClosingReader] = useState<ClosingReaderState | null>(null)
@@ -200,8 +206,22 @@ export default function App(): React.JSX.Element {
   }, [])
 
   const onOpeningTheme = useCallback((theme: ReaderTheme) => {
+    setReaderTheme(theme)
     setOpening((prev) => (prev && prev.targetTheme !== theme ? { ...prev, targetTheme: theme } : prev))
   }, [])
+
+  /**
+   * 当前页面是不是深色纸面（夜间阅读）。
+   * 标题条不画底色，纸面直接铺到窗口顶端，所以顶部那三个原生按钮
+   * 是落在当前页面的纸上：夜间纸是深色，符号得换成米白。
+   */
+  const nightChrome = route.name === 'reader' && readerTheme === 'dark'
+
+  useEffect(() => {
+    void window.api.app.setTitleBarTone(nightChrome ? 'dark' : 'light').catch(() => {
+      // 换符号色失败不影响阅读；最多是深色纸面上按钮对比度差一点
+    })
+  }, [nightChrome])
 
   const onReaderReady = useCallback(() => setReaderReady(true), [])
   const onSplashLeaving = useCallback(() => setSplashLeaving(true), [])
@@ -246,7 +266,9 @@ export default function App(): React.JSX.Element {
             }
           : null
 
-  const appClass = `app${showSplash ? (splashLeaving ? ' app--splash-revealing' : ' app--splashing') : ''}`
+  const appClass = `app${showSplash ? (splashLeaving ? ' app--splash-revealing' : ' app--splashing') : ''}${
+    nightChrome ? ' app--night' : ''
+  }`
   const readerLeaving = activeReader?.mode === 'leaving'
   // 合书期间 Reader 是否自己做 95ms 微缩淡出：paper 保持现状，新样式等 onCovered 卸载
   const readerFadeOnBack = readerLeaving ? (closingReader?.fadeReaderOnBack ?? true) : true
@@ -254,6 +276,10 @@ export default function App(): React.JSX.Element {
   return (
     <div className={appClass}>
       <div className="app-bg" aria-hidden="true" />
+
+      {/* 透明拖动条：系统标题栏已隐藏，只负责拖动窗口 / 双击最大化，
+          宽度正好避开右上角三个原生按钮；浏览器与 iOS 上高度是 0，不占位。 */}
+      <div className="app-drag" aria-hidden="true" />
 
       {mainPage && (
         <div
