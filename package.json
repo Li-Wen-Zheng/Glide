@@ -23,7 +23,8 @@
     "smoke": "node scripts/e2e-smoke.mjs",
     "e2e:mobile": "node scripts/e2e-mobile.mjs",
     "smoke:ai": "node scripts/ai-smoke.mjs",
-    "smoke:selection": "node scripts/selection-smoke.mjs"
+    "smoke:selection": "node scripts/selection-smoke.mjs",
+    "smoke:eudic": "node scripts/eudic-api-smoke.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^8.6.3",

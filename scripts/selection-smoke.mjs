@@ -1,5 +1,6 @@
 // 划词交互端到端：悬停选词（中心/词尾/词间空隙/段右侧留白）→ Shift 整句 → Shift+点击直发 AI
-// → 点击菜单（4 项）→ 点空白关菜单 → 欧路词典 → 拖选弹菜单 → 改修饰键 → 问 AI（词模式）
+// → 点击菜单（5 项）→ 点空白关菜单 → 欧路查词 / 加入生词本 → 拖选弹菜单 → 改修饰键 → 问 AI（词模式）
+// M11 起浮层统一「点空白关闭」：AI 面板 / 目录 / 排版都走同一条路径，下面 3c 覆盖 AI 这一支。
 import { writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -348,6 +349,81 @@ try {
     return doc?.querySelectorAll('.ayreader-ink span').length ?? 0
   })()`)
   record('Shift+点击后出现墨迹选中层', inkCount > 0, { inkCount })
+
+  // ---- 3b. AI 弹窗：字号控件 + 弹窗里右键单词（M11）----
+  const readPanelFont = `(() => {
+    const panel = document.querySelector('.ai-panel')
+    if (!panel) return null
+    const cs = getComputedStyle(panel)
+    return {
+      value: Number(panel.querySelector('.ai-panel__font-value')?.textContent ?? 0),
+      fs: cs.getPropertyValue('--ai-fs').trim(),
+      fontSize: cs.fontSize
+    }
+  })()`
+  const panelFontBefore = await evaluate(readPanelFont)
+  await evaluate(`document.querySelectorAll('.ai-panel__font-btn')[1].click()`)
+  await sleep(500)
+  const panelFontAfter = await evaluate(readPanelFont)
+  record(
+    'AI 弹窗点 A+ 字号 +1 并作用到弹窗',
+    panelFontBefore?.value > 0 &&
+      panelFontAfter?.value === panelFontBefore.value + 1 &&
+      panelFontAfter?.fs === `${panelFontAfter.value}px`,
+    { before: panelFontBefore, after: panelFontAfter }
+  )
+
+  // 弹窗原文（选区那一句）里的一个英文单词：右键应该弹出同一个划词菜单
+  const panelWord = await evaluate(`(() => {
+    const box = document.querySelector('.ai-panel__selection')
+    if (!box) return null
+    const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const m = /[A-Za-z]{4,}/.exec(node.data)
+      if (!m) continue
+      const range = document.createRange()
+      range.setStart(node, m.index)
+      range.setEnd(node, m.index + m[0].length)
+      const rect = range.getBoundingClientRect()
+      if (!rect.width || !rect.height) continue
+      return { word: m[0], x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }
+    }
+    return null
+  })()`)
+  await evaluate(`(() => {
+    const hit = document.elementFromPoint(${panelWord?.x ?? 0}, ${panelWord?.y ?? 0})
+    hit?.dispatchEvent(new MouseEvent('contextmenu', {
+      bubbles: true, cancelable: true, clientX: ${panelWord?.x ?? 0}, clientY: ${panelWord?.y ?? 0}
+    }))
+    return true
+  })()`)
+  const panelMenuOpen = await evaluate(waitFor(`document.querySelector('.sel-menu')`, 5000))
+  const panelMenu = await evaluate(`(() => {
+    const m = document.querySelector('.sel-menu')
+    if (!m) return null
+    return {
+      unit: m.querySelector('.sel-menu__unit')?.textContent,
+      text: m.querySelector('.sel-menu__text')?.textContent,
+      items: Array.from(m.querySelectorAll('.sel-menu__item')).map((b) => b.textContent.replace(/\\s+/g, ' ').trim())
+    }
+  })()`)
+  record(
+    '弹窗里右键单词弹出划词菜单',
+    panelMenuOpen === 'ok' && panelMenu?.unit === '单词' && panelMenu?.text === panelWord?.word && panelMenu?.items.length === 5,
+    { expected: panelWord?.word, menu: panelMenu }
+  )
+  await shot('sel-3b-ai-word-menu.png')
+  // 关菜单：点 AI 面板内部（菜单外、面板内），菜单收起但面板本身不能被"点空白关闭"误关
+  await evaluate(
+    `document.querySelector('.ai-panel__selection')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`
+  )
+  await sleep(300)
+  for (let i = 0; i < panelFontAfter.value - panelFontBefore.value; i++) {
+    await evaluate(`document.querySelectorAll('.ai-panel__font-btn')[0].click()`)
+    await sleep(120)
+  }
+  await sleep(400)
+
   await evaluate(`Array.from(document.querySelectorAll('.ai-panel__header .btn')).find(b => b.textContent.includes('关闭')).click()`)
   await sleep(600)
   const inkAfter = await evaluate(`(() => {
@@ -357,6 +433,26 @@ try {
   })()`)
   record('关闭 AI 后墨迹层被清掉', inkAfter === 0, { inkAfter })
 
+  // ---- 3c. AI 面板打开时点书页空白：面板收起、墨迹清空 ----
+  //     先 Shift+点击重新打开一次 AI：上一步关面板时墨迹已经清掉，这次才能验证"点空白"确实清了墨迹
+  await evaluate(dispatchAt('mousedown', spot.x, spot.y, ', shiftKey: true'))
+  await evaluate(dispatchAt('click', spot.x, spot.y, ', shiftKey: true'))
+  const aiReopened = await evaluate(waitFor(`document.querySelector('.ai-panel')`, 10000))
+  const inkWithAi = await evaluate(INK_COUNT)
+  // 点段落右侧留白（书页空白）：走 iframe 里 click 的"点空白"分支
+  await evaluate(dispatchAt('mousedown', blank.x, blank.y))
+  await evaluate(dispatchAt('click', blank.x, blank.y))
+  await evaluate(dispatchAt('mouseup', blank.x, blank.y))
+  await sleep(500)
+  const aiAfterBlank = await evaluate(`Boolean(document.querySelector('.ai-panel'))`)
+  const inkAfterAiBlank = await evaluate(INK_COUNT)
+  record(
+    'AI 面板打开时点书页空白：面板关闭且墨迹清空',
+    aiReopened === 'ok' && inkWithAi > 0 && aiAfterBlank === false && inkAfterAiBlank === 0,
+    { aiReopened, inkWithAi, aiAfterBlank, inkAfterAiBlank }
+  )
+  await shot('sel-3c-ai-blank-close.png')
+
   // ---- 4. 普通点击出菜单 ----
   await evaluate(dispatchAt('mousedown', spot.x, spot.y))
   await evaluate(dispatchAt('click', spot.x, spot.y))
@@ -365,7 +461,7 @@ try {
     `Array.from(document.querySelectorAll('.sel-menu__item')).map(b => b.textContent.trim())`
   )
   const menuUnit = await evaluate(`document.querySelector('.sel-menu__unit')?.textContent ?? ''`)
-  record('点击弹出菜单且含四项', menuOpen === 'ok' && menuItems.length === 4, menuItems)
+  record('点击弹出菜单且含五项', menuOpen === 'ok' && menuItems.length === 5, menuItems)
   record('菜单标记选中的是单词', menuUnit === '单词', { menuUnit })
   await shot('sel-4-menu.png')
 
@@ -389,17 +485,17 @@ try {
   await evaluate(dispatchAt('mouseup', spot.x, spot.y))
   await evaluate(waitFor(`document.querySelector('.sel-menu')`, 6000))
 
-  // ---- 5. 欧路词典 ----
+  // ---- 5. 欧路查词 ----
   // 装了欧路：只校验菜单项，绝不点击（点了会真的拉起外部程序）。
   // 没装欧路（浏览器预览/没安装的桌面机）：点一下应该复制单词并弹提示。
   const eudicInfo = await evaluate(`window.api.eudic.detect()`)
   const hasEudicItem = await evaluate(
-    `Array.from(document.querySelectorAll('.sel-menu__item')).some(b => b.textContent.includes('欧路词典'))`
+    `Array.from(document.querySelectorAll('.sel-menu__item')).some(b => b.textContent.includes('查词（欧路）'))`
   )
-  record('菜单里有欧路词典入口', hasEudicItem === true, { eudic: eudicInfo })
+  record('菜单里有欧路查词入口', hasEudicItem === true, { eudic: eudicInfo })
 
   if (!eudicInfo?.found) {
-    await evaluate(clickMenuItem('欧路词典'))
+    await evaluate(clickMenuItem('查词（欧路）'))
     const copyToast = await evaluate(waitFor(`document.querySelector('.toast')`, 6000))
     const copyToastText = await evaluate(`document.querySelector('.toast')?.textContent ?? ''`)
     record('未安装欧路时点击复制单词并提示', copyToast === 'ok' && copyToastText.includes('复制'), {
@@ -413,6 +509,36 @@ try {
     })
     await shot('sel-5-eudic-installed.png')
   }
+
+  // ---- 5b. 加入生词本 ----
+  // 没授权码时点一下：应给出提示并跳到词典配置，而且不能写任何数据。
+  // 已授权时不点（会真的往生词本里加词，污染用户数据）。
+  const hasAddItem = await evaluate(
+    `Array.from(document.querySelectorAll('.sel-menu__item')).some(b => b.textContent.includes('加入生词本（欧路）'))`
+  )
+  record('菜单里有加入生词本入口', hasAddItem === true)
+
+  const eudicConfig = await evaluate(`window.api.eudic.getConfig()`)
+  if (!eudicConfig?.hasToken) {
+    await evaluate(clickMenuItem('加入生词本（欧路）'))
+    const addToastText = await evaluate(`(async () => {
+      const started = Date.now()
+      while (Date.now() - started < 8000) {
+        const text = document.querySelector('.toast')?.textContent ?? ''
+        if (text && !text.includes('正在')) return text
+        await new Promise((resolve) => setTimeout(resolve, 100))
+      }
+      return document.querySelector('.toast')?.textContent ?? ''
+    })()`)
+    record('未授权时加词给出授权提示', /授权码|设置/.test(addToastText), { addToastText })
+    await shot('sel-5b-eudic-add-no-token.png')
+    // 提示的同时会打开设置弹窗；按 Esc 关掉，别影响后面的划词步骤
+    await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
+    await evaluate(waitFor(`!document.querySelector('.modal-backdrop')`, 6000))
+  } else {
+    record('已授权时不点击加词（避免污染真实生词本）', hasAddItem === true)
+  }
+
   // 没点击的那支菜单还开着：统一 Esc 收起，让下一步从干净状态开始
   await evaluate(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`)
   // 等复制提示自己消失：后面的截图/断言不需要它
@@ -487,6 +613,8 @@ try {
   await evaluate(
     `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.trim() === '设置').click()`
   )
+  await evaluate(waitFor(`document.querySelector('.settings-nav__item')`, 8000))
+  await evaluate(`document.querySelector('#settings-tab-appearance')?.click()`)
   await evaluate(waitFor(`document.querySelector('.settings-modifiers')`, 8000))
   await evaluate(
     `Array.from(document.querySelectorAll('.settings-modifiers .btn')).find(b => b.textContent.trim() === 'Alt').click()`
@@ -513,9 +641,12 @@ try {
   )
 
   // 改回 Shift（同样走界面，保证后续用例按默认键操作）
+  // 阅读器里的「设置」默认停在「模型设置」，划词交互在「界面」分类
   await evaluate(
     `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.trim() === '设置').click()`
   )
+  await evaluate(waitFor(`document.querySelector('.settings-nav__item')`, 8000))
+  await evaluate(`document.querySelector('#settings-tab-appearance')?.click()`)
   await evaluate(waitFor(`document.querySelector('.settings-modifiers')`, 8000))
   await evaluate(
     `Array.from(document.querySelectorAll('.settings-modifiers .btn')).find(b => b.textContent.trim() === 'Shift').click()`

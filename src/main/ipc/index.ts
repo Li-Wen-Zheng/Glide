@@ -9,10 +9,13 @@ import type {
   LatinFont,
   PageTurnMode,
   ReaderFont,
+  ReaderSpreadMode,
   ReaderStyle,
   SelectionModifier
 } from '@core/types'
 import {
+  AI_FONT_SIZE_MAX,
+  AI_FONT_SIZE_MIN,
   DEFAULT_APPEARANCE,
   DEFAULT_INTERACTION,
   DEFAULT_READER_STYLE,
@@ -36,7 +39,8 @@ const PAGE_MAP_PREFIX = 'page_map:'
 const MODIFIERS: SelectionModifier[] = ['Shift', 'Alt', 'Control']
 const FONTS: ReaderFont[] = ['serif', 'sans', 'kai', 'fangsong', 'system']
 const LATIN_FONTS: LatinFont[] = ['literata', 'georgia', 'palatino', 'charter', 'system']
-const PAGE_TURNS: PageTurnMode[] = ['instant', 'slide', 'curl']
+const PAGE_TURNS: PageTurnMode[] = ['instant', 'slide']
+const SPREAD_MODES: ReaderSpreadMode[] = ['auto', 'single', 'double']
 
 /** 旧版本把修饰键存在 paragraphModifier 里；迁移到 sentenceModifier 时读旧键兜底 */
 function sanitizeInteraction(input: unknown): InteractionSettings {
@@ -68,10 +72,22 @@ function sanitizeStyle(input: unknown): ReaderStyle {
     theme: raw.theme === 'sepia' || raw.theme === 'dark' ? raw.theme : 'light',
     justify: raw.justify !== false,
     flow: raw.flow === 'scrolled' ? 'scrolled' : 'paginated',
-    // 旧数据没有 pageTurn：按 instant 处理，不硬塞成会截图的重动画
+    // 旧数据没有 pageTurn / 已下线的 curl：按 instant 处理，不硬塞成会截图的重动画
     pageTurn: PAGE_TURNS.includes(raw.pageTurn as PageTurnMode)
       ? (raw.pageTurn as PageTurnMode)
-      : DEFAULT_READER_STYLE.pageTurn
+      : DEFAULT_READER_STYLE.pageTurn,
+    // 旧数据没有 spread：按 auto 处理，跟窗口走（非法值也一样）
+    spread: SPREAD_MODES.includes(raw.spread as ReaderSpreadMode)
+      ? (raw.spread as ReaderSpreadMode)
+      : DEFAULT_READER_STYLE.spread,
+    // 只有显式关掉才隐藏：旧数据没有这个字段时保持"有按钮"
+    pageButtons: raw.pageButtons !== false,
+    aiFontSize: clamp(
+      raw.aiFontSize,
+      AI_FONT_SIZE_MIN,
+      AI_FONT_SIZE_MAX,
+      DEFAULT_READER_STYLE.aiFontSize
+    )
   }
 }
 

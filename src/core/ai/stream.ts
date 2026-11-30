@@ -90,6 +90,78 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   throw lastError ?? new Error('没有可用的接口地址')
 }
 
+/**
+ * 一次性（非流式）对话，给「不需要边打字边看」的短任务用。
+ *
+ * 目前只有生成欧路笔记（示意 + 整句翻译）用它：调用方要的是完整 JSON，
+ * 流式反而要在外面再拼一次。其余协议细节与 streamChat 保持一致。
+ */
+export interface CompleteChatOptions {
+  config: StreamChatConfig
+  apiKey: string
+  messages: ChatMessage[]
+  signal: AbortSignal
+  maxTokens?: number
+  temperature?: number
+}
+
+export interface CompleteChatResult {
+  content: string
+  inputTokens?: number
+  outputTokens?: number
+}
+
+export async function completeChat(options: CompleteChatOptions): Promise<CompleteChatResult> {
+  const body: Record<string, unknown> = {
+    model: options.config.model,
+    messages: options.messages,
+    stream: false,
+    temperature: options.temperature ?? 0.2,
+    max_tokens: options.maxTokens ?? 220
+  }
+  if (!options.config.thinking) body.thinking = { type: 'disabled' }
+
+  let lastError: Error | null = null
+
+  for (const endpoint of candidateEndpoints(options.config.baseUrl)) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${options.apiKey}`
+      },
+      body: JSON.stringify(body),
+      signal: options.signal
+    }).catch((error: unknown) => {
+      if (options.signal.aborted) throw error
+      throw new Error(
+        `无法连接 ${endpoint}：${error instanceof Error ? error.message : String(error)}`
+      )
+    })
+
+    if (response.status === 404) {
+      lastError = new Error(`接口地址不存在（404）：${endpoint}`)
+      continue
+    }
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new Error(`接口返回 HTTP ${response.status}：${text.slice(0, 300)}`)
+    }
+
+    const data = (await response.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
+    }
+    return {
+      content: data.choices?.[0]?.message?.content ?? '',
+      inputTokens: data.usage?.prompt_tokens,
+      outputTokens: data.usage?.completion_tokens
+    }
+  }
+
+  throw lastError ?? new Error('没有可用的接口地址')
+}
+
 /** 逐块解析 SSE：`data: {...}` 每块是一个 delta，`[DONE]` 结束 */
 async function readSse(response: Response, options: StreamChatOptions): Promise<StreamChatResult> {
   const reader = response.body?.getReader()

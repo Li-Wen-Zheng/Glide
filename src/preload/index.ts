@@ -37,7 +37,12 @@ const api: AppApi = {
   eudic: {
     // force 用于设置页「重新检测」：绕过主进程缓存
     detect: (force?: boolean) => ipcRenderer.invoke('eudic:detect', force ?? false),
-    open: (word) => ipcRenderer.invoke('eudic:open', word)
+    open: (word) => ipcRenderer.invoke('eudic:open', word),
+    recite: () => ipcRenderer.invoke('eudic:recite'),
+    getConfig: () => ipcRenderer.invoke('eudic:get-config'),
+    saveConfig: (input) => ipcRenderer.invoke('eudic:save-config', input),
+    verify: (token) => ipcRenderer.invoke('eudic:verify', token ?? null),
+    addWord: (word, context) => ipcRenderer.invoke('eudic:add-word', word, context ?? null)
   },
   reader: {
     capturePage: (rect: CaptureRect) => ipcRenderer.invoke('reader:capture-page', rect)

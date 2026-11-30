@@ -6,7 +6,7 @@ import { TextDecoder } from 'node:util'
 import type { EudicInfo, EudicOpenResult } from '@core/types'
 
 /**
- * 欧路词典联动：只把「当前这个词」交给系统里装好的欧路，不读回释义、不传书里的内容。
+ * 欧路词典联动：只把「当前这个词」交给系统里装好的欧路。
  *
  * 探测顺序（Windows）：
  *   1. 常见安装目录（Program Files / Program Files(x86) / LOCALAPPDATA\Programs）
@@ -14,8 +14,14 @@ import type { EudicInfo, EudicOpenResult } from '@core/types'
  *   3. eudic:// 协议的注册项（\Software\Classes\eudic / HKCR\eudic，
  *      顺便从 shell\open\command 里抠出 exe 路径）
  *
- * 启动顺序：exe 存在 → spawn `eudic.exe -w 单词`；否则协议已注册 → openExternal(eudic://...)；
- * 都不行 → 把单词复制到剪贴板并让界面提示用户。
+ * 启动顺序：exe 存在 → spawn `eudic.exe "eudic://dict/词"`；
+ * 否则协议已注册 → openExternal(同一个 URL)；都不行 → 查词时复制单词到剪贴板。
+ *
+ * 查词只把单词交给欧路；上下文只给 AI。加词 / 写笔记走 eudicApi.addEudicWord，
+ * 那边才会按设置把原句作为 context_line 带上去。
+ *
+ * 为什么 URL 优先于旧的 `-w 单词`：URL Scheme 是官方给的唤起方式，
+ * 而 `-w` 本来也只是社区试出来的参数，没有官方承诺（见 docs/11 D36）。
  *
  * 结果会缓存：探测要跑几次 reg.exe，不该每次划词都重来；Settings 里的「重新检测」
  * 通过 IPC 的 force 参数绕开缓存（见 ipc/eudic.ts）。
@@ -57,7 +63,7 @@ function emptyInfo(): EudicInfo {
 }
 
 /** 单词清理：去控制字符、压空白、trim、最多 100 个字符 */
-function sanitizeWord(word: string): string {
+export function sanitizeWord(word: string): string {
   const cleaned = (word ?? '')
     .replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')
     .replace(/\s+/g, ' ')
@@ -313,10 +319,30 @@ function copyWordToClipboard(word: string): EudicOpenResult {
   }
 }
 
-function launchEudic(exePath: string, word: string): Promise<boolean> {
+/**
+ * 官方 URL Scheme 拼装。
+ * 文档：https://docs.eudic.net/1/jin-jie-gong-neng/url-scheme
+ *   eudic://dict/<词>
+ *
+ * 只拼单词：上下文只给 AI，查词永远不往 URL 里塞原句。
+ */
+export function buildDictUrl(word: string): string {
+  return `eudic://dict/${encodeURIComponent(word)}`
+}
+
+/** 进入欧路的单词复习页；复习节奏、记忆曲线全在欧路里 */
+export const EUDIC_RECITE_URL = 'eudic://recite'
+
+/**
+ * 把完整 URL 交给欧路。
+ *
+ * 注册表里 `eudic` 协议的命令是 `"D:\eudic\eudic.exe" %1`，说明 exe 直接吃 URL，
+ * 所以拿到 exe 路径时用 spawn 传 URL（可检测失败），只有协议可用时才走 shell。
+ */
+function launchEudicUrl(exePath: string, url: string): Promise<boolean> {
   return new Promise((resolve) => {
     try {
-      const child = spawn(exePath, ['-w', word], {
+      const child = spawn(exePath, [url], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true
@@ -345,20 +371,13 @@ function launchEudic(exePath: string, word: string): Promise<boolean> {
   })
 }
 
-/**
- * 用欧路查词：打开欧路才算成功；打不开就把单词放进剪贴板并返回提示文案。
- * 只允许把清理后的单词传出去，绝不带整句/整段。
- */
-export async function openInEudic(word: string): Promise<EudicOpenResult> {
-  const cleaned = sanitizeWord(word)
-  if (!cleaned) return { ok: false, method: 'failed', message: '没有要查的词' }
-  if (process.platform !== 'win32') return copyWordToClipboard(cleaned)
-
+/** 三层兜底：exe + URL → 协议 → （查词时）剪贴板 */
+async function openUrlInEudic(url: string, fallbackWord: string | null): Promise<EudicOpenResult> {
   const info = await detectEudic()
 
   if (info.exePath) {
     if (isExeFile(info.exePath)) {
-      if (await launchEudic(info.exePath, cleaned)) return { ok: true, method: 'exe' }
+      if (await launchEudicUrl(info.exePath, url)) return { ok: true, method: 'exe' }
     } else {
       // 缓存里的路径被卸载/挪走了：作废，继续试协议
       cachedInfo = null
@@ -367,12 +386,33 @@ export async function openInEudic(word: string): Promise<EudicOpenResult> {
 
   if (info.protocol) {
     try {
-      await shell.openExternal(`eudic://dict/${encodeURIComponent(cleaned)}`)
+      await shell.openExternal(url)
       return { ok: true, method: 'protocol' }
     } catch {
-      // 协议注册信息过期：退到剪贴板
+      // 协议注册信息过期
     }
   }
 
-  return copyWordToClipboard(cleaned)
+  if (fallbackWord) return copyWordToClipboard(fallbackWord)
+  return { ok: false, method: 'failed', message: '没找到欧路词典，打不开复习页' }
+}
+
+/**
+ * 用欧路查词：打开欧路才算成功；打不开就把单词放进剪贴板并返回提示文案。
+ * 只把清理后的单词交给欧路，不发送任何上下文。
+ */
+export async function openInEudic(word: string): Promise<EudicOpenResult> {
+  const cleaned = sanitizeWord(word)
+  if (!cleaned) return { ok: false, method: 'failed', message: '没有要查的词' }
+  if (process.platform !== 'win32') return copyWordToClipboard(cleaned)
+
+  return openUrlInEudic(buildDictUrl(cleaned), cleaned)
+}
+
+/** 打开欧路的单词复习页；失败时不复制任何东西 */
+export async function openEudicRecite(): Promise<EudicOpenResult> {
+  if (process.platform !== 'win32') {
+    return { ok: false, method: 'failed', message: '当前设备没有欧路词典' }
+  }
+  return openUrlInEudic(EUDIC_RECITE_URL, null)
 }

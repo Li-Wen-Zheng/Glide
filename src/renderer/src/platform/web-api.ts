@@ -9,8 +9,12 @@ import type {
   BookMeta,
   BookPageMap,
   CoverBytes,
+  EudicAddResult,
+  EudicConfig,
+  EudicConfigInput,
   EudicInfo,
   EudicOpenResult,
+  EudicVerifyResult,
   ReadingProgress,
   ReaderStyle
 } from '@core/types'
@@ -222,7 +226,22 @@ interface StyleState {
 
 function styleState(): StyleState {
   const state = readJson<StyleState>(LS.style, { global: DEFAULT_READER_STYLE, books: {} })
-  return { global: { ...DEFAULT_READER_STYLE, ...state.global }, books: state.books ?? {} }
+  return { global: normalizeSavedStyle(state.global), books: state.books ?? {} }
+}
+
+/**
+ * 浏览器里存过很多版本的排版（缺 pageTurn、缺 spread、更早还缺 aiFontSize）。
+ *
+ * `{ ...DEFAULT_READER_STYLE, ...saved }` 能补上"没有这个键"的旧数据，
+ * 但补不回被写成 null / 未知值的字段，所以在读出来的地方统一收一次口，
+ * 和主进程的 sanitizeStyle 保持同一套回退规则（旧数据 → auto）。
+ */
+function normalizeSavedStyle(saved: Partial<ReaderStyle> | null | undefined): ReaderStyle {
+  const merged: ReaderStyle = { ...DEFAULT_READER_STYLE, ...saved }
+  if (merged.spread !== 'auto' && merged.spread !== 'single' && merged.spread !== 'double') {
+    merged.spread = DEFAULT_READER_STYLE.spread
+  }
+  return merged
 }
 
 // ---------------------------------------------------------------- AI（假数据）
@@ -438,7 +457,10 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
     settings: {
       getReaderStyle: async (bookId) => {
         const state = styleState()
-        return (bookId ? state.books[bookId] : null) ?? state.global
+        // 每本书的样式可能是旧版本写的（缺 pageTurn / spread / aiFontSize），
+        // 和全局一样先补默认值，避免界面拿到 undefined 的字段
+        const saved = (bookId ? state.books[bookId] : null) ?? state.global
+        return normalizeSavedStyle(saved)
       },
       saveReaderStyle: async (style, bookId) => {
         const state = styleState()
@@ -481,7 +503,41 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         return copied
           ? { ok: false, method: 'clipboard', message: '未找到欧路词典，已复制单词' }
           : { ok: false, method: 'failed', message: '未找到欧路词典，也复制不了单词' }
-      }
+      },
+      recite: async (): Promise<EudicOpenResult> => ({
+        ok: false,
+        method: 'failed',
+        message: '当前设备没有欧路词典'
+      }),
+      // 浏览器/手机没有主进程与安全存储，生词本配置一律当作未授权
+      getConfig: async (): Promise<EudicConfig> => ({
+        hasToken: false,
+        categories: [],
+        categoryId: '0',
+        star: 2,
+        sendContext: true,
+        noteMode: 'off',
+        hasAi: Boolean(readApiKey())
+      }),
+      saveConfig: async (_input: EudicConfigInput): Promise<EudicConfig> => ({
+        hasToken: false,
+        categories: [],
+        categoryId: '0',
+        star: 2,
+        sendContext: true,
+        noteMode: 'off',
+        hasAi: Boolean(readApiKey())
+      }),
+      verify: async (): Promise<EudicVerifyResult> => ({
+        ok: false,
+        message: '浏览器/手机版不支持欧路生词本',
+        categories: []
+      }),
+      addWord: async (): Promise<EudicAddResult> => ({
+        ok: false,
+        code: 'no_token',
+        message: '浏览器/手机版不支持写入欧路生词本'
+      })
     },
 
     ai: {

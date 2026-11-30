@@ -53,13 +53,27 @@ export interface AppApi {
     getPageMap(bookId: string): Promise<BookPageMap | null>
     savePageMap(bookId: string, map: BookPageMap): Promise<void>
   }
-  /** 外部词典联动：只把被查的词交给欧路词典，不读回释义 */
+  /**
+   * 外部词典联动。
+   *
+   * 查词只把选中的单词交给欧路唤起（上下文只给 AI），不读回释义；
+   * 加生词本 / 写笔记走欧路官方 OpenAPI（Authorization: NIS <token>）。
+   */
   eudic: {
     detect(): Promise<EudicInfo>
     open(word: string): Promise<EudicOpenResult>
+    /** 唤起欧路的单词复习页（eudic://recite） */
+    recite(): Promise<EudicOpenResult>
+    /** 读配置；token 只回「有没有配」，永远不回传明文 */
+    getConfig(): Promise<EudicConfig>
+    saveConfig(input: EudicConfigInput): Promise<EudicConfig>
+    /** 验证授权码（不传则验证已保存的那个） */
+    verify(token?: string): Promise<EudicVerifyResult>
+    /** 加入生词本；按设置决定是否同时写三行笔记 */
+    addWord(word: string, context?: string): Promise<EudicAddResult>
   }
   /**
-   * 仿真翻页用的屏幕截图。只有 Electron 提供；web / iOS 拿不到，
+   * 翻页截图用的屏幕截图。只有 Electron 提供；web / iOS 拿不到，
    * 调用方必须自己退回到纯 CSS 纸页动画。
    */
   reader?: {
@@ -126,12 +140,21 @@ export type ReaderTheme = 'light' | 'sepia' | 'dark'
 export type ReaderFlow = 'paginated' | 'scrolled'
 
 /**
- * 翻页动画。三种都是市面上的常见做法：
+ * 翻页动画。两档：
  *   - instant：直接换页，不播动画（默认；最省电，老机器也不卡）
  *   - slide：整屏纸页横向推走，新页在下面就位（平滑）
- *   - curl：只翻被翻走的那一页，绕书脊转走、带投影与纸背（仿真）
+ * 旧的「仿真」（绕书脊转到 90° 再淡出）已删除：视觉上会「翻到一半就消失」。
  */
-export type PageTurnMode = 'instant' | 'slide' | 'curl'
+export type PageTurnMode = 'instant' | 'slide'
+
+/**
+ * 双页显示策略。摊开两页在窄窗口/竖高窗口里会把一页挤成一根细条，
+ * 所以默认交给窗口尺寸判断；另外给两个手动档，由用户强制单页或强制双页。
+ *   - auto：够宽（>=880px）且偏横时自动摊开，否则单页（默认）
+ *   - single：永远单页
+ *   - double：够宽（>=880px）就摊开，太窄自动退回单页
+ */
+export type ReaderSpreadMode = 'auto' | 'single' | 'double'
 
 /** 正文字体：中文/日文字体只用系统自带的，不打包 */
 export type ReaderFont = 'serif' | 'sans' | 'kai' | 'fangsong' | 'system'
@@ -155,7 +178,20 @@ export interface ReaderStyle {
   flow: ReaderFlow
   /** 翻页动画；旧数据没有这个字段时按 instant 处理（见 sanitizeStyle） */
   pageTurn: PageTurnMode
+  /** 一屏一页还是两页；旧数据没有这个字段时按 auto 处理（见 sanitizeStyle） */
+  spread: ReaderSpreadMode
+  /** 书页左右两侧的翻页键；默认开，旧数据没有这个字段时按开处理 */
+  pageButtons: boolean
+  /**
+   * AI 词义 / 精读弹窗的正文大小，px。与正文字号分开：
+   * 弹窗是"看解释"的地方，经常有人把正文调小、解释调大。
+   */
+  aiFontSize: number
 }
+
+/** AI 弹窗正文的字号范围；两端都要夹住，坏数据不能把弹窗撑破 */
+export const AI_FONT_SIZE_MIN = 11
+export const AI_FONT_SIZE_MAX = 22
 
 export const DEFAULT_READER_STYLE: ReaderStyle = {
   fontSize: 18,
@@ -166,7 +202,10 @@ export const DEFAULT_READER_STYLE: ReaderStyle = {
   theme: 'light',
   justify: true,
   flow: 'paginated',
-  pageTurn: 'instant'
+  pageTurn: 'instant',
+  spread: 'auto',
+  pageButtons: true,
+  aiFontSize: 13
 }
 
 // ---------------------------------------------------------------- 界面外观
@@ -316,6 +355,76 @@ export interface EudicOpenResult {
   method: 'exe' | 'protocol' | 'clipboard' | 'failed'
   /** 没打开时给用户看的一句话（例如已复制到剪贴板） */
   message?: string
+}
+
+/** 欧路生词本分组（id "0" = 默认的「我的生词本」） */
+export interface EudicCategory {
+  id: string
+  language: string
+  name: string
+}
+
+/**
+ * 加词时是否顺便写「我的笔记」：
+ *   off       不写
+ *   missing   仅在没有笔记时写（默认，避免覆盖用户自己写的内容）
+ *   overwrite 覆盖旧笔记（官方行为：图片/语音附件保留）
+ */
+export type EudicNoteMode = 'off' | 'missing' | 'overwrite'
+
+export interface EudicConfig {
+  /** 是否已保存授权码（明文只在主进程） */
+  hasToken: boolean
+  /** 未验证成功时为空 */
+  categories: EudicCategory[]
+  categoryId: string
+  /** 1..5；0 在欧路里是「删除收藏」的语义，永远不发 */
+  star: number
+  /** 加入生词本时是否把原句作为 context_line 一并上传（查词永不发送上下文） */
+  sendContext: boolean
+  noteMode: EudicNoteMode
+  /** 是否已配置 AI：没配 AI 就生成不了示意与译文 */
+  hasAi: boolean
+}
+
+export interface EudicConfigInput {
+  /** undefined = 不动原来的授权码；空字符串 = 清除 */
+  token?: string
+  categoryId?: string
+  star?: number
+  sendContext?: boolean
+  noteMode?: EudicNoteMode
+}
+
+export interface EudicVerifyResult {
+  ok: boolean
+  message: string
+  categories: EudicCategory[]
+}
+
+export type EudicAddFailCode =
+  | 'no_token'
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'network'
+  | 'invalid_word'
+  | 'server'
+
+export type EudicNoteOutcome =
+  | 'written'
+  | 'skipped-existing'
+  | 'skipped-no-ai'
+  | 'failed'
+  | 'off'
+
+export interface EudicAddResult {
+  ok: boolean
+  code?: EudicAddFailCode
+  message?: string
+  /** 成功时回显分组名，便于 toast 说清加到哪了 */
+  categoryName?: string
+  /** 笔记这一步的结果；加词成功但笔记失败时 ok 仍为 true */
+  note?: EudicNoteOutcome
 }
 
 /** 截图用的舞台矩形（CSS 像素，和 getBoundingClientRect 一致） */

@@ -149,10 +149,14 @@ iPadOS 的 UA 会伪装成 Mac，而这个媒体查询是浏览器对输入能�
 
 ## 九、图标、启动图与文件共享
 
-图标和启动图是**用现有品牌标识渲染出来的**，不是另外画一张：
-`.tmp/make-icons.mjs` 起一个 Chrome，把 `Brand.tsx` 里那段 SVG 按 1024 和 2732
-两个尺寸原样截屏，写进 `ios/App/App/Assets.xcassets/`。好处是颜色、字形、圆角和界面上
-一模一样，改品牌只需要改一处。
+启动图仍然是**用现有品牌标识渲染出来的**：`.tmp/make-icons.mjs` 起一个 Chrome，把
+`Brand.tsx` 里那段 SVG 按 2732 截屏，写进 `ios/App/App/Assets.xcassets/`（开屏/启动图
+和界面上的字标保持一致）。
+
+应用图标（`AppIcon-512@2x.png`）从 M12 起不再由 Brand SVG 生成，而是
+`build/icon-source.png` 经 `scripts/make-icon.py` 合成的 3D 摊开书：和桌面 / 窗口图标
+同一张源图、同一套深墨圆角底，iOS 版输出为满出血、不透明正方形（圆角由 iOS 自己切）。
+改图标只需替换源图再跑一次脚本；改启动图才需要重跑 `.tmp/make-icons.mjs`。
 
 | 资产 | 尺寸 | 注意 |
 |---|---|---|

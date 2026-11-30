@@ -8,10 +8,12 @@ interface SelectionMenuProps {
   y: number
   unit: SelectionUnit
   text: string
-  /** 只有选中单词时才能交给欧路词典查（整句/选区不查） */
+  /** 只有选中单词时才能查词 / 加生词本（整句 / 选区不查） */
   canLookup: boolean
   onClose: () => void
   onLookup: () => void
+  /** 加入欧路生词本（按设置决定是否同时写笔记） */
+  onAddWord: () => void
   onAskAi: () => void
   onCopy: () => void
   onSpeak: () => void
@@ -50,9 +52,9 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
     }
   }, [onClose])
 
-  // 防止菜单超出窗口
-  const width = 194
-  const estimatedHeight = 200
+  // 防止菜单超出窗口（宽度与 styles/menu.css 的 .sel-menu width 保持一致）
+  const width = 218
+  const estimatedHeight = 236
   const left = Math.min(x, window.innerWidth - width - 12)
   const above = y + estimatedHeight > window.innerHeight
   const top = above ? Math.max(12, y - estimatedHeight - 8) : y + 8
@@ -77,7 +79,14 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
         <span className="sel-menu__icon">
           <Icon name="dict" size={14} />
         </span>
-        欧路词典
+        查词（欧路）
+        {!canLookup && <span className="sel-menu__note">仅单词</span>}
+      </button>
+      <button className="sel-menu__item" onClick={props.onAddWord} disabled={!canLookup}>
+        <span className="sel-menu__icon">
+          <Icon name="plus" size={14} />
+        </span>
+        加入生词本（欧路）
         {!canLookup && <span className="sel-menu__note">仅单词</span>}
       </button>
       <button className="sel-menu__item" onClick={props.onAskAi}>

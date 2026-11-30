@@ -319,9 +319,39 @@ try {
   )
   record('目录面板列出章节', tocOpen === 'ok' && tocItems.length >= 3, tocItems)
   await screenshot('smoke-5-toc.png')
-  await evaluate(
-    `Array.from(document.querySelectorAll('.panel--left .btn')).find(b => b.textContent.includes('关闭')).click()`
-  )
+
+  // 5b. 点章节跳转后目录要保持打开：可以接着点下一章。
+  //     点当前章节那一项最稳：不会把阅读位置跳到别处，后面的页码/进度断言不受影响
+  const tocJumped = await evaluate(`(() => {
+    const items = Array.from(document.querySelectorAll('.panel--left button.toc__item'))
+    const current = items.find((e) => e.classList.contains('is-current'))
+    const target = current ?? items[0]
+    if (!target) return false
+    target.click()
+    return true
+  })()`)
+  await sleep(900)
+  const tocStillOpen = await evaluate(`Boolean(document.querySelector('.panel--left .toc__item'))`)
+  record('点章节后目录保持打开', tocJumped === true && tocStillOpen === true, {
+    tocJumped,
+    tocStillOpen
+  })
+
+  // 5c. 点舞台空白：目录收起（窗口级"点浮层外"）。
+  //     书页 iframe 会吞掉真实点击，这里把 mousedown 直接派给舞台，等价于点在了书页外的空白处
+  const stageBlankClicked = await evaluate(`(() => {
+    const stage = document.querySelector('.reader__stage')
+    if (!stage) return false
+    stage.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }))
+    return true
+  })()`)
+  await sleep(400)
+  const tocClosedByBlank = await evaluate(`!document.querySelector('.panel--left')`)
+  record('点舞台空白后目录关闭', stageBlankClicked === true && tocClosedByBlank === true, {
+    stageBlankClicked,
+    tocClosedByBlank
+  })
+  await screenshot('smoke-5b-toc-closed.png')
 
   // 6. 排版面板：改字号与主题，验证实时生效并持久化
   await evaluate(
@@ -384,11 +414,11 @@ try {
     { fontFamily: styleAfterFont.fontFamily, spacing: styleAfterFont.paragraphSpacing, bumpSpacing }
   )
 
-  // 6b2. 翻页动画：切到「仿真」后翻页必须有覆盖层（截图纸页或纸幕），不能毫无反馈
+  // 6b2. 翻页动画：切到「平滑」后翻页必须有覆盖层（截图纸页或纸幕），不能毫无反馈
   await evaluate(
-    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '仿真')?.click()`
+    `Array.from(document.querySelectorAll('.panel--right .btn')).find(b => b.textContent.trim() === '平滑')?.click()`
   )
-  await evaluate(waitValue(`(${bookStyleExpr}).then(s => s.pageTurn === 'curl')`, 15000))
+  await evaluate(waitValue(`(${bookStyleExpr}).then(s => s.pageTurn === 'slide')`, 15000))
   await evaluate(`document.querySelector('.panel--right .panel__header .btn')?.click()`)
   await sleep(400)
   let sawAnimatedTurn = false
@@ -407,7 +437,7 @@ try {
     }
     await sleep(500)
   }
-  record('仿真翻页会播放纸页/纸幕', sawAnimatedTurn === true, { sawAnimatedTurn })
+  record('平滑翻页会播放纸页/纸幕', sawAnimatedTurn === true, { sawAnimatedTurn })
 
   // 面板刚被关掉了，后面的滚动/页码断言还要用，重新打开
   await evaluate(
@@ -465,6 +495,55 @@ try {
     '切回翻页模式页码回来',
     (await evaluate(waitFor(`document.querySelector('.reader__pages')`, 8000))) === 'ok'
   )
+
+  // 6e. 左右翻页键（M11）：书页两侧各一条，点了能翻；排版面板里能关掉
+  //     面板这时开着，先收起来——右边那条按钮会被面板盖住（z-index 5 < 6）
+  await evaluate(`document.querySelector('.panel--right .panel__header .btn')?.click()`)
+  await sleep(500)
+  const navLabels = await evaluate(
+    `Array.from(document.querySelectorAll('.reader__page-btn')).map((b) => b.getAttribute('aria-label'))`
+  )
+  record(
+    '书页两侧有上一页/下一页按钮',
+    navLabels.length === 2 && navLabels.includes('上一页') && navLabels.includes('下一页'),
+    navLabels
+  )
+  const pageNumExpr = `Number((document.querySelector('.reader__pages')?.textContent ?? '').match(/第\\s*(\\d+)/)?.[1] ?? 0)`
+  const pageBeforeBtn = await evaluate(pageNumExpr)
+  await evaluate(`document.querySelector('.reader__page-btn--next').click()`)
+  await sleep(900)
+  const pageAfterBtn = await evaluate(pageNumExpr)
+  record('点右侧按钮翻到下一页', pageAfterBtn > pageBeforeBtn, {
+    before: pageBeforeBtn,
+    after: pageAfterBtn
+  })
+  const toggleNavRow = `(() => {
+    const row = Array.from(document.querySelectorAll('.panel--right .setting')).find(
+      (r) => r.querySelector('.setting__label')?.textContent.trim() === '左右翻页键'
+    )
+    if (!row) return 'no-row'
+    row.querySelector('button')?.click()
+    return 'ok'
+  })()`
+  await evaluate(
+    `Array.from(document.querySelectorAll('.reader__actions .btn')).find(b => b.textContent.includes('排版')).click()`
+  )
+  await sleep(500)
+  record('排版面板里有左右翻页键开关', (await evaluate(toggleNavRow)) === 'ok')
+  await sleep(500)
+  const navAfterOff = await evaluate(`document.querySelectorAll('.reader__page-btn').length`)
+  record('关掉开关后翻页键消失', navAfterOff === 0, { count: navAfterOff })
+  await evaluate(toggleNavRow)
+  await sleep(500)
+  const navAfterOn = await evaluate(`document.querySelectorAll('.reader__page-btn').length`)
+  record('再打开开关后翻页键回来', navAfterOn === 2, { count: navAfterOn })
+  const styleAfterToggle = await evaluate(bookStyleExpr)
+  record('开关状态按书保存', styleAfterToggle.pageButtons === true, {
+    pageButtons: styleAfterToggle.pageButtons,
+    aiFontSize: styleAfterToggle.aiFontSize
+  })
+  await evaluate(`document.querySelector('.panel--right .panel__header .btn')?.click()`)
+  await sleep(400)
 
   // 7. 进度落库
   const saved = await evaluate(`(async () => {

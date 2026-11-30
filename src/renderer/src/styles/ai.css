@@ -8,6 +8,8 @@
   --ai-sunken: var(--paper-sunken);
   --ai-accent: var(--accent);
   --ai-accent-soft: var(--accent-soft);
+  /* 解释正文的字号：由阅读器按书保存，组件里用内联 style 覆盖 */
+  --ai-fs: 13px;
 
   position: absolute;
   top: 10px;
@@ -43,9 +45,12 @@
     opacity: 0;
     transform: translateX(22px) scale(0.988);
   }
+  /* 结束帧必须是 none，不能留一个单位矩阵：面板里要放 position: fixed 的
+     划词菜单，而带 transform 的祖先会成为它的包含块（WKWebView 尤其严格），
+     菜单就会被摆到面板内坐标、还会被 overflow: hidden 裁掉。 */
   to {
     opacity: 1;
-    transform: translateX(0) scale(1);
+    transform: none;
   }
 }
 
@@ -111,6 +116,65 @@
   box-shadow: none;
 }
 
+/* 右侧工具组：字号 + 关闭。整组靠右，关闭按钮不再自己抢 auto 边距 */
+.ai-panel__right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.ai-panel__right .btn {
+  margin-left: 0;
+}
+
+.ai-panel__font {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--ai-sunken);
+  flex: 0 0 auto;
+}
+
+.ai-panel__font-btn {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ai-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.ai-panel__font-btn:hover:not(:disabled) {
+  color: var(--ai-accent);
+  background: var(--ai-accent-soft);
+}
+
+.ai-panel__font-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.ai-panel__font-value {
+  min-width: 17px;
+  text-align: center;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ai-faint);
+}
+
 .ai-panel__header .btn:hover {
   color: var(--ai-ink);
   background: var(--ai-sunken);
@@ -120,15 +184,34 @@
   color: var(--ai-soft);
 }
 
-.ai-panel__selection {
-  position: relative;
+/* 顶部固定区：原文标签 + 选区文本。标签放在滚动容器之外，长段落滚读时不会被带走 */
+.ai-panel__quote {
   flex: 0 0 auto;
   margin: 12px 14px 0;
+}
+
+.ai-panel__quote-label {
+  display: block;
+  width: fit-content;
+  margin: 0 0 5px 1px;
+  padding: 1px 5px;
+  font-size: clamp(9px, calc(var(--ai-fs) - 3px), 10.5px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+  color: var(--ai-faint);
+  background: var(--ai-sunken);
+  border-radius: 4px;
+  user-select: none;
+}
+
+.ai-panel__selection {
+  position: relative;
   padding: 9px 11px;
   max-height: 98px;
   overflow-y: auto;
   font-family: var(--font-serif);
-  font-size: 12.5px;
+  font-size: calc(var(--ai-fs) - 0.5px);
   line-height: 1.65;
   color: var(--ai-soft);
   background: var(--ai-sunken);
@@ -203,7 +286,7 @@
   align-items: center;
   gap: 9px;
   padding: 16px 2px;
-  font-size: 12px;
+  font-size: calc(var(--ai-fs) - 1px);
   color: var(--ai-soft);
 }
 
@@ -279,7 +362,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--ai-fs);
   font-weight: 600;
   color: #b42318;
   margin-bottom: 6px;
@@ -290,7 +373,7 @@
 }
 
 .ai-error__message {
-  font-size: 12.5px;
+  font-size: calc(var(--ai-fs) - 0.5px);
   line-height: 1.65;
   color: var(--ai-soft);
   user-select: text;
@@ -304,7 +387,7 @@
 
 /* ---------------- 流式答案的 Markdown 排版 ---------------- */
 .ai-markdown {
-  font-size: 13px;
+  font-size: var(--ai-fs);
   line-height: 1.78;
   color: var(--ai-ink);
   user-select: text;
@@ -333,7 +416,7 @@
 .ai-markdown h2 {
   position: relative;
   font-family: var(--font-serif);
-  font-size: 14.5px;
+  font-size: calc(var(--ai-fs) + 1.5px);
   font-weight: 650;
   margin: 18px 0 8px;
   padding-bottom: 5px;
@@ -353,7 +436,7 @@
 }
 
 .ai-markdown h3 {
-  font-size: 13px;
+  font-size: var(--ai-fs);
   font-weight: 650;
   margin: 13px 0 6px;
 }
@@ -397,7 +480,7 @@
 
 .ai-markdown code {
   font-family: var(--font-mono);
-  font-size: 11.5px;
+  font-size: calc(var(--ai-fs) - 1.5px);
   background: var(--ai-sunken);
   border: 1px solid var(--ai-line);
   border-radius: 4px;
@@ -420,7 +503,7 @@
 
 .ai-markdown table {
   border-collapse: collapse;
-  font-size: 12px;
+  font-size: calc(var(--ai-fs) - 1px);
   margin: 6px 0 10px;
   display: block;
   overflow-x: auto;

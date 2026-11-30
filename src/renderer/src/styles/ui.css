@@ -478,6 +478,59 @@ kbd {
   user-select: text;
 }
 
+/* 授权码：输入框 + 保存按钮同一行，窄了自动换行 */
+.settings-eudic__token {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-eudic__token .field__input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.settings-eudic__result {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.settings-eudic__result.is-ok {
+  color: var(--jade);
+}
+
+.settings-eudic__result.is-bad {
+  color: var(--accent);
+}
+
+/* 设置项里的复选框：文字可点，跟输入框一套观感 */
+.settings-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.settings-check input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+select.field__input {
+  cursor: pointer;
+}
+
+.modal a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* 诊断日志：等宽、可选中、最多占一小块高度，不把弹窗撑爆 */
 .settings-log {
   list-style: none;
@@ -628,6 +681,23 @@ kbd {
 .reader[data-theme='dark'] .settings-eudic__status,
 .reader[data-theme='dark'] .settings-eudic__path {
   color: #aaa295;
+}
+
+/* 深色下把授权结果/勾选框/链接提亮一档，保证在 #1b1e24 面板上还能看清 */
+.reader[data-theme='dark'] .settings-eudic__result.is-ok {
+  color: #7fbf9c;
+}
+
+.reader[data-theme='dark'] .settings-eudic__result.is-bad {
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .settings-check {
+  color: #d9d2c4;
+}
+
+.reader[data-theme='dark'] .modal a {
+  color: #e0a06f;
 }
 
 .reader[data-theme='dark'] .modal .btn {

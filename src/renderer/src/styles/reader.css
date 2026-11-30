@@ -388,14 +388,14 @@
   animation: page-num-in 320ms var(--ease-spring);
 }
 
-/* ---- 翻页覆盖层：直接（无层）/ 平滑 / 仿真 ---- */
+/* ---- 翻页覆盖层：直接（无层）/ 平滑 / 跨章纸幕 ---- */
 .reader__turn-layer {
   position: absolute;
   inset: 0;
   z-index: 3;
   overflow: hidden;
   pointer-events: none;
-  /* 正交投影：单页绕书脊转时，透视会把自由边放大成"门板" */
+  /* 不加 perspective：翻页全是 2D 平移，套 3D 上下文只会让 iframe 反复重新光栅化 */
   perspective: none;
   background: transparent;
 }
@@ -405,145 +405,11 @@
   inset: 0;
 }
 
-/* 仿真：被翻走的那半页 */
-.turn__leaf {
-  position: absolute;
-  top: 0;
-  transform-style: preserve-3d;
-  will-change: transform, opacity;
-}
-
-.turn__leaf--right {
-  transform-origin: left center;
-}
-
-.turn__leaf--left {
-  transform-origin: right center;
-}
-
-.turn__face {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  backface-visibility: hidden;
-}
-
-.turn__face--front {
-  background: var(--reader-bg);
-}
-
-.turn__face--front canvas,
+/* 纸页截图：平滑推走、跨章纸幕共用 */
 .turn__sheet canvas {
   display: block;
   width: 100%;
   height: 100%;
-}
-
-/* 纸背：转过 90° 才露出来的一点侧光，不是正文 */
-.turn__face--back {
-  transform: rotateY(180deg);
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.24), transparent 22%),
-    linear-gradient(180deg, #fdf8ee 0%, #f4ead9 66%, #ebdfc9 100%);
-  box-shadow: inset 0 0 40px rgba(71, 51, 28, 0.1);
-}
-
-.reader[data-theme='sepia'] .turn__face--back {
-  background:
-    linear-gradient(90deg, rgba(255, 249, 236, 0.2), transparent 22%),
-    linear-gradient(180deg, #f6ead4 0%, #eddcc0 66%, #e3d0b1 100%);
-}
-
-.reader[data-theme='dark'] .turn__face--back {
-  background:
-    linear-gradient(90deg, rgba(255, 255, 255, 0.04), transparent 22%),
-    linear-gradient(180deg, #1b1e24 0%, #16181d 66%, #121419 100%);
-  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.5);
-}
-
-/* 反面透印：真纸背面的字会隐约透过来 */
-.turn__bleed {
-  position: absolute;
-  inset: 0;
-  transform: scaleX(-1);
-  opacity: 0.055;
-}
-
-.reader[data-theme='dark'] .turn__bleed {
-  opacity: 0.08;
-}
-
-/* 折光：越接近侧对读者，纸面越背光；靠近书脊那一侧更暗 */
-.turn__sheen {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    rgba(71, 51, 28, 0.2) 0%,
-    rgba(71, 51, 28, 0.06) 26%,
-    rgba(255, 255, 255, 0.04) 74%,
-    rgba(255, 255, 255, 0.16) 100%
-  );
-}
-
-.turn__leaf--left .turn__sheen {
-  transform: scaleX(-1);
-}
-
-.reader[data-theme='dark'] .turn__sheen {
-  background: linear-gradient(
-    90deg,
-    rgba(0, 0, 0, 0.34) 0%,
-    rgba(0, 0, 0, 0.1) 30%,
-    rgba(255, 255, 255, 0.02) 78%,
-    rgba(255, 255, 255, 0.05) 100%
-  );
-}
-
-/* 被翻起那页的自由边：一道细亮线 + 一点影子 */
-.turn__edge {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  opacity: 0;
-  background: rgba(255, 255, 255, 0.62);
-}
-
-.turn__leaf--right .turn__edge {
-  right: 0;
-  box-shadow: -10px 0 26px rgba(71, 51, 28, 0.16);
-}
-
-.turn__leaf--left .turn__edge {
-  left: 0;
-  box-shadow: 10px 0 26px rgba(71, 51, 28, 0.16);
-}
-
-/* 新页上的投影：不用 mix-blend-mode（它会让整块舞台每帧重新合成） */
-.turn__cast {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  background: linear-gradient(
-    90deg,
-    rgba(71, 51, 28, 0) 6%,
-    rgba(71, 51, 28, 0.14) 44%,
-    rgba(71, 51, 28, 0.08) 72%,
-    rgba(71, 51, 28, 0) 96%
-  );
-}
-
-.reader[data-theme='dark'] .turn__cast {
-  background: linear-gradient(
-    90deg,
-    rgba(0, 0, 0, 0) 6%,
-    rgba(0, 0, 0, 0.42) 44%,
-    rgba(0, 0, 0, 0.24) 72%,
-    rgba(0, 0, 0, 0) 96%
-  );
 }
 
 /* 平滑：整屏纸页被推走 */
@@ -1219,6 +1085,98 @@
 .theme-option__swatch--dark {
   background: #14161b;
   border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* ---- 左右翻页键 ----
+   贴在书页两侧的窄条：不抢正文，鼠标扫过书页时浮现，指上去才是"可按"的样子。
+   没有用 fixed：它属于舞台的一部分，面板（z-index 6）打开时要被盖住。 */
+.reader__page-btn {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 86px;
+  padding: 0;
+  color: var(--reader-soft);
+  background: var(--reader-glass);
+  backdrop-filter: blur(8px) saturate(1.02);
+  border: 1px solid var(--reader-line);
+  border-radius: 11px;
+  box-shadow: 0 2px 10px rgba(71, 51, 28, 0.07);
+  opacity: 0.5;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition:
+    opacity 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease,
+    transform 200ms var(--ease-out);
+}
+
+.reader__page-btn--prev {
+  left: 9px;
+}
+
+.reader__page-btn--next {
+  right: 9px;
+}
+
+/* 鼠标在书页上：按钮浮现一半；真正指到按钮上才完全亮起 */
+.reader__stage:hover .reader__page-btn {
+  opacity: 0.78;
+}
+
+.reader__page-btn:hover {
+  opacity: 1;
+  color: var(--reader-accent);
+  background: var(--reader-panel-bg);
+  transform: translateY(-50%) scale(1.03);
+}
+
+.reader__page-btn:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.reader__page-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+/* 翻页动画期间让纸页自己演：按钮跟着淡掉，别浮在纸面上 */
+.reader__stage:has(.reader__host--turning) .reader__page-btn {
+  opacity: 0;
+}
+
+/* 截图预取 / 首翻现截时临时藏掉翻页键：capturePage 截的是窗口合成结果，
+   按钮是舞台的兄弟节点，会被一起烘进翻页纸页（见 lib/page-turn.ts 的 captureStage）。
+   用 visibility 而不是 opacity：没有过渡、不参与布局，两帧就能提交一帧干净画面。 */
+.reader__stage--capturing .reader__page-btn {
+  visibility: hidden;
+}
+
+.reader[data-theme='dark'] .reader__page-btn {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+}
+
+@media (hover: none) {
+  /* 触屏没有 hover 可依赖：默认就亮一点，手指也更好按 */
+  .reader__page-btn {
+    opacity: 0.7;
+    width: 38px;
+    height: 96px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader__page-btn,
+  .reader__page-btn:hover,
+  .reader__page-btn:active {
+    transition: none;
+    transform: translateY(-50%);
+  }
 }
 
 /* ---------------- 窄窗口 ---------------- */

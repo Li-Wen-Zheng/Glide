@@ -38,7 +38,6 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 // ---------------------------------------------------------------- 假 AI 接口
 
 const ANSWER = [
-  '**原文**\n> The ferry was late.\n\n',
   '**翻译**\n> 渡轮晚点了。\n\n',
   '## 1. 结构分析\n\n这是一个主系表结构。\n\n',
   '## 2. 分句逐层拆解\n\n- **The ferry**：主语，"渡轮"\n- **was late**：系表结构\n\n',

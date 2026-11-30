@@ -2,7 +2,9 @@
 .sel-menu {
   position: fixed;
   z-index: 30;
-  width: 194px;
+  /* 宽度要放得下「加入生词本（欧路）」+「仅单词」提示不换行；
+     与 SelectionMenu.tsx 里的 width 常量保持一致 */
+  width: 218px;
   padding: 5px;
   background: rgba(255, 253, 248, 0.96);
   border: 1px solid rgba(255, 255, 255, 0.72);
@@ -70,6 +72,8 @@
   border: 0;
   border-radius: 8px;
   cursor: pointer;
+  /* 菜单项文案一律单行：窄窗口宁可整体窄一点，也不要把「（欧路）」折到下一行 */
+  white-space: nowrap;
   transition:
     background 140ms ease,
     color 140ms ease,
@@ -194,7 +198,7 @@
  */
 @media (pointer: coarse) {
   .sel-menu {
-    width: min(232px, calc(100vw - 24px));
+    width: min(240px, calc(100vw - 24px));
     padding: 7px;
     gap: 2px;
   }

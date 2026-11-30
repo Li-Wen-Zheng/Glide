@@ -201,6 +201,8 @@ try {
       selection.length < clicked.paragraphLen,
     { chars: selection.length, paragraphLen: clicked.paragraphLen, head: selection.slice(0, 60) }
   )
+  const quoteLabel = await evaluate(`document.querySelector('.ai-panel__quote-label')?.textContent ?? ''`)
+  record('顶部固定区标注「原文」', quoteLabel === '原文', quoteLabel)
   await shot('ai-2-thinking.png')
 
   // ---- 4. 等流式结束 ----
@@ -223,8 +225,18 @@ try {
   record('回答返回完成', done === 'done', { done, elapsedMs: elapsed })
 
   const answer = await evaluate(`document.querySelector('.ai-markdown')?.innerText ?? ''`)
+  // 新版模板从「翻译」开始：开头不再有「原文」段；正文里也不该再出现单独的「原文」标题行
+  const answerLines = answer
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  record(
+    '答案不再复述原文（从「翻译」开始）',
+    answerLines[0] === '翻译' && !answerLines.includes('原文'),
+    { firstLine: answerLines[0] ?? '', chars: answer.length }
+  )
   const hasParts =
-    answer.includes('原文') &&
+    answerLines[0] === '翻译' &&
     answer.includes('翻译') &&
     answer.includes('结构分析') &&
     answer.includes('分句逐层拆解') &&

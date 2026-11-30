@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { AI_FONT_SIZE_MAX, AI_FONT_SIZE_MIN } from '@core/types'
+import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
+import { offsetAtPoint, wordAtOffset } from '../lib/selection'
 import { Icon } from './Icon'
 
 type Phase = 'preparing' | 'reasoning' | 'streaming' | 'done' | 'error'
+
+/** 弹窗里右键一个单词时抛给阅读器的内容：坐标 + 词 + 它所在的句子 */
+export interface AiWordHit {
+  x: number
+  y: number
+  word: string
+  sentence: string
+}
 
 interface AiPanelProps {
   bookId: string | null
@@ -15,6 +26,14 @@ interface AiPanelProps {
   contextBefore?: string
   contextAfter?: string
   bookTitle?: string
+  /** 弹窗正文的字号（px）；按书保存，改完立刻生效 */
+  fontSize: number
+  onFontSize: (next: number) => void
+  /**
+   * 弹窗里右键某个单词。解释里出现的生词同样值得查一下，
+   * 但查词/加词/朗读的逻辑都在阅读器里，这里只负责报位置。
+   */
+  onWordMenu?: (hit: AiWordHit) => void
   onClose: () => void
   onOpenSettings: () => void
 }
@@ -28,8 +47,62 @@ interface Meta {
   aborted?: boolean
 }
 
+/**
+ * 弹窗里"一段文字"的边界。取词和取句都以块为单位：
+ * 解释里的 `<strong>`、`<code>` 会把一句话切成好几个文本节点，
+ * 按块拼回整段才拿得到完整的句子。
+ */
+const WORD_BLOCK_SELECTOR = [
+  '.ai-panel__selection',
+  '.ai-error__message',
+  '.ai-markdown p',
+  '.ai-markdown li',
+  '.ai-markdown blockquote',
+  '.ai-markdown h2',
+  '.ai-markdown h3',
+  '.ai-markdown h4',
+  '.ai-markdown td',
+  '.ai-markdown th',
+  '.ai-markdown dd'
+].join(', ')
+
+/** 中日韩文字：没有分词器，右键它们不该顺手"跳"到旁边的英文单词 */
+const CJK_CHAR = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/
+
+/** 右键位置 → 英文单词 + 它所在的句子；中文没有分词器，返回 null */
+function wordUnderPoint(x: number, y: number): { word: string; sentence: string } | null {
+  const block = document.elementFromPoint(x, y)?.closest(WORD_BLOCK_SELECTOR) as HTMLElement | null
+  if (!block) return null
+  const text = block.textContent ?? ''
+  if (!text.trim()) return null
+  // offsetAtPoint 用 caretRangeFromPoint，和书页里"点哪里取哪个词"同一套换算
+  const offset = offsetAtPoint(document, block, x, y)
+  // wordAtOffset 在非单词字符上会向右"补"到下一个词：中文句子里右键会误选远处的英文，
+  // 这里先挡住（和书页 wordAtPoint 里的 CJK 判断一致）。
+  if (CJK_CHAR.test(text[offset] ?? '')) return null
+  const word = wordAtOffset(text, offset)
+  if (!word) return null
+  const span = findSentenceAt(text, word.start)
+  const sentence = normalizeWhitespace(text.slice(span.start, span.end))
+  return { word: word.text, sentence: sentence || word.text }
+}
+
 export default function AiPanel(props: AiPanelProps): React.JSX.Element {
-  const { bookId, cfi, text, word, mode = 'passage', contextBefore, contextAfter, bookTitle, onClose, onOpenSettings } = props
+  const {
+    bookId,
+    cfi,
+    text,
+    word,
+    mode = 'passage',
+    contextBefore,
+    contextAfter,
+    bookTitle,
+    fontSize,
+    onFontSize,
+    onWordMenu,
+    onClose,
+    onOpenSettings
+  } = props
 
   const [phase, setPhase] = useState<Phase>('preparing')
   const [content, setContent] = useState('')
@@ -134,21 +207,73 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
 
   const busy = phase === 'preparing' || phase === 'reasoning' || phase === 'streaming'
 
+  /** 字号每点一下存一次（阅读器那边按书落库 + 250ms 节流） */
+  const changeFont = (delta: number): void => {
+    const next = Math.max(AI_FONT_SIZE_MIN, Math.min(AI_FONT_SIZE_MAX, fontSize + delta))
+    if (next !== fontSize) onFontSize(next)
+  }
+
+  /**
+   * 右键取词。没落在英文单词上时不拦默认行为——
+   * 中文没有分词器（和书页里"中文退化成整句"同一个限制），
+   * 弹一个只有两项可用的菜单反而让人以为点错了。
+   */
+  const handleContextMenu = (event: React.MouseEvent<HTMLElement>): void => {
+    if (!onWordMenu) return
+    const hit = wordUnderPoint(event.clientX, event.clientY)
+    if (!hit) return
+    event.preventDefault()
+    onWordMenu({ x: event.clientX, y: event.clientY, ...hit })
+  }
+
   return (
-    <aside className="ai-panel">
+    <aside
+      className="ai-panel"
+      style={{ '--ai-fs': `${fontSize}px` } as React.CSSProperties}
+      onContextMenu={handleContextMenu}
+    >
       <header className="ai-panel__header">
         <span className="ai-panel__glyph" aria-hidden="true">
           <Icon name="sparkles" size={14} />
         </span>
         <span className="ai-panel__title">{mode === 'word' ? 'AI 词义' : 'AI 精读'}</span>
         {meta.model && <span className="ai-panel__model">{meta.model}</span>}
-        <button className="btn btn--ghost btn--small" onClick={onClose} title="关闭">
-          关闭
-        </button>
+        <div className="ai-panel__right">
+          <div className="ai-panel__font" role="group" aria-label="解释字号">
+            <button
+              className="ai-panel__font-btn"
+              onClick={() => changeFont(-1)}
+              disabled={fontSize <= AI_FONT_SIZE_MIN}
+              title="字号减小"
+              aria-label="字号减小"
+            >
+              A−
+            </button>
+            <span className="ai-panel__font-value" aria-label="当前字号">
+              {fontSize}
+            </span>
+            <button
+              className="ai-panel__font-btn"
+              onClick={() => changeFont(1)}
+              disabled={fontSize >= AI_FONT_SIZE_MAX}
+              title="字号增大"
+              aria-label="字号增大"
+            >
+              A+
+            </button>
+          </div>
+          <button className="btn btn--ghost btn--small" onClick={onClose} title="关闭">
+            关闭
+          </button>
+        </div>
       </header>
 
-      <div className="ai-panel__selection" title={text}>
-        {text}
+      {/* 顶部固定区：答案里不再复述原文，原文只在这里展示一次 */}
+      <div className="ai-panel__quote">
+        <span className="ai-panel__quote-label">原文</span>
+        <div className="ai-panel__selection" title={text}>
+          {text}
+        </div>
       </div>
 
       <div className="ai-panel__body">

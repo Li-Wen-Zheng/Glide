@@ -1,14 +1,15 @@
 /**
- * 翻页动画：直接 / 平滑 / 仿真 三种，共用一套覆盖层。
+ * 翻页动画：直接 / 平滑，两档共用一套覆盖层。
  *
  * 为什么还要截图：foliate 的整章在一个 iframe 里，"上一页"和"这一页"不可能同时出现在
  * 屏幕上（只有一块画布）。Electron 的 capturePage 能给出像素级准确的舞台截图，于是可以：
  *   1. 先把旧页贴到覆盖层上（此刻看起来和屏幕一模一样）；
  *   2. 让下面的新页就位（goRight/goLeft）；
- *   3. 旧页滑走（平滑）/ 被翻走的那半页绕书脊转走（仿真）；
+ *   3. 旧页整张滑走（平滑）；
  *   4. 动画结束撤掉覆盖层，露出新页。
  *
  * 网页 / iOS 没有 capturePage：退回一层纸色"扫过"，内容在被盖住时切换，全程只动 transform。
+ * 跨章时整屏都会换，单张纸页盖不住，改用纸幕等新章节排好。
  *
  * 性能红线：动画里只改 transform / opacity，不碰 filter、不碰 mix-blend-mode——
  * 这两个在 1000×600 的层上每帧重算，实测能把一次翻页拖出 400ms 的掉帧。
@@ -20,10 +21,61 @@ export interface TurnSnapshot {
   bitmap: ImageBitmap
 }
 
-export type TurnKind = 'veil' | 'sheet' | 'slide' | 'curl'
+export type TurnKind = 'veil' | 'sheet' | 'slide'
 
 export function prefersReducedMotion(): boolean {
   return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+}
+
+/**
+ * 截图期间临时藏掉书页两侧翻页键的类名（加在 `.reader__stage` 上，见 reader.css）。
+ *
+ * 为什么必须藏：`capturePage` 截的是窗口的最终合成结果，翻页键是舞台里和 host 平级的
+ * 兄弟节点，会被一起烘进这张"旧页"图里，翻页时两个按钮就跟着纸页一起滑。
+ */
+const CAPTURE_HIDE_CLASS = 'reader__stage--capturing'
+
+/** 同一块舞台可能同时有预取和首翻两路截图在跑：等最后一个恢复时才把按钮放回来 */
+const captureDepth = new WeakMap<Element, number>()
+
+function beginHideCaptureChrome(host: HTMLElement): () => void {
+  const stage = host.closest('.reader__stage')
+  if (!stage) return () => {}
+  captureDepth.set(stage, (captureDepth.get(stage) ?? 0) + 1)
+  stage.classList.add(CAPTURE_HIDE_CLASS)
+  let restored = false
+  return () => {
+    if (restored) return
+    restored = true
+    const depth = Math.max(0, (captureDepth.get(stage) ?? 1) - 1)
+    captureDepth.set(stage, depth)
+    if (!depth) stage.classList.remove(CAPTURE_HIDE_CLASS)
+  }
+}
+
+/**
+ * 手动按住"翻页键隐藏"直到调用恢复函数。
+ *
+ * 给"现截一张、紧接着就起翻页动画"的路径用：如果只让 captureStage 自己恢复，按钮会在
+ * 截图结束和动画开始之间闪回来一帧再淡出；按住不放，等动画把 `.reader__host--turning`
+ * （按钮 opacity 0）挂上之后再放，就完全看不到这一下。
+ */
+export function holdPageButtonsHidden(host: HTMLElement): () => void {
+  return beginHideCaptureChrome(host)
+}
+
+/** 等两帧：让"按钮已隐藏"的画面真的提交到合成器；窗口被遮挡时 rAF 可能停，带超时兜底 */
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    requestAnimationFrame(() => requestAnimationFrame(finish))
+    window.setTimeout(finish, 120)
+  })
 }
 
 /** 截阅读舞台；失败返回 null（窗口最小化、被遮挡、截图超时等） */
@@ -39,9 +91,24 @@ export async function captureStage(host: HTMLElement): Promise<ImageBitmap | nul
   const width = Math.round(rect.width)
   const height = Math.round(rect.height)
 
+  /*
+   * 先藏翻页键、等两帧，再真正截图；恢复放在 finally 里，截图失败也不会把按钮留在隐藏态。
+   * 代价：预取时这两个半透明按钮会消失两三帧。要截一张"没有按钮"的干净旧页没有别的办法
+   * （capturePage 截的是窗口合成结果，没有"排除某层"的接口）。
+   */
+  const restore = beginHideCaptureChrome(host)
+  let bytes: Uint8Array | null = null
   try {
-    const bytes = await capture({ x: left, y: top, width, height })
-    if (!bytes?.byteLength) return null
+    await nextPaint()
+    bytes = await capture({ x: left, y: top, width, height })
+  } catch {
+    bytes = null
+  } finally {
+    restore()
+  }
+  if (!bytes?.byteLength) return null
+
+  try {
     // 复制一份：IPC 回来的可能是 Buffer，直接塞 Blob 在 TS 严格模式下不认
     const copy = new Uint8Array(bytes.byteLength)
     copy.set(bytes)
@@ -51,15 +118,10 @@ export async function captureStage(host: HTMLElement): Promise<ImageBitmap | nul
   }
 }
 
-/** 仿真：下一页 520ms、上一页 480ms——翻回来的动作在真书里也更快一点点 */
-const CURL_MS = 520
-const CURL_BACK_MS = 480
 /** 平滑：整屏纸页推走 */
 const SLIDE_MS = 400
 /** 跨章：新章节要等一会儿，先用纸幕盖住，等它就位再揭开 */
 const SHEET_MS = 260
-/** 没有截图时的纸色扫过 */
-const WIPE_MS = 420
 /** 没有截图又跨章：整屏纸幕 */
 const VEIL_IN_MS = 180
 
@@ -70,13 +132,11 @@ const EASE_TURN = 'cubic-bezier(0.33, 0, 0.22, 1)'
 export interface TurnOptions {
   kind: TurnKind
   dir: 1 | -1
-  /** 整屏截图；没有时只能走 wipe / veil */
+  /** 整屏截图；没有时只能走 veil */
   bitmap?: ImageBitmap | null
   /** 舞台 CSS 尺寸 */
   width: number
   height: number
-  /** 仿真：被翻走的那一页在舞台里的位置（单页模式下就是整块舞台） */
-  leaf?: { left: number; width: number; side: 'left' | 'right' }
   /** 触发真正的翻页；player 决定在哪一刻调用 */
   nav: () => Promise<unknown> | unknown
   /** 跨章：新页要等一会儿才出现，收尾要等它 */
@@ -84,20 +144,12 @@ export interface TurnOptions {
 }
 
 /** 一张画着截图的画布；bitmap 画完立刻 close，调用方不用管内存 */
-function canvasFrom(bitmap: ImageBitmap, source?: { x: number; y: number; w: number; h: number }): HTMLCanvasElement {
+function canvasFrom(bitmap: ImageBitmap): HTMLCanvasElement {
   const canvas = document.createElement('canvas')
-  const sw = source?.w ?? bitmap.width
-  const sh = source?.h ?? bitmap.height
-  canvas.width = Math.max(1, Math.round(sw))
-  canvas.height = Math.max(1, Math.round(sh))
+  canvas.width = Math.max(1, Math.round(bitmap.width))
+  canvas.height = Math.max(1, Math.round(bitmap.height))
   const context = canvas.getContext('2d')
-  if (context) {
-    if (source) {
-      context.drawImage(bitmap, source.x, source.y, source.w, source.h, 0, 0, canvas.width, canvas.height)
-    } else {
-      context.drawImage(bitmap, 0, 0)
-    }
-  }
+  if (context) context.drawImage(bitmap, 0, 0)
   return canvas
 }
 
@@ -123,7 +175,6 @@ export class PageTurnPlayer {
     // 没有截图时统一退成纸幕（跨章等待 / 网页与 iOS 的保底），翻页永不卡住
     if (!bitmap) return this.#playVeil(options, generation)
     if (kind === 'sheet') return this.#playSheet(options, bitmap, generation)
-    if (kind === 'curl') return this.#playCurl(options, bitmap, generation)
     return this.#playSlide(options, bitmap, generation)
   }
 
@@ -160,110 +211,6 @@ export class PageTurnPlayer {
     root.className = `turn turn--${kind} turn--${dir > 0 ? 'next' : 'prev'}`
     this.#layer.replaceChildren(root)
     return root
-  }
-
-  // ---------------------------------------------------------------- 仿真
-
-  #playCurl(options: TurnOptions, bitmap: ImageBitmap, generation: number): Promise<void> {
-    const { dir, width, height } = options
-    const leafBox = options.leaf ?? {
-      left: dir > 0 ? Math.round(width / 2) : 0,
-      width: Math.round(width / 2),
-      side: (dir > 0 ? 'right' : 'left') as 'left' | 'right'
-    }
-    const halfWidth = Math.max(1, Math.round(leafBox.width))
-    const scale = bitmap.width / Math.max(1, width)
-
-    const root = this.#document('curl', dir)
-
-    // 投在新页上的影子：纸页扫过时新页被压暗，这是"有东西在上面"的主要线索
-    const cast = document.createElement('div')
-    cast.className = 'turn__cast'
-
-    const leaf = document.createElement('div')
-    leaf.className = `turn__leaf turn__leaf--${leafBox.side}`
-    leaf.style.width = `${halfWidth}px`
-    leaf.style.height = `${height}px`
-    leaf.style.left = `${Math.round(leafBox.left)}px`
-
-    // 正面：被翻走的那一页（截图按设备像素比裁出来）
-    const crop = {
-      x: Math.round(leafBox.left * scale),
-      y: 0,
-      w: Math.round(halfWidth * scale),
-      h: bitmap.height
-    }
-    const front = document.createElement('div')
-    front.className = 'turn__face turn__face--front'
-    front.append(canvasFrom(bitmap, crop))
-
-    // 背面：纸。真纸背面的字会隐隐透过来，所以正面镜像一层极淡的墨
-    const back = document.createElement('div')
-    back.className = 'turn__face turn__face--back'
-    const bleed = document.createElement('div')
-    bleed.className = 'turn__bleed'
-    bleed.append(canvasFrom(bitmap, crop))
-    bitmap.close()
-
-    const sheen = document.createElement('div')
-    sheen.className = 'turn__sheen'
-
-    const edge = document.createElement('div')
-    edge.className = 'turn__edge'
-
-    leaf.append(front, back, sheen, edge)
-    root.append(cast, leaf)
-
-    const duration = dir > 0 ? CURL_MS : CURL_BACK_MS
-    const nav = Promise.resolve(options.nav())
-    void nav.catch(() => undefined)
-
-    // 目标角度：翻完这一页时纸页正好侧对读者（90°），没有透视就没有必要继续转到背面
-    const target = dir > 0 ? -90 : 90
-    const turn = this.#animate(
-      leaf,
-      [
-        { transform: 'rotateY(0deg) translateZ(0)', opacity: 1, offset: 0, easing: 'cubic-bezier(0.4, 0, 0.7, 1)' },
-        {
-          transform: `rotateY(${target * 0.52}deg) translateZ(0)`,
-          opacity: 1,
-          offset: 0.55,
-          easing: 'cubic-bezier(0.3, 0, 0.5, 1)'
-        },
-        { transform: `rotateY(${target}deg) translateZ(0)`, opacity: 0.92, offset: 0.94 },
-        { transform: `rotateY(${target}deg) translateZ(0)`, opacity: 0 }
-      ],
-      { duration, easing: 'linear' }
-    )
-
-    // 折痕高光：越接近侧对，纸面越背光
-    this.#animate(
-      sheen,
-      [{ opacity: 0 }, { opacity: 0.5, offset: 0.6 }, { opacity: 0.85 }],
-      { duration, easing: 'linear' }
-    )
-
-    // 新页上的影子：先淡入，转到一半最重，最后随纸页一起收干净
-    this.#animate(
-      cast,
-      [
-        { opacity: 0, offset: 0 },
-        { opacity: 0.34, offset: 0.32 },
-        { opacity: 0.26, offset: 0.7 },
-        { opacity: 0 }
-      ],
-      { duration, easing: EASE_TURN }
-    )
-
-    // 自由边的一道亮线：纸被光照到的那侧
-    this.#animate(edge, [{ opacity: 0 }, { opacity: 0.5, offset: 0.35 }, { opacity: 0.1 }], {
-      duration,
-      easing: 'linear'
-    })
-
-    return this.#settle(turn).then(() => {
-      if (generation === this.#generation) this.dispose()
-    })
   }
 
   // ---------------------------------------------------------------- 平滑

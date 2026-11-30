@@ -2,7 +2,7 @@ import { BrowserWindow, ipcMain } from 'electron'
 import type { CaptureRect } from '@core/types'
 
 /**
- * 仿真翻页的截图入口。
+ * 翻页动画的截图入口。
  *
  * 只在渲染进程请求时截当前窗口的阅读舞台（不含顶栏/底栏），
  * 返回 PNG 字节。窗口最小化、被隐藏、截图空帧或超时都返回 null，

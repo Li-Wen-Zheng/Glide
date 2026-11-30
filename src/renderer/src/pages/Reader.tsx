@@ -4,6 +4,7 @@ import type {
   InteractionSettings,
   PageTurnMode,
   ReaderFont,
+  ReaderSpreadMode,
   ReaderStyle,
   ReaderTheme,
   SelectionUnit
@@ -42,11 +43,13 @@ import {
 } from '../lib/book-pages'
 import type { PageMap } from '../lib/book-pages'
 import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
-import { PageTurnPlayer, captureStage, prefersReducedMotion } from '../lib/page-turn'
+import { PageTurnPlayer, captureStage, holdPageButtonsHidden, prefersReducedMotion } from '../lib/page-turn'
 import type { TurnSnapshot } from '../lib/page-turn'
 import AiPanel from '../components/AiPanel'
+import type { AiWordHit } from '../components/AiPanel'
 import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
+import type { SettingsTab } from '../components/SettingsDialog'
 import Toast from '../components/Toast'
 import type { ToastKind, ToastState } from '../components/Toast'
 import { Icon } from '../components/Icon'
@@ -145,16 +148,64 @@ const THEMES: Array<{ key: ReaderTheme; label: string }> = [
   { key: 'dark', label: '夜间' }
 ]
 
-/** 翻页动画：市面上常见的三种，默认"直接"（最省，什么都翻得动） */
+/** 翻页动画：两档，默认"直接"（最省，什么都翻得动） */
 const TURN_MODES: Array<{ key: PageTurnMode; label: string; hint: string }> = [
   { key: 'instant', label: '直接', hint: '不播动画，立刻换页（默认）' },
-  { key: 'slide', label: '平滑', hint: '整屏纸页横向推走，新页在下面就位' },
-  { key: 'curl', label: '仿真', hint: '只翻被翻走的那一页，绕书脊转走，带投影与纸背' }
+  { key: 'slide', label: '平滑', hint: '整屏纸页横向推走，新页在下面就位' }
 ]
+
+/**
+ * 双页显示三档。auto 跟窗口尺寸走（默认），single/double 是用户强制指定——
+ * 窄窗口下 double 会自己退回单页，不然两栏会挤成一根细条（见 lib/page-spread.ts）。
+ */
+const SPREAD_MODES: Array<{ key: ReaderSpreadMode; label: string; hint: string }> = [
+  { key: 'auto', label: '自动', hint: '窗口够宽且偏横时摊开两页（默认）' },
+  { key: 'single', label: '单页', hint: '一屏只显示一页，笔记本小窗口也能读' },
+  { key: 'double', label: '双页', hint: '一屏摊开两页；窗口太窄时自动退回单页' }
+]
+
+/**
+ * 翻这一下会不会跨章。
+ *
+ * 不能用 renderer.atEnd / atStart：foliate 的这两个 getter 是「整本书的第一屏 / 最后一屏」，
+ * 章节边界恒为 false。平滑在章节边界会拿半页纸去盖整章切换，另一半露空白/新章。
+ * 分页器首尾各留一个虚拟页，本章正文页索引是 1..pages-2（见 lib/foliate.ts 的 FoliateRenderer.pages）；
+ * 从最后一屏再往后、第一屏再往前，才会切到相邻章节。
+ */
+function willCrossSection(renderer: FoliateRenderer | undefined, dir: 1 | -1): boolean {
+  if (!renderer) return false
+  const page = Number(renderer.page)
+  const pages = Number(renderer.pages)
+  if (Number.isFinite(page) && Number.isFinite(pages) && pages > 0) {
+    return dir > 0 ? page >= pages - 2 : page <= 1
+  }
+  // 分页器还没量出来时退回 foliate 自己的判断：至少书首/书末是准的
+  return dir > 0 ? Boolean(renderer.atEnd) : Boolean(renderer.atStart)
+}
 
 /** 书页 CSS + Literata 的 @font-face；测量页数时必须用同一份，否则列数会对不上 */
 function readerCssFor(style: ReaderStyle): string {
   return buildReaderCss(style, { fontFaceCss: latinFontFaceCss(style.latinFont) })
+}
+
+/**
+ * 排版的"指纹"：只有这些字段会改变书页里的文字排布。
+ *
+ * `ReaderStyle` 里还住着两件跟书页排版无关的偏好——左右翻页键、AI 弹窗字号。
+ * 它们和字号存在一起是为了"按书保存"（见 docs/11 D21），但改了它们不该让
+ * foliate 重新分页：那会在读到一半时把当前页抖一下，还要重测全书页码。
+ */
+function layoutKey(style: ReaderStyle): string {
+  return [
+    style.fontSize,
+    style.lineHeight,
+    style.paragraphSpacing,
+    style.fontFamily,
+    style.latinFont,
+    style.theme,
+    style.justify,
+    style.flow
+  ].join('|')
 }
 
 /** 中文字体只用系统自带的，不打包；英文字体另有 latinFont（Literata 随包） */
@@ -269,6 +320,8 @@ export default function Reader({
   const [showToc, setShowToc] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
+  /** 打开设置弹窗时停在哪个分类：加词缺授权码时直接落到「词典配置」 */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('model')
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
   /** 墨迹选中层所在的书页 document；关闭菜单/换页时要清掉 */
   const inkDocRef = useRef<Document | null>(null)
@@ -341,6 +394,10 @@ export default function Reader({
   const [spread, setSpread] = useState<SpreadGeometry | null>(null)
   const spreadRef = useRef<SpreadGeometry | null>(null)
   const spreadConfigRef = useRef<SpreadConfig>(spreadConfigFor(2))
+  /** 上一次实际用到的栏数：切单页/双页、窗口跨阈值时用它判断全书页数要不要重测 */
+  const spreadColumnsRef = useRef<1 | 2 | null>(null)
+  /** 栏数变化时 +1：显式触发"重测全书页数"（和窗口尺寸变化是两条独立的路） */
+  const [spreadTick, setSpreadTick] = useState(0)
 
   // ---- 轻提示：复制 / 欧路词典失败 ----
   const [toast, setToast] = useState<ToastState | null>(null)
@@ -1028,16 +1085,24 @@ export default function Reader({
               return
             }
 
+            /*
+             * 点空白（块外留白 / 光标下没字）：菜单收起来，AI 精读、目录、排版三个浮层也一起关，
+             * 和主窗口的「点浮层外」保持同一套行为。
+             *
+             * iframe 的事件处理器只在每章加载时建一次，闭包里读到的 showToc / aiTarget 都是旧值，
+             * 所以统一走 closeOverlaysRef。墨迹也要清（Shift+点击直发 AI 时那层是选区锚点），
+             * 否则浮层关了书页上还留着一块底色。
+             */
             if (!target?.closest(BLOCK_SELECTOR)) {
-              // 点在块外（行间空隙/页边留白）：只收菜单。
-              // 墨迹可能是 AI 面板的锚点（Shift+点击直发 AI），那层不归这里清。
               if (menuOpenRef.current) closeMenu()
+              closeOverlaysRef.current()
               return
             }
             const resolved = resolveAt(doc, mouse)
             if (!resolved) {
-              // 光标下没有字（段右侧留白）：按"点空白"处理，菜单收起
+              // 光标下没有字（段右侧留白）：同样按「点空白」处理
               if (menuOpenRef.current) closeMenu()
+              closeOverlaysRef.current()
               return
             }
             mouse.preventDefault()
@@ -1160,8 +1225,9 @@ export default function Reader({
   /**
    * 双页摊开：把版式配置写到分页器上，再量出版心几何给中缝和页码用。
    *
-   * 窗口宽度跨过阈值、或者从分页切到滚动时，栏数会变——这时必须重新量，
-   * 而且要在"全书页数"开始测量之前把配置定下来，否则页码会按旧栏数算。
+   * 窗口宽度跨过阈值、从分页切到滚动、或者用户在排版面板里改了「双页显示」，
+   * 栏数都会变——这时必须重新量，而且要在"全书页数"开始测量之前把配置定下来，
+   * 否则页码会按旧栏数算。
    */
   useEffect(() => {
     if (!ready) return
@@ -1175,19 +1241,22 @@ export default function Reader({
       const current = viewRef.current
       if (!current) return
       const rect = host.getBoundingClientRect()
+      const flow = styleRef.current.flow
+      const mode = styleRef.current.spread
       const columns: 1 | 2 =
-        styleRef.current.flow === 'scrolled' ? 1 : spreadColumnsFor({ width: rect.width, height: rect.height })
+        flow === 'scrolled' ? 1 : spreadColumnsFor({ width: rect.width, height: rect.height }, mode)
       const config = spreadConfigFor(columns)
       spreadConfigRef.current = config
       const renderer = current.renderer as FoliateRenderer | undefined
-      if (renderer && styleRef.current.flow !== 'scrolled') {
+      if (renderer && flow !== 'scrolled') {
         try {
           applySpreadConfig(renderer, config)
         } catch (e) {
           console.warn('双页配置失败', e)
         }
       }
-      const geometry = measureSpread(renderer)
+      // 滚动模式没有"栏"，量不到真实列宽时别按双页去猜（否则会在滚动模式里误判成两栏）
+      const geometry = measureSpread(renderer, flow === 'scrolled' ? 'single' : mode)
       const previous = spreadRef.current
       spreadRef.current = geometry
       // 拖窗口时每帧都会量一次；尺寸没变就别让 React 重渲染
@@ -1200,6 +1269,20 @@ export default function Reader({
         Math.round(previous!.height) === Math.round(geometry!.height) &&
         Math.round(previous!.top) === Math.round(geometry!.top)
       if (!unchanged) setSpread(geometry)
+      /*
+       * 栏数变了（用户切单页/双页、窗口跨过 880px 阈值、竖屏降级）：
+       * 旧的全书页数是按另一套栏数量的，立刻作废并触发重测，否则页码/总页数会按旧栏数换算。
+       * 触发用独立的 spreadTick，不复用窗口尺寸的 viewportTick（那个要停手 800ms 才动）。
+       */
+      const columnsNow = geometry?.columns ?? columns
+      if (spreadColumnsRef.current === null) {
+        spreadColumnsRef.current = columnsNow
+      } else if (spreadColumnsRef.current !== columnsNow) {
+        spreadColumnsRef.current = columnsNow
+        pageMapRef.current = null
+        setSpreadTick((tick) => tick + 1)
+        last = ''
+      }
       const signature = geometry
         ? `${geometry.columns}:${Math.round(geometry.spreadWidth)}:${Math.round(geometry.height)}`
         : ''
@@ -1219,7 +1302,7 @@ export default function Reader({
       observer.disconnect()
       if (frame) window.cancelAnimationFrame(frame)
     }
-  }, [ready, style.flow, recomputePage])
+  }, [ready, style.flow, style.spread, recomputePage])
 
   // ---- 样式与排版方式热更新：改字号/行距/段距/字体/主题/翻页方式都不需要重开书 ----
   useEffect(() => {
@@ -1230,21 +1313,25 @@ export default function Reader({
     if (!renderer) return
     const previous = appliedStyleRef.current
     appliedStyleRef.current = style
+    // 只改了翻页键开关 / AI 弹窗字号：不重排书页，照样把设置存下去
+    const relayout = !previous || layoutKey(previous) !== layoutKey(style)
 
     try {
-      // flow 切换会让 paginator 自己重排，先设属性再注入样式
-      renderer.setAttribute('flow', style.flow)
-      renderer.setStyles?.(readerCssFor(style))
-      // 首次挂载时不要额外重排：init() 已经排好版，此时再排会和书页加载抢时序
-      // （foliate-js 在文档 body 还没解析完时被重排会抛 TypeError）
-      if (previous) renderer.render?.()
+      if (relayout) {
+        // flow 切换会让 paginator 自己重排，先设属性再注入样式
+        renderer.setAttribute('flow', style.flow)
+        renderer.setStyles?.(readerCssFor(style))
+        // 首次挂载时不要额外重排：init() 已经排好版，此时再排会和书页加载抢时序
+        // （foliate-js 在文档 body 还没解析完时被重排会抛 TypeError）
+        if (previous) renderer.render?.()
+      }
     } catch (e) {
       console.warn('重新排版失败', e)
     }
 
     // Literata 是异步加载的：字体就绪后再排一次，否则第一次会按 Georgia 的宽度分页
     let cancelled = false
-    const fontDoc = renderer.document
+    const fontDoc = relayout ? renderer.document : undefined
     if (fontDoc?.fonts) {
       void fontDoc.fonts.ready.then(() => {
         if (cancelled) return
@@ -1398,6 +1485,10 @@ export default function Reader({
     bookId,
     viewportTick,
     style.flow,
+    // 切换单页/双页会改栏数，全书页数必须重测：同一个 key 只对应一套栏数
+    style.spread,
+    // 栏数真的变了（含窗口跨阈值导致的降级）：立刻重测，不等窗口尺寸那 800ms 防抖
+    spreadTick,
     style.fontSize,
     style.lineHeight,
     style.paragraphSpacing,
@@ -1422,7 +1513,10 @@ export default function Reader({
     hostRef.current?.classList.remove('reader__host--turning')
   }, [])
 
-  /** 当前页截图的 key：书 + 章节 + 页 + 排版 + 主题 + 视口，任何一项变了都不复用 */
+  /**
+   * 当前页截图的 key：书 + 章节 + 页 + 排版 + 主题 + 视口 + 栏数。
+   * 任何一项变了都不复用——尤其栏数：同页码下单页/双页的截图内容完全不同。
+   */
   const pageTurnKey = useCallback((): string => {
     const view = viewRef.current
     const host = hostRef.current
@@ -1432,6 +1526,8 @@ export default function Reader({
     const rect = host.getBoundingClientRect()
     const s = styleRef.current
     const page = Number(renderer.page) || 1
+    // 用实际量到的栏数（竖屏窗口会把强制双页降成一栏），截图和真实布局才对得上
+    const columns = spreadRef.current?.columns ?? spreadConfigRef.current.columns
     return [
       bookId,
       pageLocRef.current.index,
@@ -1444,12 +1540,13 @@ export default function Reader({
       s.justify,
       s.theme,
       s.flow,
+      `c${columns}`,
       Math.round(rect.width),
       Math.round(rect.height)
     ].join('|')
   }, [bookId])
 
-  /** 这一页需不需要预取截图：只有「平滑 / 仿真」要用，直接翻页完全不截图 */
+  /** 这一页需不需要预取截图：只有「平滑」要用，直接翻页完全不截图 */
   const snapshotWanted = useCallback((): boolean => {
     const s = styleRef.current
     return s.flow === 'paginated' && s.pageTurn !== 'instant' && Boolean(window.api.reader?.capturePage)
@@ -1514,9 +1611,8 @@ export default function Reader({
    *
    *   直接：调用 goRight/goLeft，不播任何动画（默认；不截图、不耗合成层）
    *   平滑：整屏纸页推走（截图贴在上面滑出去）
-   *   仿真：只有被翻走的那一页绕书脊转走，带投影、折光和纸背
    *
-   * 跨章时（本章到头）整屏都会变，单页纸页盖不住，改用"纸幕等新章节排好"的过渡。
+   * 跨章时（本章到头）整屏都会变，等新章节排好，改用"纸幕"过渡。
    * 没有截图（web/iOS、窗口不可见、首翻截失败）时退回一层纸色扫过——
    * 只动 transform/opacity，任何机器都翻得动。
    */
@@ -1544,11 +1640,10 @@ export default function Reader({
       const host = hostRef.current
       const layer = turnLayerRef.current
       const renderer = view.renderer
-      const geometry = spreadRef.current
       const width = host?.clientWidth ?? 0
       const height = host?.clientHeight ?? 0
-      // 本章是否到头：到头就要换章，整屏都会变
-      const crossSection = dir > 0 ? Boolean(renderer?.atEnd) : Boolean(renderer?.atStart)
+      // 本章是否到头：到头就要换章，整屏都会变（页索引判断见 willCrossSection）
+      const crossSection = willCrossSection(renderer, dir)
 
       const finish = (): void => {
         releaseTurn()
@@ -1604,19 +1699,12 @@ export default function Reader({
         if (!turnPlayerRef.current) turnPlayerRef.current = new PageTurnPlayer(layer)
         const player = turnPlayerRef.current
 
-        let kind: 'veil' | 'sheet' | 'slide' | 'curl'
+        let kind: 'veil' | 'sheet' | 'slide'
         if (!bitmap) kind = 'veil'
         else if (crossSection) kind = 'sheet'
-        else kind = mode === 'curl' ? 'curl' : 'slide'
+        else kind = 'slide'
 
-
-        // 单页模式：整块舞台就是一页，翻页纸页就是整个宽度
-        const columns = geometry?.columns ?? 2
-        const leafWidth = columns === 2 ? Math.round(width / 2) : Math.round(width)
-        const leafLeft = dir > 0 ? width - leafWidth : 0
-        const leafSide: 'left' | 'right' = dir > 0 ? 'right' : 'left'
-
-        if (kind === 'curl' || kind === 'slide' || kind === 'sheet') {
+        if (kind === 'slide' || kind === 'sheet') {
           // 有截图的三种都在舞台上操作，先把 iframe 提成合成层，翻完就摘掉
           host.classList.add('reader__host--turning')
         }
@@ -1631,7 +1719,6 @@ export default function Reader({
           bitmap,
           width,
           height,
-          leaf: { left: leafLeft, width: leafWidth, side: leafSide },
           nav: () => nav(),
           crossSection
         })
@@ -1670,13 +1757,22 @@ export default function Reader({
         releaseTurn()
         return
       }
+      // 先按住翻页键的隐藏，等 play() 把翻页动画挂上（按钮本来就淡到 0）再放，
+      // 免得截图结束和动画开始之间按钮闪回来一帧。
+      const revealButtons = holdPageButtonsHidden(stage)
       void (async () => {
         const bitmap = await captureStage(stage)
         if (!turningRef.current || viewRef.current !== view) {
           bitmap?.close()
+          revealButtons()
           return
         }
-        play(bitmap)
+        try {
+          play(bitmap)
+        } finally {
+          // 万一播动画时抛了，也不能把翻页键留在隐藏态
+          revealButtons()
+        }
       })()
     },
     [dropHover, pageTurnKey, releaseTurn]
@@ -1709,13 +1805,17 @@ export default function Reader({
 
   const openTocEntry = useCallback(
     (href: string) => {
+      // 跳章后目录保持打开，可以接着点下一章；失败时给提示，别把 rejection 丢出去
       void (async () => {
-        await viewRef.current?.goTo(href)
-        setShowToc(false)
-        playSettle()
+        try {
+          await viewRef.current?.goTo(href)
+          playSettle()
+        } catch (e) {
+          showToast(`跳转章节失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
+        }
       })()
     },
-    [playSettle]
+    [playSettle, showToast]
   )
 
   const step = (delta: number): void => {
@@ -1729,8 +1829,33 @@ export default function Reader({
     dropHover()
   }
 
-  const closeOverlays = useCallback(() => {
-    setMenu(null)
+  /**
+   * AI 弹窗里右键一个单词：复用同一个划词菜单。
+   *
+   * 菜单里的查词 / 加词 / 朗读全都在阅读器这边，弹窗只负责报"点了哪个词"；
+   * CFI 沿用当前这次解释的位置，问 AI 时仍然能落回书里的那一段。
+   */
+  const openAiWordMenu = useCallback((hit: AiWordHit) => {
+    setMenu({
+      x: hit.x,
+      y: hit.y,
+      unit: 'word',
+      text: hit.word,
+      word: hit.word,
+      sentence: hit.sentence,
+      cfi: aiTarget?.cfi ?? null,
+      before: '',
+      after: ''
+    })
+  }, [aiTarget])
+
+  /**
+   * 关闭 AI 精读 / 目录 / 排版三个浮层，并把它们留在书页里的墨迹与悬停高亮一起清掉。
+   *
+   * 和 closeOverlays 的区别：这里不碰划词菜单——菜单自己有一套「点外面关闭」，
+   * 由 SelectionMenu 负责清原生选区和高亮；同一时刻它可能和 AI 面板一起开着。
+   */
+  const closeReadPanels = useCallback(() => {
     setShowToc(false)
     setShowSettings(false)
     setAiTarget(null)
@@ -1739,15 +1864,50 @@ export default function Reader({
     dropHover()
   }, [dropHover])
 
+  const closeOverlays = useCallback(() => {
+    setMenu(null)
+    closeReadPanels()
+  }, [closeReadPanels])
+
   useEffect(() => {
     closeOverlaysRef.current = closeOverlays
   }, [closeOverlays])
+
+  /**
+   * 主窗口里点浮层外空白：把 AI 精读 / 目录 / 排版一起收起来。
+   *
+   * 书页在 iframe 里，那里的点击不会冒泡到窗口，由书页自己的 click 处理（见上面 load 监听）；
+   * 这里负责阅读页外壳（顶栏、舞台边缘、页脚）上的空白点击。
+   * 面板本身和控件要放行：点面板内部不该被关掉，点「目录 / 排版」开关、翻页键、底栏滑杆时
+   * 也不能先关面板再重新打开。
+   */
+  useEffect(() => {
+    if (!showToc && !showSettings && !aiTarget) return
+    const onWindowDown = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Element) {
+        // 浮层 / 弹窗内部：交给它们自己的交互处理
+        if (target.closest('.ai-panel, .panel, .sel-menu, .modal-backdrop')) return
+        // 控件：不放行会误伤「目录/排版」开关、面板里的关闭按钮、翻页键和进度滑杆
+        if (target.closest('button, a, input, select, textarea, [role="button"]')) return
+      }
+      closeReadPanels()
+    }
+    // pointerdown 覆盖鼠标和触屏；mousedown 兜住只派发鼠标事件的环境（旧内核 / 测试）
+    window.addEventListener('pointerdown', onWindowDown, true)
+    window.addEventListener('mousedown', onWindowDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onWindowDown, true)
+      window.removeEventListener('mousedown', onWindowDown, true)
+    }
+  }, [showToc, showSettings, aiTarget, closeReadPanels])
 
   // ---- 划词菜单的动作 ----
 
   const lookupInEudic = useCallback(async () => {
     if (!menu?.word) return
     const word = menu.word
+    // 查词只发单词，上下文只给 AI；加词/笔记另行处理
     closeMenu()
     try {
       const result = await window.api.eudic.open(word)
@@ -1758,6 +1918,52 @@ export default function Reader({
       showToast(`打开欧路词典失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
     }
   }, [menu, closeMenu, showToast])
+
+  /** 打开设置弹窗；默认停在模型设置，缺授权码时直接落到词典配置 */
+  const openSettings = useCallback((tab: SettingsTab = 'model') => {
+    setSettingsTab(tab)
+    setShowAiSettings(true)
+  }, [])
+
+  /**
+   * 加入欧路生词本。
+   *
+   * 主进程会按设置决定是否顺便写三行笔记（示意 / 原句加粗 / 译文），
+   * 所以这里只负责「先把球踢出去」和「把结果翻译成人话」。
+   */
+  const addToEudic = useCallback(async () => {
+    if (!menu?.word) return
+    const word = menu.word
+    const sentence = menu.sentence
+    closeMenu()
+    showToast('正在加入欧路生词本…', 'info')
+    try {
+      const result = await window.api.eudic.addWord(word, sentence)
+      if (!result.ok) {
+        showToast(result.message ?? '加入生词本失败', result.code === 'rate_limited' ? 'info' : 'bad')
+        if (result.code === 'no_token' || result.code === 'unauthorized') {
+          openSettings('dictionary')
+        }
+        return
+      }
+      const suffix =
+        result.note === 'written'
+          ? '，笔记已写入'
+          : result.note === 'skipped-existing'
+            ? '；该词已有笔记，未覆盖'
+            : result.note === 'skipped-no-ai'
+              ? '；未配置 AI，未写笔记'
+              : result.note === 'failed'
+                ? '；笔记生成失败'
+                : ''
+      showToast(
+        `已加入欧路生词本${result.categoryName ? `（${result.categoryName}）` : ''}${suffix}`,
+        'ok'
+      )
+    } catch (e) {
+      showToast(`加入生词本失败：${e instanceof Error ? e.message : String(e)}`, 'bad')
+    }
+  }, [menu, closeMenu, showToast, openSettings])
 
   const sendToAi = useCallback(() => {
     if (!menu) return
@@ -1854,7 +2060,7 @@ export default function Reader({
             <Icon name="settings" size={14} />
             排版
           </button>
-          <button className="btn btn--ghost btn--small" onClick={() => setShowAiSettings(true)}>
+          <button className="btn btn--ghost btn--small" onClick={() => openSettings()}>
             <Icon name="sparkles" size={14} />
             设置
           </button>
@@ -1897,6 +2103,29 @@ export default function Reader({
             </span>
           )}
         </div>
+
+        {/* 左右翻页键：贴在书页两侧的窄条，鼠标停上去才亮起来。
+            滚动模式没有"页"，和页脚翻页键一样藏掉；开关在排版面板里。 */}
+        {ready && !error && style.pageButtons && style.flow !== 'scrolled' && (
+          <>
+            <button
+              className="reader__page-btn reader__page-btn--prev"
+              onClick={() => step(-1)}
+              title="上一页（←）"
+              aria-label="上一页"
+            >
+              <Icon name="arrow-left" size={18} />
+            </button>
+            <button
+              className="reader__page-btn reader__page-btn--next"
+              onClick={() => step(1)}
+              title="下一页（→）"
+              aria-label="下一页"
+            >
+              <Icon name="arrow-right" size={18} />
+            </button>
+          </>
+        )}
 
         {/* 翻页覆盖层；内容由 PageTurnPlayer 在翻页时创建 */}
         <div className="reader__turn-layer" ref={turnLayerRef} aria-hidden="true" />
@@ -2104,6 +2333,24 @@ export default function Reader({
                 </div>
               </div>
 
+              {/* 双页显示：滚动模式没有"屏"的概念，三档都禁用（和翻页动画一样） */}
+              <div className="setting">
+                <span className="setting__label">双页显示</span>
+                <div className="setting__control setting__control--wrap">
+                  {SPREAD_MODES.map((mode) => (
+                    <button
+                      key={mode.key}
+                      className={`btn btn--small${style.spread === mode.key ? ' is-active' : ''}`}
+                      onClick={() => setStyle((s) => ({ ...s, spread: mode.key }))}
+                      disabled={style.flow === 'scrolled'}
+                      title={mode.hint}
+                    >
+                      {mode.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               <div className="setting">
                 <span className="setting__label">翻页动画</span>
                 <div className="setting__control setting__control--wrap">
@@ -2118,6 +2365,20 @@ export default function Reader({
                       {mode.label}
                     </button>
                   ))}
+                </div>
+              </div>
+
+              <div className="setting">
+                <span className="setting__label">左右翻页键</span>
+                <div className="setting__control">
+                  <button
+                    className={`btn btn--small${style.pageButtons ? ' is-active' : ''}`}
+                    onClick={() => setStyle((s) => ({ ...s, pageButtons: !s.pageButtons }))}
+                    disabled={style.flow === 'scrolled'}
+                    title="书页左右两侧的上一页 / 下一页按钮"
+                  >
+                    {style.pageButtons ? '开' : '关'}
+                  </button>
                 </div>
               </div>
 
@@ -2146,8 +2407,11 @@ export default function Reader({
             contextBefore={aiTarget.before}
             contextAfter={aiTarget.after}
             bookTitle={title}
+            fontSize={style.aiFontSize}
+            onFontSize={(next) => setStyle((s) => ({ ...s, aiFontSize: next }))}
+            onWordMenu={openAiWordMenu}
             onClose={closeAi}
-            onOpenSettings={() => setShowAiSettings(true)}
+            onOpenSettings={() => openSettings()}
           />
         )}
 
@@ -2160,6 +2424,7 @@ export default function Reader({
             canLookup={Boolean(menu.word)}
             onClose={closeMenu}
             onLookup={() => void lookupInEudic()}
+            onAddWord={() => void addToEudic()}
             onAskAi={sendToAi}
             onCopy={() => void copyFromMenu()}
             onSpeak={speakFromMenu}
@@ -2169,10 +2434,11 @@ export default function Reader({
 
       {showAiSettings && (
         <SettingsDialog
-          initialTab="model"
+          initialTab={settingsTab}
           theme={style.theme}
           onClose={() => {
             setShowAiSettings(false)
+            setSettingsTab('model')
             refreshInteraction()
           }}
         />

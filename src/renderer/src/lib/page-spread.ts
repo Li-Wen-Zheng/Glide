@@ -12,7 +12,7 @@
  * 数值来自分页器的实际布局，不写死，换字号/改窗口都能对上。
  */
 
-import type { BookPageMap } from '@core/types'
+import type { BookPageMap, ReaderSpreadMode } from '@core/types'
 
 /** 双页摊开需要的最小舞台宽度：再窄两栏就挤成一条了 */
 export const SPREAD_MIN_WIDTH = 880
@@ -44,11 +44,20 @@ export interface StageBox {
 /**
  * 该不该摊开成两页。
  *
- * 两个条件：够宽（不然一行没几个字）+ 偏横（竖高的窗口摊两栏会像两根细条）。
+ * auto（默认）：两个条件——够宽（不然一行没几个字）+ 偏横（竖高的窗口摊两栏会像两根细条）。
  * 手机上永远是单页；iPad 横屏、桌面窗口是双页。
+ *
+ * single / double 是用户在排版面板里强制指定的档位：
+ * single 永远一页；double 只要够宽就摊开（不再要求偏横，给"宽但不算很矮"的窗口一个选择），
+ * 太窄时自动退回一页——两栏挤成一条比一页还难读。
+ *
+ * 注意 double 在竖高窗口里仍可能被 foliate 自己的竖屏规则降成一栏（它用 container query
+ * 判断 orientation: portrait）；真实栏数以 measureSpread 量到的为准，这里只决定请求几栏。
  */
-export function spreadColumnsFor(stage: StageBox): 1 | 2 {
+export function spreadColumnsFor(stage: StageBox, mode: ReaderSpreadMode = 'auto'): 1 | 2 {
+  if (mode === 'single') return 1
   if (stage.width < SPREAD_MIN_WIDTH) return 1
+  if (mode === 'double') return 2
   if (stage.width < stage.height * 1.05) return 1
   return 2
 }
@@ -122,8 +131,13 @@ export interface SpreadGeometry {
  * 为什么不直接用 `columns === 2 ? size / 2 : size`：
  * 分页器在竖屏容器里会把「两栏」降级成一栏，窗口也可能正好卡在临界值上。
  * 所以从真实的栏宽反推——只有真实布局才算数。
+ *
+ * `mode` 只在文档还没建好、拿不到真实栏宽时用来猜一个；正常路径永远以布局为准。
  */
-export function measureSpread(renderer: SizedRenderer | null | undefined): SpreadGeometry | null {
+export function measureSpread(
+  renderer: SizedRenderer | null | undefined,
+  mode: ReaderSpreadMode = 'auto'
+): SpreadGeometry | null {
   if (!renderer) return null
   const rect = renderer.getBoundingClientRect()
   const size = typeof renderer.size === 'number' ? renderer.size : rect.width
@@ -137,7 +151,7 @@ export function measureSpread(renderer: SizedRenderer | null | undefined): Sprea
     columns = Math.max(1, Math.min(2, Math.round(size / (width + gap)))) as 1 | 2
   } else {
     // 文档还没建好：按窗口宽度猜一个，至少覆盖层不会画歪得一塌糊涂
-    columns = spreadColumnsFor({ width: rect.width, height: rect.height })
+    columns = spreadColumnsFor({ width: rect.width, height: rect.height }, mode)
   }
 
   const spreadWidth = size

@@ -5,7 +5,7 @@
  * 将来 iOS 必须完全一致，否则同一段文字在两端长得不一样。
  *
  * 结构（与用户确认过的样式一致）：
- *   原文 + 翻译
+ *   翻译（原文由面板顶部固定区展示，答案不再复述）
  *   1. 结构分析
  *   2. 分句逐层拆解（含逐词/短语解析）
  *   3. 整体结构
@@ -13,14 +13,11 @@
 import type { ExplainRequest } from '../types'
 
 /** 模板版本号：改模板时必须一起改它，否则旧缓存会被当成新答案复用 */
-export const EXPLAIN_TEMPLATE_ID = 'explain.v2'
+export const EXPLAIN_TEMPLATE_ID = 'explain.v3'
 
 export const EXPLAIN_SYSTEM_PROMPT = `你是一位面向中文母语学习者的英语精读老师。用户会给你一段英文原文（可能是一个短语、一个句子或一段话），可能附带上下文。
 
 你必须严格按下面的 Markdown 结构输出，不要有任何开场白、结尾总结或额外建议：
-
-**原文**
-> 逐字复制用户给你的原文，不改动任何单词
 
 **翻译**
 > 这段原文的中文翻译，通顺准确，不加额外解释
@@ -42,6 +39,7 @@ export const EXPLAIN_SYSTEM_PROMPT = `你是一位面向中文母语学习者的
 > 用斜杠分隔的整体结构，例如：and / meant / it
 
 补充要求：
+- 原文已经显示在阅读面板顶部，不要在回答里复述原文；回答从 **翻译** 直接开始。
 - 全部用中文讲解，英文只出现在被解析的词句里。
 - 拆解顺序与原文从左到右一致，不要遗漏功能词。
 - 不要举原文之外的例句，不要写"希望对你有帮助"这类客套话。
@@ -139,4 +137,31 @@ export function buildMessagesFor(req: ExplainRequest): {
     return { messages: buildWordMessages(req), templateId: WORD_TEMPLATE_ID }
   }
   return { messages: buildExplainMessages(req), templateId: EXPLAIN_TEMPLATE_ID }
+}
+
+// ---------------------------------------------------------------- 欧路笔记
+
+/**
+ * 加生词本时顺手写进欧路「我的笔记」的三行：示意 / 原句 / 译文。
+ *
+ * 只要两个字段，不要解释、不要 Markdown：这条回答会被拼成 HTML 片段
+ * （见 core/eudic/note.ts），任何多余文本都会污染笔记。
+ */
+export const NOTE_TEMPLATE_ID = 'eudic.note.v1'
+
+export const NOTE_SYSTEM_PROMPT = `你是一位面向中文母语学习者的词典编辑。用户会给你一个英文单词和它所在的句子。
+
+请只输出一个 JSON 对象，不要代码块、不要解释、不要多余文字：
+{"gloss":"这个单词在当前句子里的中文示意，一行，不超过 40 字，必要时带词性","translation":"整句通顺的中文翻译"}
+
+要求：
+- gloss 必须贴合当前语境，不要罗列词典所有义项。
+- translation 是整句翻译，不要逐词直译。
+- 两个字段都是纯文本，不要包含 HTML 标签或 Markdown 记号。`
+
+export function buildNoteMessages(word: string, sentence: string): ChatMessage[] {
+  return [
+    { role: 'system', content: NOTE_SYSTEM_PROMPT },
+    { role: 'user', content: `单词：${word.trim()}\n句子：${sentence.trim()}` }
+  ]
 }

@@ -3,7 +3,10 @@ import type {
   AiConfig,
   AiTestResult,
   BookMotion,
+  EudicConfig,
+  EudicConfigInput,
   EudicInfo,
+  EudicNoteMode,
   InteractionSettings,
   ReaderTheme,
   SelectionModifier
@@ -67,6 +70,10 @@ export default function SettingsDialog({
   const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
   const [eudic, setEudic] = useState<EudicInfo | null>(null)
   const [detectingEudic, setDetectingEudic] = useState(false)
+  const [eudicConfig, setEudicConfig] = useState<EudicConfig | null>(null)
+  const [eudicToken, setEudicToken] = useState('')
+  const [eudicBusy, setEudicBusy] = useState(false)
+  const [eudicResult, setEudicResult] = useState<{ ok: boolean; message: string } | null>(null)
   const [logs, setLogs] = useState<LogEntry[]>(() => getLogs())
   const [copiedLogs, setCopiedLogs] = useState(false)
   const [closing, setClosing] = useState(false)
@@ -132,11 +139,12 @@ export default function SettingsDialog({
   useEffect(() => {
     void (async () => {
       try {
-        const [config, dir, interactionSettings, eudicInfo] = await Promise.all([
+        const [config, dir, interactionSettings, eudicInfo, eudicCfg] = await Promise.all([
           window.api.ai.getConfig(),
           window.api.app.getDataDir(),
           window.api.settings.getInteraction(),
-          window.api.eudic.detect().catch(() => null)
+          window.api.eudic.detect().catch(() => null),
+          window.api.eudic.getConfig().catch(() => null)
         ])
         setBaseUrl(config.baseUrl)
         setModel(config.model)
@@ -146,6 +154,7 @@ export default function SettingsDialog({
         setDataDir(dir)
         setInteraction(interactionSettings)
         setEudic(eudicInfo)
+        setEudicConfig(eudicCfg)
       } catch (e) {
         setError(String(e))
       } finally {
@@ -188,6 +197,65 @@ export default function SettingsDialog({
       setEudic({ found: false, exePath: null, protocol: false, source: null })
     } finally {
       setDetectingEudic(false)
+    }
+  }
+
+  /** 词典配置里的开关类设置：改了就存，不搞「保存」按钮 */
+  const patchEudic = async (patch: EudicConfigInput): Promise<void> => {
+    try {
+      setEudicConfig(await window.api.eudic.saveConfig(patch))
+    } catch (e) {
+      setEudicResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+    }
+  }
+
+  /** 保存并验证授权码：先存下来（后续请求才有 token），再验证并拉分组 */
+  const saveEudicToken = async (): Promise<void> => {
+    const token = eudicToken.trim()
+    if (!token) {
+      setEudicResult({ ok: false, message: '先粘贴授权码（形如 NIS ...）' })
+      return
+    }
+    setEudicBusy(true)
+    setEudicResult(null)
+    try {
+      setEudicConfig(await window.api.eudic.saveConfig({ token }))
+      const result = await window.api.eudic.verify()
+      if (result.ok) {
+        setEudicConfig(await window.api.eudic.getConfig())
+        setEudicToken('')
+      }
+      setEudicResult({ ok: result.ok, message: result.message })
+    } catch (e) {
+      setEudicResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setEudicBusy(false)
+    }
+  }
+
+  /** 清除已保存的授权码（换号/撤销时用） */
+  const removeEudicToken = async (): Promise<void> => {
+    setEudicBusy(true)
+    try {
+      setEudicConfig(await window.api.eudic.saveConfig({ token: '' }))
+      setEudicToken('')
+      setEudicResult({ ok: true, message: '已清除授权码' })
+    } catch (e) {
+      setEudicResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setEudicBusy(false)
+    }
+  }
+
+  /** 复习留在欧路：这里只负责把用户送过去 */
+  const openEudicRecite = async (): Promise<void> => {
+    try {
+      const result = await window.api.eudic.recite()
+      if (!result.ok) {
+        setEudicResult({ ok: false, message: result.message ?? '打不开欧路复习页' })
+      }
+    } catch (e) {
+      setEudicResult({ ok: false, message: e instanceof Error ? e.message : String(e) })
     }
   }
 
@@ -525,43 +593,221 @@ export default function SettingsDialog({
   )
 
   const renderDictionary = (): React.JSX.Element => (
-    <section className="settings-section">
-      <h3 className="settings-section__title">
-        <Icon name="dict" size={13} />
-        欧路词典
-      </h3>
-      {loading ? (
-        renderLoading('正在检测…')
-      ) : shell === 'electron' ? (
+    <>
+      <section className="settings-section">
+        <h3 className="settings-section__title">
+          <Icon name="dict" size={13} />
+          本机欧路词典
+        </h3>
+        {loading ? (
+          renderLoading('正在检测…')
+        ) : shell === 'electron' ? (
+          <>
+            {eudic?.found ? (
+              <p className="settings-eudic__status">
+                已找到欧路词典
+                {eudic.source === 'protocol' ? '（通过 eudic:// 协议启动）' : ''}
+              </p>
+            ) : (
+              <p className="settings-eudic__status">
+                未找到欧路词典。查词时会把单词复制到剪贴板，粘贴到欧路里即可。
+              </p>
+            )}
+            {eudic?.exePath && <p className="settings-eudic__path">{eudic.exePath}</p>}
+
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={eudicConfig?.sendContext ?? true}
+                onChange={(e) => void patchEudic({ sendContext: e.target.checked })}
+              />
+              加入生词本时把原句一起交给欧路（最多 300 字）
+            </label>
+            <p className="field__hint">
+              只影响加词上传的 context_line：开 = 加词时把选中词所在的一句原文一起交给欧路，
+              关 = 只传单词。查词永远只发单词、不发任何上下文；笔记里的原句仍会照常写。
+            </p>
+
+            <div className="modal__actions">
+              <button
+                className="btn btn--small"
+                onClick={() => void redetectEudic()}
+                disabled={detectingEudic}
+              >
+                {detectingEudic ? '检测中…' : '重新检测'}
+              </button>
+              <button
+                className="btn btn--small"
+                onClick={() => void openEudicRecite()}
+                disabled={!eudic?.found}
+              >
+                去欧路复习
+              </button>
+            </div>
+            <p className="field__hint">
+              复习的进度、记忆曲线都在欧路里，这里只负责把你送到「单词复习」页面。
+            </p>
+          </>
+        ) : (
+          <p className="settings-eudic__status">
+            浏览器/手机版没有欧路词典，查词时会复制单词到剪贴板，粘贴到欧路里即可。
+          </p>
+        )}
+      </section>
+
+      {shell === 'electron' && (
         <>
-          {eudic?.found ? (
-            <p className="settings-eudic__status">
-              已找到欧路词典
-              {eudic.source === 'protocol' ? '（通过 eudic:// 协议启动）' : ''}
-            </p>
-          ) : (
-            <p className="settings-eudic__status">
-              未找到欧路词典。查词时会把单词复制到剪贴板，粘贴到欧路里即可。
-            </p>
-          )}
-          {eudic?.exePath && <p className="settings-eudic__path">{eudic.exePath}</p>}
-          <p className="field__hint">只把当前单词交给欧路，不发书里的内容。</p>
-          <div className="modal__actions">
-            <button
-              className="btn btn--small"
-              onClick={() => void redetectEudic()}
-              disabled={detectingEudic}
-            >
-              {detectingEudic ? '检测中…' : '重新检测'}
-            </button>
-          </div>
+          <section className="settings-section">
+            <h3 className="settings-section__title">
+              <Icon name="dict" size={13} />
+              欧路账号（写入生词本）
+            </h3>
+            {loading ? (
+              renderLoading('读取配置…')
+            ) : (
+              <>
+                <p className="field__hint">
+                  到{' '}
+                  <a
+                    href="https://my.eudic.net/OpenAPI/Authorization"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    my.eudic.net/OpenAPI/Authorization
+                  </a>{' '}
+                  登录后复制整段授权码（形如 <code>NIS ...</code>），粘贴到下面。
+                </p>
+                <div className="settings-eudic__token">
+                  <input
+                    className="field__input"
+                    type="password"
+                    value={eudicToken}
+                    onChange={(e) => setEudicToken(e.target.value)}
+                    placeholder={eudicConfig?.hasToken ? '已保存授权码，留空表示不改' : 'NIS ...'}
+                    spellCheck={false}
+                    autoComplete="off"
+                  />
+                  <button
+                    className="btn btn--small"
+                    onClick={() => void saveEudicToken()}
+                    disabled={eudicBusy || !eudicToken.trim()}
+                  >
+                    {eudicBusy ? '验证中…' : '保存并验证'}
+                  </button>
+                  {eudicConfig?.hasToken && (
+                    <button
+                      className="btn btn--small"
+                      onClick={() => void removeEudicToken()}
+                      disabled={eudicBusy}
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                {eudicResult && (
+                  <p className={`settings-eudic__result${eudicResult.ok ? ' is-ok' : ' is-bad'}`}>
+                    {eudicResult.message}
+                  </p>
+                )}
+                <p className="settings-eudic__status">
+                  {eudicConfig?.hasToken
+                    ? `已保存授权码${eudicConfig.categories.length ? `，可见 ${eudicConfig.categories.length} 个生词本` : ''}`
+                    : '还没有授权码：加生词本、写笔记需要它'}
+                </p>
+
+                <label className="field">
+                  <span className="field__label">默认生词本</span>
+                  <select
+                    className="field__input"
+                    value={eudicConfig?.categoryId ?? '0'}
+                    disabled={!eudicConfig?.hasToken || !eudicConfig.categories.length}
+                    onChange={(e) => void patchEudic({ categoryId: e.target.value })}
+                  >
+                    {(eudicConfig?.categories.length
+                      ? eudicConfig.categories
+                      : [{ id: '0', language: 'en', name: '我的生词本' }]
+                    ).map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field__hint">
+                    加词时会加到这一组；分组要在欧路里先建好，这里只负责选。
+                  </span>
+                </label>
+
+                <label className="field">
+                  <span className="field__label">默认星级</span>
+                  <select
+                    className="field__input"
+                    value={String(eudicConfig?.star ?? 2)}
+                    disabled={!eudicConfig?.hasToken}
+                    onChange={(e) => void patchEudic({ star: Number(e.target.value) })}
+                  >
+                    {[1, 2, 3, 4, 5].map((value) => (
+                      <option key={value} value={value}>
+                        {value} 星
+                      </option>
+                    ))}
+                  </select>
+                  <span className="field__hint">
+                    只影响新加入的词；欧路里 0 星表示删除收藏，这里不会发 0。
+                  </span>
+                </label>
+              </>
+            )}
+          </section>
+
+          <section className="settings-section">
+            <h3 className="settings-section__title">
+              <Icon name="plus" size={13} />
+              加词时写笔记
+            </h3>
+            {loading ? (
+              renderLoading('读取配置…')
+            ) : (
+              <>
+                <div className="settings-modifiers">
+                  {(
+                    [
+                      { key: 'off', label: '不写' },
+                      { key: 'missing', label: '仅无笔记时写' },
+                      { key: 'overwrite', label: '覆盖旧笔记' }
+                    ] as Array<{ key: EudicNoteMode; label: string }>
+                  ).map((item) => (
+                    <button
+                      key={item.key}
+                      className={`btn btn--small${
+                        (eudicConfig?.noteMode ?? 'missing') === item.key ? ' is-active' : ''
+                      }`}
+                      disabled={!eudicConfig?.hasAi}
+                      onClick={() => void patchEudic({ noteMode: item.key })}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="field__hint">
+                  笔记会写进欧路解释页的「我的笔记」：第一行这个词在本句里的中文示意，
+                  第二行原句（单词加粗），第三行整句译文。
+                </p>
+                {eudicConfig?.hasAi ? (
+                  <p className="field__hint">
+                    「仅无笔记时写」不会动你自己写的笔记；要更新才选「覆盖」。
+                    每次加词会多一次 AI 调用。
+                  </p>
+                ) : (
+                  <p className="settings-eudic__result is-bad">
+                    还没有配置 AI：可以正常加词，但生成不了示意和译文。先去「模型设置」填一个。
+                  </p>
+                )}
+              </>
+            )}
+          </section>
         </>
-      ) : (
-        <p className="settings-eudic__status">
-          浏览器/手机版没有欧路词典，查词时会复制单词到剪贴板，粘贴到欧路里即可。
-        </p>
       )}
-    </section>
+    </>
   )
 
   return (
