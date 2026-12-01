@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { DEFAULT_INTERACTION, DEFAULT_READER_STYLE } from '@core/types'
 import type {
+  Bookmark,
+  BookmarkPatch,
   Highlight,
+  HighlightColor,
   HighlightPatch,
+  HighlightStyle,
   InteractionSettings,
   PageTurnMode,
   ReaderFont,
@@ -17,6 +21,9 @@ import { LATIN_FONT_OPTIONS, latinFontFaceCss } from '../lib/reader-fonts'
 import { getAppearanceSnapshot, setAppearanceTheme, useAppearance } from '../lib/appearance'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, toArrayBuffer, tocLabel } from '../lib/foliate'
 import type { FoliateRenderer, FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
+import { excerptAtCfi, marksOnPage } from '../lib/bookmarks'
+import { DEFAULT_SHORTCUTS, formatBinding, matchShortcut } from '@core/shortcuts'
+import type { ShortcutAction, ShortcutMap } from '@core/shortcuts'
 import {
   applyStoredHighlights,
   captureAnchorText,
@@ -60,6 +67,7 @@ import type { TurnSnapshot } from '../lib/page-turn'
 import AiPanel from '../components/AiPanel'
 import SearchPanel from '../components/SearchPanel'
 import NotesPanel from '../components/NotesPanel'
+import TocTree from '../components/TocTree'
 import type { AiWordHit } from '../components/AiPanel'
 import SelectionMenu from '../components/SelectionMenu'
 import SettingsDialog from '../components/SettingsDialog'
@@ -134,6 +142,11 @@ interface MenuState {
     chapterIndex: number
     chapterLabel: string
   } | null
+  /**
+   * 这次点 / 选中的位置落在已有的笔记或高亮上时带出那一条：
+   * 菜单里多一个「笔记 ▸ / 高亮 ▸」子菜单，可以直接改样式、颜色或删除。
+   */
+  annotation: Highlight | null
 }
 
 /** 一次划词解析的结果，同时带着用于高亮的 Range */
@@ -230,6 +243,48 @@ function willCrossSection(renderer: FoliateRenderer | undefined, dir: 1 | -1): b
   return dir > 0 ? Boolean(renderer.atEnd) : Boolean(renderer.atStart)
 }
 
+/** outer 是否完整包住 inner（跨 iframe realm 的 Range 不能 instanceof，只能调方法） */
+function rangeContainsRange(outer: Range, inner: Range): boolean {
+  try {
+    return (
+      outer.compareBoundaryPoints(Range.START_TO_START, inner) <= 0 &&
+      outer.compareBoundaryPoints(Range.END_TO_END, inner) >= 0
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 从本章已画出的高亮里找出和这次点 / 选中的 Range 对应的那一条。
+ *
+ * 先看"整条笔记是否包住这次选区"（点在笔记中间 / 点中笔记里的一个词），
+ * 再反向看"这次选区是否包住整条笔记"（从外面拖选把笔记整个圈进去）。
+ */
+function findAnnotationByRange(
+  entries: Array<{ item: Highlight; range: Range }>,
+  target: Range
+): Highlight | null {
+  if (!entries.length) return null
+  // 优先取"最短的那条被包含项"：句子上有一条笔记、句子里的词上又有一条词笔记时，
+  // 右键这个词应该编辑词笔记，而不是外层整句笔记。
+  let best: { item: Highlight; range: Range } | null = null
+  let bestLength = Number.POSITIVE_INFINITY
+  for (const entry of entries) {
+    if (!rangeContainsRange(entry.range, target)) continue
+    const length = entry.range.toString().length
+    if (length < bestLength) {
+      bestLength = length
+      best = entry
+    }
+  }
+  if (best) return best.item
+  for (const entry of entries) {
+    if (rangeContainsRange(target, entry.range)) return entry.item
+  }
+  return null
+}
+
 /** 书页 CSS + Literata 的 @font-face；测量页数时必须用同一份，否则列数会对不上 */
 function readerCssFor(style: ReaderStyle): string {
   return buildReaderCss(style, { fontFaceCss: latinFontFaceCss(style.latinFont) })
@@ -320,52 +375,6 @@ const WHEEL_IDLE_RESET_MS = 600
 /** 触屏选区稳定多久之后才弹菜单：系统拖手柄时会连续触发 selectionchange */
 const TOUCH_SELECT_DELAY = 260
 
-function TocList({
-  items,
-  onJump,
-  depth = 0,
-  activeLabel
-}: {
-  items: TocItem[]
-  onJump: (href: string) => void
-  depth?: number
-  activeLabel?: string
-}): React.JSX.Element {
-  return (
-    <ul className="toc__list" style={{ paddingLeft: depth === 0 ? 0 : 14 }}>
-      {items.map((item, index) => {
-        const label = tocLabel(item.label)
-        const current = Boolean(activeLabel) && label === activeLabel
-        return (
-          <li key={`${item.href}-${index}`}>
-            {item.href ? (
-              <button
-                className={`toc__item${current ? ' is-current' : ''}`}
-                onClick={() => onJump(item.href)}
-                aria-current={current ? 'location' : undefined}
-              >
-                {label}
-              </button>
-            ) : (
-              <span className={`toc__item toc__item--static${current ? ' is-current' : ''}`}>
-                {label}
-              </span>
-            )}
-            {item.subitems?.length ? (
-              <TocList
-                items={item.subitems}
-                onJump={onJump}
-                depth={depth + 1}
-                activeLabel={activeLabel}
-              />
-            ) : null}
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
 export default function Reader({
   bookId,
   deferOpenMs = 0,
@@ -398,14 +407,67 @@ export default function Reader({
   // ---- 高亮 / 笔记 ----
   const [showNotes, setShowNotes] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
+  /**
+   * 当前章节已经画到书页上的高亮 Range（applyStoredHighlights 的返回值）。
+   * 划词菜单要用 Range 包含关系判断这次点 / 选中的位置落在哪条笔记或高亮上。
+   */
+  const annotationRangesRef = useRef<Array<{ item: Highlight; range: Range }>>([])
+  /** 本书的书签：嵌在目录树的章节节点下面 */
+  const [bookmarks, setBookmarks] = useState<Bookmark[]>([])
+  /** 刚加的那条书签：目录树里滚到它并闪一下，让人看见"加上了" */
+  const [lastAddedBookmarkId, setLastAddedBookmarkId] = useState<string | null>(null)
+  /**
+   * 最近一次 relocate 的定位（CFI / 章节 / 全书进度）。
+   * 放 ref 而不是 state：iframe 的 relocate 监听器和键盘监听都读不到最新 state，
+   * 加书签时要从这里取"当前位置"。
+   */
+  const locationRef = useRef<{
+    cfi: string | null
+    chapterIndex: number
+    chapterLabel: string
+    fraction: number
+  }>({ cfi: null, chapterIndex: 0, chapterLabel: '', fraction: 0 })
+  /** 给稳定的键盘监听用的"书签切换"入口：有书签=取消，没有=加 */
+  const toggleBookmarkRef = useRef<() => void>(() => {})
+  /** 快捷键表：键位在设置里改，默认值见 core/shortcuts.ts */
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(DEFAULT_SHORTCUTS)
+  const shortcutsRef = useRef(shortcuts)
+  useEffect(() => {
+    shortcutsRef.current = shortcuts
+  }, [shortcuts])
+  useEffect(() => {
+    window.api.settings
+      .getShortcuts()
+      .then(setShortcuts)
+      .catch(() => setShortcuts(DEFAULT_SHORTCUTS))
+  }, [])
+  /** 设置弹窗关掉后重读：键位可能刚被改过 */
+  const refreshShortcuts = useCallback(() => {
+    window.api.settings
+      .getShortcuts()
+      .then(setShortcuts)
+      .catch(() => {})
+  }, [])
+
+  /** 按钮 title 里的键位提示：跟随设置走，键位改了提示也改 */
+  const withKey = (text: string, action: ShortcutAction): string => {
+    const binding = shortcuts[action]
+    return binding ? `${text}（${formatBinding(binding)}）` : text
+  }
+  /** 当前这一页上的书签：给页右上角的丝带标识 + 书签键的切换逻辑用 */
+  const [pageMarks, setPageMarks] = useState<Bookmark[]>([])
+  /** 当前页 Range（relocate 给的）与书签列表放 ref：稳定回调要读最新值 */
+  const pageRangeRef = useRef<{ index: number; doc: Document; range: Range } | null>(null)
+  const bookmarksRef = useRef<Bookmark[]>([])
+  const refreshPageMarksRef = useRef<() => void>(() => {})
   /** 新建笔记后要直接进入编辑态的那一条 */
   const [notesFocusId, setNotesFocusId] = useState<string | null>(null)
   /** 当前章节在 spine 里的下标（高亮只画当前章） */
   const [locationIndex, setLocationIndex] = useState(0)
   /** +1 时重画一次高亮（换章 / 文档重载 / 新建后） */
   const [highlightTick, setHighlightTick] = useState(0)
-  /** 打开设置弹窗时停在哪个分类：加词缺授权码时直接落到「词典配置」 */
-  const [settingsTab, setSettingsTab] = useState<SettingsTab>('model')
+  /** 打开设置弹窗时停在哪个分类：默认「界面」；加词缺授权码时直接落到「词典配置」 */
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance')
   const [aiTarget, setAiTarget] = useState<AiTarget | null>(null)
   /** 墨迹选中层所在的书页 document；关闭菜单/换页时要清掉 */
   const inkDocRef = useRef<Document | null>(null)
@@ -630,16 +692,11 @@ export default function Reader({
     ) {
       return
     }
-    const key = (event as KeyboardEvent).key
-    // Ctrl+F：搜这本书。Chromium 的默认查找条在 Electron 里没有，不会抢这个键
-    if ((event as KeyboardEvent).ctrlKey && key.toLowerCase() === 'f') {
-      event.preventDefault()
-      setShowSearch((v) => !v)
-      setShowToc(false)
-      setShowSettings(false)
-      return
-    }
-    if (key === 'Escape') {
+    // 键位全部来自设置（core/shortcuts.ts）：这里只认动作，不写死具体键
+    const action = matchShortcut(shortcutsRef.current, event as KeyboardEvent)
+    if (!action) return
+
+    if (action === 'escape') {
       // 有朗读时 Esc 先停朗读（再按一次才收浮层）
       if (ttsPhaseRef.current !== 'idle') {
         event.preventDefault()
@@ -656,18 +713,34 @@ export default function Reader({
       requestBackRef.current()
       return
     }
-    if (key === 'ArrowLeft' || key === 'PageUp' || (key === ' ' && (event as KeyboardEvent).shiftKey)) {
-      event.preventDefault()
-      turnPageRef.current(-1)
-    } else if (key === 'ArrowRight' || key === 'PageDown' || key === ' ') {
-      event.preventDefault()
-      turnPageRef.current(1)
-    } else if (key === 'Home') {
-      event.preventDefault()
-      jumpToRef.current(0)
-    } else if (key === 'End') {
-      event.preventDefault()
-      jumpToRef.current(1)
+
+    event.preventDefault()
+    switch (action) {
+      case 'prev':
+      case 'prevJump':
+      case 'prevSpace':
+        turnPageRef.current(-1)
+        break
+      case 'next':
+      case 'nextJump':
+      case 'nextSpace':
+        turnPageRef.current(1)
+        break
+      case 'first':
+        jumpToRef.current(0)
+        break
+      case 'last':
+        jumpToRef.current(1)
+        break
+      case 'search':
+        setShowSearch((v) => !v)
+        setShowToc(false)
+        setShowSettings(false)
+        break
+      case 'bookmark':
+        // 有书签 = 取消，没有 = 加（书签键是切换键）
+        toggleBookmarkRef.current()
+        break
     }
   }, [])
 
@@ -1013,6 +1086,72 @@ export default function Reader({
     }
   }, [bookId])
 
+  // 本书的书签：换书时重新读，上一本书的定位也要清掉（别把书签加错书）
+  useEffect(() => {
+    let cancelled = false
+    setBookmarks([])
+    locationRef.current = { cfi: null, chapterIndex: 0, chapterLabel: '', fraction: 0 }
+    pageRangeRef.current = null
+    window.api.bookmarks
+      .list(bookId)
+      .then((items) => {
+        if (!cancelled) setBookmarks(items)
+      })
+      .catch(() => {
+        if (!cancelled) setBookmarks([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [bookId])
+
+  /**
+   * 重算"当前这一页上有哪些书签"。
+   *
+   * 用当前页 Range 做包含判断（`marksOnPage`），换字号/换字体后页变了也能跟上；
+   * 固定版式书（FXL）和"刚打开还没拿到页 Range"时没有 pageRange，退化成
+   * "位置 CFI 完全一致"——否则这类书永远没有丝带、按钮也永远显示「书签」。
+   * 结果没变就返回原数组，避免每次 relocate 都让 React 重渲染一遍。
+   */
+  const refreshPageMarks = useCallback(() => {
+    const view = viewRef.current
+    const snapshot = pageRangeRef.current
+    const next =
+      view && snapshot
+        ? marksOnPage(view, snapshot.doc, snapshot.index, snapshot.range, bookmarksRef.current)
+        : (() => {
+            const loc = locationRef.current
+            return loc.cfi
+              ? bookmarksRef.current.filter((item) => item.cfi === loc.cfi)
+              : []
+          })()
+    setPageMarks((prev) => {
+      if (prev.length === next.length && prev.every((mark, i) => mark.id === next[i].id)) {
+        return prev
+      }
+      return next
+    })
+  }, [])
+  refreshPageMarksRef.current = refreshPageMarks
+
+  /** 当前页（这一屏）上的书签：书签键的切换、面板按钮文案都读它 */
+  const currentPageMarks = useCallback((): Bookmark[] => {
+    const view = viewRef.current
+    const snapshot = pageRangeRef.current
+    if (view && snapshot) {
+      return marksOnPage(view, snapshot.doc, snapshot.index, snapshot.range, bookmarksRef.current)
+    }
+    // 还没拿到页 Range（刚打开书）：退化成"位置 CFI 完全一致"
+    const loc = locationRef.current
+    return loc.cfi ? bookmarksRef.current.filter((item) => item.cfi === loc.cfi) : []
+  }, [])
+
+  // 书签增删改之后立刻重算一次：在"当前页加的/删的"要马上反映到丝带标识上
+  useEffect(() => {
+    bookmarksRef.current = bookmarks
+    refreshPageMarksRef.current()
+  }, [bookmarks])
+
   /**
    * 把高亮画到当前章节。
    * 高亮只影响"画"，不改 DOM；CFI 漂了的会用 quote 在章内模糊找回并把新 CFI 回写。
@@ -1024,6 +1163,8 @@ export default function Reader({
     const doc = view.renderer?.document ?? view.renderer?.getContents?.()[0]?.doc
     if (!doc) return
     const result = applyStoredHighlights(doc, view, locationIndex, highlights)
+    // 记下这一章实际画到纸上的 Range：划词菜单要用它反查"点中的是哪条笔记 / 高亮"
+    annotationRangesRef.current = result.applied
     if (!result.repaired.length) return
     setHighlights((list) =>
       list.map((item) => {
@@ -1115,6 +1256,28 @@ export default function Reader({
           }
           const sectionIndex = detail.section?.current ?? detail.index ?? 0
           setLocationIndex(sectionIndex)
+          // 加书签要用"当前位置"：CFI 跟进度存的是同一个。
+          // chapterLabel 只在同章重排（relocate 没带 tocItem）时沿用旧值；
+          // 真正换到一章却没有 tocItem（封面/前言）时存空串，书签归「其他位置」，
+          // 不能把上一章的目录名挂到这一章的书签上。
+          const sameSection = lastSectionRef.current === sectionIndex
+          locationRef.current = {
+            cfi: typeof detail.cfi === 'string' && detail.cfi ? detail.cfi : null,
+            chapterIndex: sectionIndex,
+            chapterLabel: chapterLabel || (sameSection ? chapterLabelRef.current : ''),
+            fraction: frac
+          }
+          // 页右上角的书签丝带：记下当前页 Range，再按"书签是否落在这一页"重算
+          if (detail.range) {
+            const pageDoc =
+              detail.range.startContainer.ownerDocument ?? view.renderer?.document ?? null
+            pageRangeRef.current = pageDoc
+              ? { index: sectionIndex, doc: pageDoc, range: detail.range }
+              : null
+          } else {
+            pageRangeRef.current = null
+          }
+          refreshPageMarksRef.current()
           // 换章必须停朗读并清高亮（旧 doc 已销毁，Range 失效）；同一章翻页继续放
           if (lastSectionRef.current !== null && lastSectionRef.current !== sectionIndex) {
             stopTtsRef.current()
@@ -1323,6 +1486,8 @@ export default function Reader({
           menuDocRef.current = doc
           // 朗读逐词高亮要把服务端词边界对齐回这个 Range；克隆一份，避免后续选区操作影响
           ttsSourceRef.current = { doc, range: resolved.range.cloneRange() }
+          // 这次点 / 选中的位置落在已有笔记或高亮上吗？在的话菜单里多一个子菜单
+          const annotation = findAnnotationByRange(annotationRangesRef.current, resolved.range)
           setMenu({
             x: point.x,
             y: point.y,
@@ -1333,7 +1498,8 @@ export default function Reader({
             cfi: target.cfi,
             before: target.before,
             after: target.after,
-            anchor
+            anchor,
+            annotation
           })
           // 菜单一弹出就预取：用户从菜单移到「朗读」再点下去通常要 300~600ms，
           // 这段时间足够把音频合成好，点下去基本是瞬发；就算不点，也只是多一条缓存。
@@ -2286,7 +2452,9 @@ export default function Reader({
       cfi: aiTarget?.cfi ?? null,
       before: '',
       after: '',
-      anchor: null
+      anchor: null,
+      // AI 弹窗里的词没有书页 Range，不可能命中书里的笔记
+      annotation: null
     })
   }, [aiTarget])
 
@@ -2362,8 +2530,8 @@ export default function Reader({
     }
   }, [menu, closeMenu, showToast])
 
-  /** 打开设置弹窗；默认停在模型设置，缺授权码时直接落到词典配置 */
-  const openSettings = useCallback((tab: SettingsTab = 'model') => {
+  /** 打开设置弹窗；默认停在「界面」，AI 面板进模型设置，缺授权码时直接落到词典配置 */
+  const openSettings = useCallback((tab: SettingsTab = 'appearance') => {
     setSettingsTab(tab)
     setShowAiSettings(true)
   }, [])
@@ -2678,6 +2846,93 @@ export default function Reader({
     [showToast]
   )
 
+  // ---- 书签动作 ----
+
+  /**
+   * 书签键（默认 M）是**切换**：这一页还没有书签就加一条，已经有了就把这一页的全删。
+   *
+   * "这一页"用 `currentPageBookmarks` 判：拿当前页 Range 做包含判断，所以换字号后
+   * 页变了也认得出来；一页上有好几条（旧数据 / 换排版后重复加的）就一起清掉，
+   * 用户直觉是"这一页现在没有书签了"。
+   */
+  const toggleBookmark = useCallback((): void => {
+    const view = viewRef.current
+    const loc = locationRef.current
+    if (!view || !loc.cfi) {
+      showToast('书页还没定位好，稍等一下再试', 'bad')
+      return
+    }
+    const onPage = currentPageMarks()
+    if (onPage.length) {
+      const ids = onPage.map((item) => item.id)
+      void (async () => {
+        try {
+          await Promise.all(ids.map((id) => window.api.bookmarks.remove(id)))
+          setBookmarks((list) => list.filter((item) => !ids.includes(item.id)))
+          setLastAddedBookmarkId(null)
+          showToast(ids.length > 1 ? `已取消这一页的 ${ids.length} 条书签` : '已取消这一页的书签', 'ok')
+        } catch (error) {
+          showToast(`取消书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        }
+      })()
+      return
+    }
+
+    const cfi = loc.cfi
+    const excerpt = excerptAtCfi(view, cfi)
+    void (async () => {
+      try {
+        const created = await window.api.bookmarks.create({
+          bookId,
+          cfi,
+          fraction: loc.fraction,
+          chapterIndex: loc.chapterIndex,
+          chapterLabel: loc.chapterLabel,
+          excerpt
+        })
+        setBookmarks((list) =>
+          list.some((item) => item.id === created.id) ? list : [...list, created]
+        )
+        setLastAddedBookmarkId(created.id)
+        showToast('已加书签；可在「目录」双击书签改名 / 写备注', 'ok')
+      } catch (error) {
+        showToast(`加书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+      }
+    })()
+  }, [bookId, currentPageMarks, showToast])
+  toggleBookmarkRef.current = toggleBookmark
+
+  const updateBookmarkItem = useCallback(
+    async (id: string, patch: BookmarkPatch): Promise<void> => {
+      const updated = await window.api.bookmarks.update(id, patch)
+      setBookmarks((list) => list.map((item) => (item.id === id ? updated : item)))
+    },
+    []
+  )
+
+  const deleteBookmarkItem = useCallback(
+    async (id: string): Promise<void> => {
+      await window.api.bookmarks.remove(id)
+      setBookmarks((list) => list.filter((item) => item.id !== id))
+      showToast('已删除书签', 'ok')
+    },
+    [showToast]
+  )
+
+  const jumpToBookmark = useCallback(
+    async (item: Bookmark): Promise<void> => {
+      const view = viewRef.current
+      if (!view) return
+      try {
+        await view.goTo(item.cfi)
+        playSettle()
+      } catch {
+        showToast('这条书签的位置已经在书里找不到了', 'bad')
+      }
+    },
+    [playSettle, showToast]
+  )
+
   /** 划词菜单里点「高亮 / 笔记」：把菜单里的精确锚点存库，再画到书上 */
   const saveHighlightFromMenu = useCallback(
     async (kind: 'highlight' | 'note'): Promise<void> => {
@@ -2687,11 +2942,38 @@ export default function Reader({
       }
       const anchor = menu.anchor
       closeMenu()
+      // 同一段文字只留一条：先按起止 CFI 查重（CFI 一致就是同一段）
+      const existing = highlights.find(
+        (item) => item.cfiStart === anchor.cfiStart && item.cfiEnd === anchor.cfiEnd
+      )
+      if (existing) {
+        if (kind === 'highlight') {
+          showToast('这段已经高亮过了', 'info')
+          return
+        }
+        // 已有带笔记的：不重复建，直接把面板定位到那一条
+        if (existing.kind === 'note' || existing.note.trim()) {
+          openNotesPanel(existing.id)
+          showToast('这段已有笔记，已打开', 'info')
+          return
+        }
+        // 已有纯高亮：就地升级成笔记，样式沿用外观里的默认笔记样式
+        try {
+          await updateHighlightItem(existing.id, { kind: 'note', style: appearance.noteStyle })
+          openNotesPanel(existing.id)
+          showToast('已把这段高亮升级成笔记', 'ok')
+        } catch (error) {
+          showToast(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        }
+        return
+      }
       try {
         const created = await window.api.highlights.create({
           bookId,
           kind,
-          color: kind === 'note' ? 'green' : 'amber',
+          // 笔记用外观里设的默认色 / 样式；纯高亮保持琥珀 + 默认（下划线）
+          color: kind === 'note' ? appearance.noteColor : 'amber',
+          style: kind === 'note' ? appearance.noteStyle : undefined,
           cfiStart: anchor.cfiStart,
           cfiEnd: anchor.cfiEnd,
           quote: anchor.quote,
@@ -2700,7 +2982,13 @@ export default function Reader({
           chapterIndex: anchor.chapterIndex,
           chapterLabel: anchor.chapterLabel
         })
-        setHighlights((list) => [...list, created])
+        // 极端情况下主进程可能返回"已存在的那一条"（渲染层 CFI 与库里没对齐）：
+        // 按 id 替换而不是盲目 append，否则同一条会在列表里出现两次。
+        setHighlights((list) =>
+          list.some((item) => item.id === created.id)
+            ? list.map((item) => (item.id === created.id ? created : item))
+            : [...list, created]
+        )
         setHighlightTick((tick) => tick + 1)
         if (kind === 'note') {
           openNotesPanel(created.id)
@@ -2712,7 +3000,69 @@ export default function Reader({
         showToast(`保存失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
       }
     },
-    [menu, bookId, closeMenu, openNotesPanel, showToast]
+    [
+      menu,
+      bookId,
+      closeMenu,
+      openNotesPanel,
+      showToast,
+      appearance,
+      highlights,
+      updateHighlightItem
+    ]
+  )
+
+  /** 「笔记 ▸」→ 编辑笔记：关掉菜单，打开右侧笔记面板并定位到这一条 */
+  const editAnnotationNote = useCallback((): void => {
+    const annotation = menu?.annotation
+    if (!annotation) return
+    closeMenu()
+    openNotesPanel(annotation.id)
+  }, [menu, closeMenu, openNotesPanel])
+
+  /** 「笔记 ▸」→ 换样式：改完关菜单并提示（笔记永远是 note 类型） */
+  const setAnnotationStyle = useCallback(
+    (style: HighlightStyle): void => {
+      const annotation = menu?.annotation
+      if (!annotation) return
+      closeMenu()
+      void updateHighlightItem(annotation.id, { kind: 'note', style })
+        .then(() => showToast('已换样式', 'ok'))
+        .catch((error) =>
+          showToast(`修改失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        )
+    },
+    [menu, closeMenu, updateHighlightItem, showToast]
+  )
+
+  /** 子菜单 → 换颜色：笔记和高亮共用同一条逻辑 */
+  const setAnnotationColor = useCallback(
+    (color: HighlightColor): void => {
+      const annotation = menu?.annotation
+      if (!annotation) return
+      closeMenu()
+      void updateHighlightItem(annotation.id, { color })
+        .then(() => showToast('已换颜色', 'ok'))
+        .catch((error) =>
+          showToast(`修改失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        )
+    },
+    [menu, closeMenu, updateHighlightItem, showToast]
+  )
+
+  /** 子菜单 → 删除笔记 / 取消高亮：删掉后关菜单并提示（文案由调用方给） */
+  const removeAnnotation = useCallback(
+    (message: string): void => {
+      const annotation = menu?.annotation
+      if (!annotation) return
+      closeMenu()
+      void deleteHighlightItem(annotation.id)
+        .then(() => showToast(message, 'ok'))
+        .catch((error) =>
+          showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        )
+    },
+    [menu, closeMenu, deleteHighlightItem, showToast]
   )
 
   const percent = Math.round(fraction * 100)
@@ -2731,7 +3081,7 @@ export default function Reader({
         <button
           className="btn btn--ghost btn--small reader__back"
           onClick={requestBack}
-          title="返回书库（Esc）"
+          title={withKey('返回书库', 'escape')}
         >
           <Icon name="arrow-left" size={15} />
           书库
@@ -2764,7 +3114,7 @@ export default function Reader({
               setShowToc(false)
               setShowSettings(false)
             }}
-            title="全文搜索（Ctrl+F）"
+            title={withKey('全文搜索', 'search')}
           >
             <Icon name="search" size={14} />
             搜索
@@ -2790,10 +3140,11 @@ export default function Reader({
               setShowSearch(false)
               setShowSettings(false)
             }}
-            title="目录"
+            title={`目录与书签 · ${withKey('加 / 取消书签', 'bookmark')}`}
           >
             <Icon name="book" size={14} />
             目录
+            {bookmarks.length > 0 && <span className="reader__badge">{bookmarks.length}</span>}
           </button>
           <button
             className={`btn btn--ghost btn--small${showSettings ? ' is-active' : ''}`}
@@ -2849,6 +3200,10 @@ export default function Reader({
               <b key={`r${pageState.right}`}>{pageState.right}</b>
             </span>
           )}
+          {/* 有书签的这一屏，右上角垂一条丝带（颜色 = 书签颜色）；纯装饰，不挡点击 */}
+          {pageMarks.length > 0 && style.flow !== 'scrolled' && (
+            <span className={`reader__mark reader__mark--${pageMarks[0].color}`} />
+          )}
         </div>
 
         {/* 左右翻页键：贴在书页两侧的窄条，鼠标停上去才亮起来。
@@ -2858,7 +3213,7 @@ export default function Reader({
             <button
               className="reader__page-btn reader__page-btn--prev"
               onClick={() => step(-1)}
-              title="上一页（←）"
+              title={withKey('上一页', 'prev')}
               aria-label="上一页"
             >
               <Icon name="arrow-left" size={18} />
@@ -2866,7 +3221,7 @@ export default function Reader({
             <button
               className="reader__page-btn reader__page-btn--next"
               onClick={() => step(1)}
-              title="下一页（→）"
+              title={withKey('下一页', 'next')}
               aria-label="下一页"
             >
               <Icon name="arrow-right" size={18} />
@@ -2907,16 +3262,39 @@ export default function Reader({
                 <Icon name="book" size={14} />
                 目录
               </span>
-              <button className="btn btn--ghost btn--small" onClick={() => setShowToc(false)}>
-                关闭
-              </button>
+              <span className="toc__head-actions">
+                <button
+                  className={`btn btn--ghost btn--small${pageMarks.length ? ' is-active' : ''}`}
+                  onClick={toggleBookmark}
+                  disabled={!ready}
+                  title={
+                    !ready
+                      ? '书页还没就绪'
+                      : pageMarks.length
+                        ? '取消这一页的书签'
+                        : '在当前位置加书签'
+                  }
+                >
+                  <Icon name="bookmark" size={13} />
+                  {pageMarks.length ? '取消书签' : '书签'}
+                </button>
+                <button className="btn btn--ghost btn--small" onClick={() => setShowToc(false)}>
+                  关闭
+                </button>
+              </span>
             </div>
             <div className="panel__body">
-              {toc.length ? (
-                <TocList items={toc} onJump={openTocEntry} activeLabel={chapter} />
-              ) : (
-                <p className="panel__empty">这本书没有目录信息</p>
-              )}
+              {/* 书签嵌在章节节点下面（章节 → 该书签），不是另开一块列表 */}
+              <TocTree
+                items={toc}
+                bookmarks={bookmarks}
+                activeLabel={chapter}
+                highlightId={lastAddedBookmarkId}
+                onJumpChapter={openTocEntry}
+                onJumpBookmark={(item) => void jumpToBookmark(item)}
+                onUpdateBookmark={updateBookmarkItem}
+                onDeleteBookmark={deleteBookmarkItem}
+              />
             </div>
           </aside>
         )}
@@ -3185,7 +3563,7 @@ export default function Reader({
             onFontSize={(next) => setStyle((s) => ({ ...s, aiFontSize: next }))}
             onWordMenu={openAiWordMenu}
             onClose={closeAi}
-            onOpenSettings={() => openSettings()}
+            onOpenSettings={() => openSettings('model')}
           />
         )}
 
@@ -3203,6 +3581,12 @@ export default function Reader({
             onAskAi={sendToAi}
             onHighlight={() => void saveHighlightFromMenu('highlight')}
             onNote={() => void saveHighlightFromMenu('note')}
+            annotation={menu.annotation}
+            onEditNote={editAnnotationNote}
+            onDeleteNote={() => removeAnnotation('已删除笔记')}
+            onSetStyle={setAnnotationStyle}
+            onSetColor={setAnnotationColor}
+            onClearHighlight={() => removeAnnotation('已取消高亮')}
             onCopy={() => void copyFromMenu()}
             onSpeak={speakFromMenu}
           />
@@ -3226,8 +3610,9 @@ export default function Reader({
           theme={style.theme}
           onClose={() => {
             setShowAiSettings(false)
-            setSettingsTab('model')
+            setSettingsTab('appearance')
             refreshInteraction()
+            refreshShortcuts()
           }}
         />
       )}
@@ -3238,8 +3623,8 @@ export default function Reader({
         <button
           className="btn btn--ghost btn--icon reader__nav"
           onClick={() => step(-1)}
-          title="上一页（←）"
-          aria-label="上一页（←）"
+          title={withKey('上一页', 'prev')}
+          aria-label={withKey('上一页', 'prev')}
         >
           <Icon name="arrow-left" size={16} />
         </button>
@@ -3286,8 +3671,8 @@ export default function Reader({
         <button
           className="btn btn--ghost btn--icon reader__nav"
           onClick={() => step(1)}
-          title="下一页（→）"
-          aria-label="下一页（→）"
+          title={withKey('下一页', 'next')}
+          aria-label={withKey('下一页', 'next')}
         >
           <Icon name="arrow-right" size={16} />
         </button>

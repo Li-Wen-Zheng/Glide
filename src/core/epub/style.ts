@@ -4,9 +4,12 @@
  * 放在 core/ 的理由：这是"读起来舒不舒服"的全部定义，将来 iOS 必须逐字一致。
  * 纯字符串拼接，不碰 DOM，不碰 electron。
  */
-import type { LatinFont, ReaderFont, ReaderStyle } from '../types'
+import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES } from '../types'
+import type { HighlightColor, HighlightStyle, LatinFont, ReaderFont, ReaderStyle } from '../types'
 
 interface Palette {
+  /** 主题名：预生成存储高亮的墨色时按它选一套 */
+  theme: ReaderStyle['theme']
   background: string
   foreground: string
   muted: string
@@ -15,9 +18,27 @@ interface Palette {
 
 const PALETTES: Record<ReaderStyle['theme'], Palette> = {
   // 米白纸：比纯白柔和，长时间阅读不刺眼
-  light: { background: '#fbf7ef', foreground: '#262a33', muted: '#756c5f', link: '#2c5f78' },
-  sepia: { background: '#f3e7d1', foreground: '#453628', muted: '#8b775c', link: '#8a5a1e' },
-  dark: { background: '#14161b', foreground: '#d9d2c4', muted: '#928c80', link: '#8fb8ff' }
+  light: {
+    theme: 'light',
+    background: '#fbf7ef',
+    foreground: '#262a33',
+    muted: '#756c5f',
+    link: '#2c5f78'
+  },
+  sepia: {
+    theme: 'sepia',
+    background: '#f3e7d1',
+    foreground: '#453628',
+    muted: '#8b775c',
+    link: '#8a5a1e'
+  },
+  dark: {
+    theme: 'dark',
+    background: '#14161b',
+    foreground: '#d9d2c4',
+    muted: '#928c80',
+    link: '#8fb8ff'
+  }
 }
 
 /**
@@ -60,28 +81,121 @@ export interface ReaderCssOptions {
 }
 
 /**
- * 存储的高亮 / 笔记：颜色 × 重叠层级 = 一个 CSS Custom Highlight 名。
- * 名字必须和渲染层 `lib/highlights.ts::storedHighlightName` 完全一致；
- * 层级越高盖在越上面（重叠时短句盖住整段）。
+ * 存储的高亮 / 笔记：颜色 × 显示样式 × 重叠层级 = 一个 CSS Custom Highlight 名。
+ * 名字必须和渲染层 `lib/highlights.ts::storedHighlightName` 完全一致：
+ *
+ *   纯高亮  ayreader-hl-<color>-<layer>                只铺底纹
+ *   笔记    ayreader-hl-note-<style>-<color>-<layer>   style 决定画线还是铺底纹
+ *
+ * 层级越高盖在越上面（重叠时短句盖住整段）。颜色、样式、层级都是固定档位，
+ * 所以规则全部在这里预生成——书页 iframe 每次打开 / 重排都会重新注入
+ * buildReaderCss，运行时不需要再往书页里插样式表。
  */
-function storedHighlightCss(p: Palette): string {
-  const palette: Record<string, string> = {
-    amber: 'rgba(232, 179, 74, 0.32)',
-    green: 'rgba(122, 158, 116, 0.30)',
-    blue: 'rgba(96, 134, 176, 0.28)',
-    pink: 'rgba(190, 116, 142, 0.26)'
+interface HighlightTint {
+  /** 底纹（纯高亮 + style=background 的笔记共用），三档主题各一套 rgba */
+  background: Record<ReaderStyle['theme'], string>
+  /** 下划线 / 波浪线 / 虚线的颜色：亮纸要深、夜间要亮，一条细线才看得清 */
+  decoration: Record<ReaderStyle['theme'], string>
+}
+
+/**
+ * 六色 × 三档主题的墨色。
+ *
+ * 底纹沿用色点（styles/notes.css）的 RGB，只按主题调透明度：米白纸用原来的
+ * 四色值，米黄纸本身更深、夜间是深底，透明度逐档加大才压得住；紫、灰是后补
+ * 的两档，紫偏蓝紫、灰压低饱和度，和粉 / 绿在纸面上才分得开。
+ * 装饰色用实色：亮纸取同色相压暗一档，米黄取更暖的深一档，夜间整体提亮。
+ */
+const HIGHLIGHT_TINTS: Record<HighlightColor, HighlightTint> = {
+  amber: {
+    background: {
+      light: 'rgba(232, 179, 74, 0.32)',
+      sepia: 'rgba(232, 179, 74, 0.38)',
+      dark: 'rgba(232, 179, 74, 0.40)'
+    },
+    decoration: { light: '#a4700c', sepia: '#8a5a06', dark: '#f2c65c' }
+  },
+  green: {
+    background: {
+      light: 'rgba(122, 158, 116, 0.30)',
+      sepia: 'rgba(122, 158, 116, 0.44)',
+      dark: 'rgba(122, 158, 116, 0.46)'
+    },
+    decoration: { light: '#4f7044', sepia: '#47643b', dark: '#a8cd9e' }
+  },
+  blue: {
+    background: {
+      light: 'rgba(96, 134, 176, 0.28)',
+      sepia: 'rgba(96, 134, 176, 0.38)',
+      dark: 'rgba(96, 134, 176, 0.44)'
+    },
+    decoration: { light: '#3b6287', sepia: '#37587c', dark: '#96bcec' }
+  },
+  pink: {
+    background: {
+      light: 'rgba(190, 116, 142, 0.26)',
+      sepia: 'rgba(190, 116, 142, 0.34)',
+      dark: 'rgba(190, 116, 142, 0.42)'
+    },
+    decoration: { light: '#a04a68', sepia: '#90405c', dark: '#ecabc0' }
+  },
+  purple: {
+    background: {
+      light: 'rgba(138, 107, 181, 0.30)',
+      sepia: 'rgba(138, 107, 181, 0.38)',
+      dark: 'rgba(138, 107, 181, 0.44)'
+    },
+    decoration: { light: '#684a9c', sepia: '#5e3f8d', dark: '#c0a2ec' }
+  },
+  gray: {
+    background: {
+      light: 'rgba(132, 125, 113, 0.24)',
+      sepia: 'rgba(132, 125, 113, 0.38)',
+      dark: 'rgba(132, 125, 113, 0.36)'
+    },
+    decoration: { light: '#5f594e', sepia: '#57503f', dark: '#c4bcab' }
   }
+}
+
+/** underline 档在 CSS 里是 solid；background 档不画线，所以不在表里 */
+const DECORATION_LINE: Record<Exclude<HighlightStyle, 'background'>, string> = {
+  underline: 'solid',
+  wavy: 'wavy',
+  dashed: 'dashed'
+}
+
+function storedHighlightCss(p: Palette): string {
+  // 必须和渲染层 lib/highlights.ts 的 HIGHLIGHT_LAYERS 一致
   const layers = 5
-  const lines: string[] = ['    /* 存储的高亮 / 笔记：颜色 × 层级（层级高的盖在重叠处上面） */']
-  for (const [color, background] of Object.entries(palette)) {
+  const theme = p.theme
+  const lines: string[] = ['    /* 存储的高亮 / 笔记：颜色 × 样式 × 层级（层级高的盖在重叠处上面） */']
+
+  // 纯高亮：只铺底纹；名字保持旧格式，旧数据不用迁移
+  for (const color of HIGHLIGHT_COLORS) {
+    const background = HIGHLIGHT_TINTS[color].background[theme]
     for (let layer = 0; layer < layers; layer += 1) {
       lines.push(
         `    ::highlight(ayreader-hl-${color}-${layer}) { background-color: ${background}; color: inherit; }`
       )
-      // 笔记再加一条虚线下划线，和纯高亮区分开
-      lines.push(
-        `    ::highlight(ayreader-hl-note-${color}-${layer}) { background-color: ${background}; color: inherit; text-decoration-line: underline; text-decoration-style: dashed; text-decoration-color: ${p.muted}; text-underline-offset: 3px; }`
-      )
+    }
+  }
+
+  // 笔记：默认下划线、不铺底；只有 background 档铺底纹（和高亮同一套颜色）
+  for (const style of HIGHLIGHT_STYLES) {
+    for (const color of HIGHLIGHT_COLORS) {
+      const tint = HIGHLIGHT_TINTS[color]
+      for (let layer = 0; layer < layers; layer += 1) {
+        const name = `ayreader-hl-note-${style}-${color}-${layer}`
+        if (style === 'background') {
+          lines.push(
+            `    ::highlight(${name}) { background-color: ${tint.background[theme]}; color: inherit; }`
+          )
+          continue
+        }
+        lines.push(
+          `    ::highlight(${name}) { color: inherit; text-decoration-line: underline; text-decoration-style: ${DECORATION_LINE[style]}; text-decoration-color: ${tint.decoration[theme]}; text-underline-offset: 3px; }`
+        )
+      }
     }
   }
   return lines.join('\n')

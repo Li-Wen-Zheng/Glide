@@ -8,6 +8,9 @@ import type {
   Book,
   BookMeta,
   BookPageMap,
+  Bookmark,
+  BookmarkInput,
+  BookmarkPatch,
   CoverBytes,
   EudicAddResult,
   EudicConfig,
@@ -27,6 +30,7 @@ import {
 } from '@core/types'
 import { buildMessagesFor } from '@core/ai/prompt'
 import { streamChat } from '@core/ai/stream'
+import { sanitizeShortcuts } from '@core/shortcuts'
 import { deleteBookFiles, readBookBytes, readCover, saveBookBytes, saveCover } from './book-files'
 
 /**
@@ -59,7 +63,9 @@ const LS = {
   ai: 'ayreader.web.ai',
   tts: 'ayreader.web.tts',
   seeded: 'ayreader.web.seeded',
-  coverMime: 'ayreader.web.cover-mime'
+  coverMime: 'ayreader.web.cover-mime',
+  bookmarks: 'ayreader.web.bookmarks',
+  shortcuts: 'ayreader.web.shortcuts'
 } as const
 
 function readJson<T>(key: string, fallback: T): T {
@@ -215,8 +221,25 @@ async function removeBook(id: string): Promise<void> {
   const progress = progressMap()
   delete progress[id]
   writeJson(LS.progress, progress)
+  // 书没了，它的书签也不该留成孤儿（桌面版靠外键 CASCADE）
+  saveBookmarks(allBookmarks().filter((item) => item.bookId !== id))
   if (book) await deleteBookFiles(id, book.format, book.hasCover)
   forgetCoverMime(id)
+}
+
+// ---------------------------------------------------------------- 书签
+
+function allBookmarks(): Bookmark[] {
+  return readJson<Bookmark[]>(LS.bookmarks, [])
+}
+
+function saveBookmarks(list: Bookmark[]): void {
+  writeJson(LS.bookmarks, list)
+}
+
+/** 按全书进度升序：就是从前到后的阅读顺序，和桌面版仓储的 ORDER BY 一致 */
+function sortBookmarks(list: Bookmark[]): Bookmark[] {
+  return [...list].sort((a, b) => a.fraction - b.fraction || a.createdAt - b.createdAt)
 }
 
 // ---------------------------------------------------------------- 设置
@@ -532,6 +555,12 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         const all = readJson<Record<string, BookPageMap>>(LS.pageMaps, {})
         all[bookId] = map
         writeJson(LS.pageMaps, all)
+      },
+      getShortcuts: async () => sanitizeShortcuts(readJson<unknown>(LS.shortcuts, null)),
+      saveShortcuts: async (map) => {
+        const clean = sanitizeShortcuts(map)
+        writeJson(LS.shortcuts, clean)
+        return clean
       }
     },
 
@@ -746,6 +775,57 @@ export function createWebApi(options: WebApiOptions = {}): AppApi {
         throw new Error('高亮 / 笔记只在 Windows 桌面版可用')
       },
       exportFile: async () => ({ canceled: true, error: '导出只在 Windows 桌面版可用' })
+    },
+    // 书签是纯本地数据：浏览器预览 / iOS 用 localStorage 也能完整跑通
+    bookmarks: {
+      list: async (bookId) => sortBookmarks(allBookmarks().filter((item) => item.bookId === bookId)),
+      create: async (input: BookmarkInput) => {
+        const list = allBookmarks()
+        const existing = list.find(
+          (item) => item.bookId === input.bookId && item.cfi === input.cfi
+        )
+        if (existing) return existing
+        const now = Date.now()
+        const bookmark: Bookmark = {
+          id: newId('bm'),
+          bookId: input.bookId,
+          cfi: input.cfi,
+          fraction:
+            Number.isFinite(input.fraction) ? Math.min(1, Math.max(0, input.fraction)) : 0,
+          chapterIndex: input.chapterIndex,
+          chapterLabel: input.chapterLabel,
+          excerpt: input.excerpt ?? '',
+          note: input.note ?? '',
+          color: input.color ?? 'amber',
+          createdAt: now,
+          updatedAt: now
+        }
+        saveBookmarks([...list, bookmark])
+        return bookmark
+      },
+      update: async (id: string, patch: BookmarkPatch) => {
+        const list = allBookmarks()
+        const index = list.findIndex((item) => item.id === id)
+        if (index < 0) throw new Error('这条书签已经不存在了')
+        // 只覆盖显式传进来的字段：patch 里没给的（比如只改颜色时的 note）保持原值
+        const current = list[index]
+        const next: Bookmark = {
+          ...current,
+          note: patch.note ?? current.note,
+          color: patch.color ?? current.color,
+          cfi: patch.cfi ?? current.cfi,
+          fraction: patch.fraction ?? current.fraction,
+          chapterIndex: patch.chapterIndex ?? current.chapterIndex,
+          chapterLabel: patch.chapterLabel ?? current.chapterLabel,
+          updatedAt: Date.now()
+        }
+        list[index] = next
+        saveBookmarks(list)
+        return next
+      },
+      remove: async (id: string) => {
+        saveBookmarks(allBookmarks().filter((item) => item.id !== id))
+      }
     }
   }
 }

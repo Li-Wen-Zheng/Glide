@@ -30,6 +30,8 @@ export type IconName =
   | 'note'
   | 'pause'
   | 'stop'
+  | 'bookmark'
+  | 'pencil'
 
 const PATHS: Record<IconName, React.JSX.Element> = {
   book: (
@@ -185,7 +187,21 @@ const PATHS: Record<IconName, React.JSX.Element> = {
     </>
   ),
   /** 停止：圆角方块 */
-  stop: <rect x="6.6" y="6.6" width="10.8" height="10.8" rx="1.8" />
+  stop: <rect x="6.6" y="6.6" width="10.8" height="10.8" rx="1.8" />,
+  /** 书签：书脊上的丝带（顶部两角 + 下方缺口） */
+  bookmark: (
+    <>
+      <path d="M6.6 4.6a1.4 1.4 0 0 1 1.4-1.4h8a1.4 1.4 0 0 1 1.4 1.4v15.6l-5.4-3.8-5.4 3.8z" />
+    </>
+  ),
+  /** 铅笔：改备注 / 换颜色的入口 */
+  pencil: (
+    <>
+      <path d="M4.4 19.6l.9-4.2L15.8 4.9a1.8 1.8 0 0 1 2.6 0l.7.7a1.8 1.8 0 0 1 0 2.6L8.6 18.7z" />
+      <path d="m14.6 6.1 3.3 3.3" />
+      <path d="m5.3 15.4 3.3 3.3" />
+    </>
+  )
 }
 
 interface IconProps extends Omit<SVGProps<SVGSVGElement>, 'name'> {

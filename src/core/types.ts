@@ -3,6 +3,8 @@
  * 这里定义主进程、预加载、渲染进程共用的类型契约。
  */
 
+import type { ShortcutMap } from './shortcuts'
+
 /** 从系统文件选择器拿到的一份文件 */
 export interface PickedFile {
   name: string
@@ -66,6 +68,9 @@ export interface AppApi {
     /** 全书页数缓存：key 对不上（换了排版/窗口大小）就当没有 */
     getPageMap(bookId: string): Promise<BookPageMap | null>
     savePageMap(bookId: string, map: BookPageMap): Promise<void>
+    /** 阅读器快捷键：动作 → 键位（`null` = 用户解绑），见 core/shortcuts.ts */
+    getShortcuts(): Promise<ShortcutMap>
+    saveShortcuts(map: ShortcutMap): Promise<ShortcutMap>
   }
   /**
    * 外部词典联动。
@@ -153,6 +158,19 @@ export interface AppApi {
       format: HighlightExportFormat,
       targetPath?: string
     ): Promise<HighlightExportResult>
+  }
+  /**
+   * 书签。
+   *
+   * 和高亮的区别：书签记的是"读到这里"，一个位置上只有一条，所以只需要
+   * 一个位置 CFI（和进度存的同一套）+ 备注 + 颜色，不需要 quote/prefix 校验。
+   */
+  bookmarks: {
+    list(bookId: string): Promise<Bookmark[]>
+    create(input: BookmarkInput): Promise<Bookmark>
+    /** 改备注 / 换颜色 */
+    update(id: string, patch: BookmarkPatch): Promise<Bookmark>
+    remove(id: string): Promise<void>
   }
 }
 
@@ -299,11 +317,17 @@ export type BookMotion = (typeof BOOK_MOTIONS)[number]
 export interface AppearanceSettings {
   motion: BookMotion
   theme: ReaderTheme
+  /** 新建笔记的默认显示样式（每条笔记可以在笔记面板里单独覆盖，见 HighlightStyle） */
+  noteStyle: HighlightStyle
+  /** 新建笔记的默认颜色（六色之一，见 HighlightColor） */
+  noteColor: HighlightColor
 }
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   motion: 'paper',
-  theme: 'light'
+  theme: 'light',
+  noteStyle: 'underline',
+  noteColor: 'amber'
 }
 
 /** 三档主题的运行时校验：来自 localStorage / 数据库的值都可能是任意脏数据 */
@@ -336,6 +360,8 @@ export function normalizeAppearance(
     closeMotion?: unknown
     bookMotion?: unknown
     theme?: unknown
+    noteStyle?: unknown
+    noteColor?: unknown
   }
   const candidates = [raw.motion, raw.openMotion, raw.closeMotion, raw.bookMotion]
   let motion: BookMotion = DEFAULT_APPEARANCE.motion
@@ -348,7 +374,10 @@ export function normalizeAppearance(
   const fallbackTheme: ReaderTheme = isReaderTheme(legacyTheme) ? legacyTheme : 'light'
   return {
     motion,
-    theme: isReaderTheme(raw.theme) ? raw.theme : fallbackTheme
+    theme: isReaderTheme(raw.theme) ? raw.theme : fallbackTheme,
+    // 老外观数据没有这两项 → 用默认下划线 + 琥珀色
+    noteStyle: isHighlightStyle(raw.noteStyle) ? raw.noteStyle : DEFAULT_APPEARANCE.noteStyle,
+    noteColor: isHighlightColor(raw.noteColor) ? raw.noteColor : DEFAULT_APPEARANCE.noteColor
   }
 }
 
@@ -704,14 +733,37 @@ export interface BackupRestoreOutcome {
 /** 纯高亮，或"高亮 + 笔记" */
 export type HighlightKind = 'highlight' | 'note'
 
-/** 颜色是固定的几档，方便 CSS 里预置 ::highlight 样式 */
-export type HighlightColor = 'amber' | 'green' | 'blue' | 'pink'
+/**
+ * 笔记的显示样式：下划线（默认）/ 铺底色 / 波浪线 / 虚线下划线。
+ *
+ * 为什么只做固定档位：`::highlight()` 的样式只能来自预生成的 CSS 名字，
+ * 任意色值/任意样式要往书页 iframe 动态注入样式表，代价大而且三档主题下的
+ * 对比度没法保证。四个档位 × 六色 × 五层重叠已经在 style.ts 里预生成。
+ */
+export const HIGHLIGHT_STYLES = ['underline', 'background', 'wavy', 'dashed'] as const
+export type HighlightStyle = (typeof HIGHLIGHT_STYLES)[number]
+
+/** 颜色是固定的几档，方便 CSS 里预置 ::highlight 样式（书签色点共用这套色） */
+export const HIGHLIGHT_COLORS = ['amber', 'green', 'blue', 'pink', 'purple', 'gray'] as const
+export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number]
+
+/** 来自 DB / localStorage / IPC 的样式值一律过这里收口 */
+export function isHighlightStyle(value: unknown): value is HighlightStyle {
+  return typeof value === 'string' && (HIGHLIGHT_STYLES as readonly string[]).includes(value)
+}
+
+/** 来自 DB / localStorage / IPC 的颜色值一律过这里收口 */
+export function isHighlightColor(value: unknown): value is HighlightColor {
+  return typeof value === 'string' && (HIGHLIGHT_COLORS as readonly string[]).includes(value)
+}
 
 export interface Highlight {
   id: string
   bookId: string
   kind: HighlightKind
   color: HighlightColor
+  /** 笔记的显示样式（纯高亮忽略此字段）；老数据迁移后统一是 underline */
+  style: HighlightStyle
   /** 起点 / 终点的 EPUB CFI（都是 collapsed range 生成的 point CFI） */
   cfiStart: string
   cfiEnd: string
@@ -732,6 +784,8 @@ export interface HighlightInput {
   bookId: string
   kind: HighlightKind
   color: HighlightColor
+  /** 不传 = underline（老调用方 / 纯高亮） */
+  style?: HighlightStyle
   cfiStart: string
   cfiEnd: string
   quote: string
@@ -746,6 +800,7 @@ export interface HighlightInput {
 export interface HighlightPatch {
   kind?: HighlightKind
   color?: HighlightColor
+  style?: HighlightStyle
   note?: string
   cfiStart?: string
   cfiEnd?: string
@@ -760,4 +815,49 @@ export interface HighlightExportResult {
   path?: string
   bytes?: number
   error?: string
+}
+
+// ---------------------------------------------------------------- 书签
+
+/** 书签只有备注和颜色可以改，颜色沿用高亮那四档（书签点也画成同样的色点） */
+export type BookmarkColor = HighlightColor
+
+export interface Bookmark {
+  id: string
+  bookId: string
+  /**
+   * 位置 CFI：和阅读进度存的是同一个东西（`relocate` 事件里的 `cfi`），
+   * 跳转走 `view.goTo`，重排后由 foliate 自己按 CFI 重新算页。
+   */
+  cfi: string
+  /** 0..1 全书进度：列表排序、显示百分比都用它（比解析 CFI 便宜也更稳） */
+  fraction: number
+  chapterIndex: number
+  chapterLabel: string
+  /** 建书签时从那一页开头抓的一小段正文，没有备注时列表里当摘要用 */
+  excerpt: string
+  note: string
+  color: BookmarkColor
+  createdAt: number
+  updatedAt: number
+}
+
+export interface BookmarkInput {
+  bookId: string
+  cfi: string
+  fraction: number
+  chapterIndex: number
+  chapterLabel: string
+  excerpt?: string
+  note?: string
+  color?: BookmarkColor
+}
+
+export interface BookmarkPatch {
+  note?: string
+  color?: BookmarkColor
+  cfi?: string
+  fraction?: number
+  chapterIndex?: number
+  chapterLabel?: string
 }

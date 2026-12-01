@@ -19,6 +19,8 @@ export interface RelocateDetail {
   section?: { current: number; total: number }
   location?: { current: number; next: number; total: number }
   pageItem?: { label?: string } | null
+  /** 当前这一页（双页摊开时就是一整屏两栏）在书页文档里的 Range；书签标识靠它判页 */
+  range?: Range
 }
 
 export interface FoliateRenderer extends HTMLElement {

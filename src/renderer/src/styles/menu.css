@@ -1,9 +1,8 @@
-/* ---------------- 划词菜单 ---------------- */
+﻿/* ---------------- 鍒掕瘝鑿滃崟 ---------------- */
 .sel-menu {
   position: fixed;
   z-index: 30;
-  /* 宽度要放得下「加入生词本（欧路）」+「仅单词」提示不换行；
-     与 SelectionMenu.tsx 里的 width 常量保持一致 */
+  /* 瀹藉害瑕佹斁寰椾笅銆屽姞鍏ョ敓璇嶆湰锛堟璺級銆?銆屼粎鍗曡瘝銆嶆彁绀轰笉鎹㈣锛?     涓?SelectionMenu.tsx 閲岀殑 width 甯搁噺淇濇寔涓€鑷?*/
   width: 218px;
   padding: 5px;
   background: rgba(255, 253, 248, 0.96);
@@ -72,7 +71,7 @@
   border: 0;
   border-radius: 8px;
   cursor: pointer;
-  /* 菜单项文案一律单行：窄窗口宁可整体窄一点，也不要把「（欧路）」折到下一行 */
+  /* 鑿滃崟椤规枃妗堜竴寰嬪崟琛岋細绐勭獥鍙ｅ畞鍙暣浣撶獎涓€鐐癸紝涔熶笉瑕佹妸銆岋紙娆ц矾锛夈€嶆姌鍒颁笅涓€琛?*/
   white-space: nowrap;
   transition:
     background 140ms ease,
@@ -146,7 +145,246 @@
   color: var(--ink-faint);
 }
 
-/* 夜间阅读时弹层也跟随书页，避免一块刺眼的白 */
+/* ---------------- 銆岀瑪璁?鈻?/ 楂樹寒 鈻搞€嶅瓙鑿滃崟 ----------------
+ * 璐村湪瑙﹀彂椤瑰彸渚у睍寮€锛涢潬绐楀彛鍙宠竟鏃跺悜宸︾炕锛岄潬涓嬫椂鍚戜笂灞曞紑锛?sel-sub--up锛夈€? * 鍏蜂綋 left / width 鐢?SelectionMenu 鎸夌獥鍙ｈ竟鐣岀畻濂藉悗鍐呰仈锛岄伩鍏嶇獎绐楀彛鍑虹晫銆? * 瀛愯彍鍗曟寕鍦ㄤ富鑿滃崟 DOM 閲岋紝鐐瑰畠涓嶄細瑙﹀彂涓昏彍鍗曠殑"鐐瑰闈㈠叧闂?銆? */
+.sel-menu__sub-wrap {
+  position: relative;
+}
+
+/* 灞曞紑涓殑閭ｄ竴椤癸細鍜?hover 鍚屼竴濂楀己璋冭壊锛屾槑纭憡璇夌敤鎴峰瓙鑿滃崟浠庤繖鍑烘潵 */
+.sel-menu__item.is-open {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.sel-menu__item.is-open .sel-menu__icon {
+  color: var(--accent-deep);
+  background: rgba(169, 79, 43, 0.1);
+}
+
+.sel-menu__caret {
+  margin-left: auto;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--ink-faint);
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.sel-menu__item.is-open .sel-menu__caret {
+  transform: rotate(90deg);
+  color: var(--accent-deep);
+}
+
+.sel-sub {
+  position: absolute;
+  top: 0;
+  /* 榛樿璐翠富鑿滃崟鍙充晶灞曞紑锛涘叿浣?left / width 鐢?SelectionMenu 鎸夌獥鍙ｈ竟鐣岀畻濂藉悗鍐呰仈锛?     闈犵獥鍙ｅ彸杈规椂浼氱炕鍒颁富鑿滃崟宸︿晶锛岄潬涓嬫椂鍔?.sel-sub--up 鍚戜笂灞曞紑銆?*/
+  left: calc(100% - 4px);
+  z-index: 1;
+  width: 208px;
+  padding: 5px;
+  background: rgba(255, 253, 248, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  border-radius: 12px;
+  box-shadow:
+    0 24px 54px -22px rgba(33, 24, 14, 0.55),
+    0 2px 6px rgba(33, 24, 14, 0.08);
+  backdrop-filter: blur(16px) saturate(1.06);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: sel-sub-in 170ms var(--ease-out) both;
+}
+
+/* 闈犵獥鍙ｄ笅杈癸細璐寸潃杩欎竴琛屽悜涓婂睍寮€ */
+.sel-sub--up {
+  top: auto;
+  bottom: 0;
+}
+
+@keyframes sel-sub-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.sel-sub__head {
+  padding: 4px 7px 5px;
+  margin-bottom: 1px;
+  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--gold-deep);
+}
+
+.sel-sub__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.sel-sub__item:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.sel-sub__item:hover:not(:disabled) .sel-sub__icon {
+  color: var(--accent-deep);
+  background: rgba(169, 79, 43, 0.1);
+}
+
+.sel-sub__item:disabled {
+  color: var(--ink-faint);
+  cursor: default;
+}
+
+.sel-sub__icon {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: var(--ink-soft);
+  background: rgba(32, 36, 46, 0.045);
+  flex: 0 0 auto;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.sel-sub__item--danger:hover:not(:disabled) {
+  background: rgba(180, 84, 74, 0.12);
+  color: #b4544a;
+}
+
+.sel-sub__item--danger:hover:not(:disabled) .sel-sub__icon {
+  color: #b4544a;
+  background: rgba(180, 84, 74, 0.14);
+}
+
+.sel-sub__group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 8px 3px;
+}
+
+.sel-sub__label {
+  font-size: 9.5px;
+  letter-spacing: 0.03em;
+  color: var(--ink-faint);
+}
+
+.sel-sub__chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.sel-sub__chip {
+  flex: 1 1 0;
+  padding: 4px 2px;
+  font: inherit;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  background: rgba(32, 36, 46, 0.045);
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
+}
+
+.sel-sub__chip:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+}
+
+.sel-sub__chip.is-on {
+  color: #fffdf8;
+  background: var(--accent-deep);
+}
+
+.sel-sub__chips--colors {
+  gap: 7px;
+  padding: 2px 1px 3px;
+}
+
+.sel-sub__color {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  opacity: 0.62;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sel-sub__color:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.sel-sub__color.is-on {
+  opacity: 1;
+  box-shadow:
+    0 0 0 2px rgba(255, 253, 248, 0.95),
+    0 0 0 3px var(--ink-faint);
+}
+
+.sel-sub__color:disabled {
+  cursor: default;
+}
+
+.sel-sub__color--amber {
+  background: #e8b34a;
+}
+
+.sel-sub__color--green {
+  background: #7a9e74;
+}
+
+.sel-sub__color--blue {
+  background: #6086b0;
+}
+
+.sel-sub__color--pink {
+  background: #be748e;
+}
+
+.sel-sub__color--purple {
+  background: #8a6bb5;
+}
+
+.sel-sub__color--gray {
+  background: #8a8378;
+}
+
+/* 澶滈棿闃呰鏃跺脊灞備篃璺熼殢涔﹂〉锛岄伩鍏嶄竴鍧楀埡鐪肩殑鐧?*/
 .reader[data-theme='dark'] .sel-menu {
   background: rgba(27, 30, 36, 0.97);
   border-color: #2b2f37;
@@ -192,10 +430,89 @@
   color: #6f6a61;
 }
 
-/* ---------------- 触屏 ----------------
- * 手指没有鼠标那么准：条目加高到 44px（iOS 人机界面指南的下限），
- * 菜单整体放宽一点，免得几项挤成一条缝点错。
- */
+/* 瀛愯彍鍗曞拰涓昏彍鍗曞悓涓€濂楀闂撮厤鑹?*/
+.reader[data-theme='dark'] .sel-sub {
+  background: rgba(27, 30, 36, 0.98);
+  border-color: #2b2f37;
+  color: #d9d2c4;
+  box-shadow:
+    0 24px 54px -22px rgba(0, 0, 0, 0.7),
+    0 2px 6px rgba(0, 0, 0, 0.28);
+}
+
+.reader[data-theme='dark'] .sel-sub__head {
+  border-color: #2b2f37;
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-sub__item {
+  color: #d9d2c4;
+}
+
+.reader[data-theme='dark'] .sel-sub__item:hover:not(:disabled) {
+  background: #3a2a22;
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-sub__icon {
+  color: #928c80;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.reader[data-theme='dark'] .sel-sub__item:hover:not(:disabled) .sel-sub__icon {
+  color: #e0a06f;
+  background: rgba(224, 160, 111, 0.1);
+}
+
+.reader[data-theme='dark'] .sel-sub__item:disabled {
+  color: #6f6a61;
+}
+
+.reader[data-theme='dark'] .sel-sub__label {
+  color: #6f6a61;
+}
+
+.reader[data-theme='dark'] .sel-sub__chip {
+  color: #b9b2a5;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.reader[data-theme='dark'] .sel-sub__chip:hover:not(:disabled) {
+  background: #3a2a22;
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-sub__chip.is-on {
+  color: #1b1e24;
+  background: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-sub__color.is-on {
+  box-shadow:
+    0 0 0 2px #1b1e24,
+    0 0 0 3px #928c80;
+}
+
+.reader[data-theme='dark'] .sel-menu__caret {
+  color: #928c80;
+}
+
+.reader[data-theme='dark'] .sel-menu__item.is-open {
+  background: #3a2a22;
+  color: #e0a06f;
+}
+
+.reader[data-theme='dark'] .sel-menu__item.is-open .sel-menu__icon {
+  color: #e0a06f;
+  background: rgba(224, 160, 111, 0.1);
+}
+
+.reader[data-theme='dark'] .sel-menu__item.is-open .sel-menu__caret {
+  color: #e0a06f;
+}
+
+/* ---------------- 瑙﹀睆 ----------------
+ * 鎵嬫寚娌℃湁榧犳爣閭ｄ箞鍑嗭細鏉＄洰鍔犻珮鍒?44px锛坕OS 浜烘満鐣岄潰鎸囧崡鐨勪笅闄愶級锛? * 鑿滃崟鏁翠綋鏀惧涓€鐐癸紝鍏嶅緱鍑犻」鎸ゆ垚涓€鏉＄紳鐐归敊銆? */
 @media (pointer: coarse) {
   .sel-menu {
     width: min(240px, calc(100vw - 24px));
@@ -214,9 +531,46 @@
     height: 26px;
   }
 
-  /* 触屏没有真正的 hover，:hover 会粘在最后一次点击的元素上；
-     位移类反馈会让人以为点歪了，这里去掉 */
+  /* 瑙﹀睆娌℃湁鐪熸鐨?hover锛?hover 浼氱矘鍦ㄦ渶鍚庝竴娆＄偣鍑荤殑鍏冪礌涓婏紱
+     浣嶇Щ绫诲弽棣堜細璁╀汉浠ヤ负鐐规浜嗭紝杩欓噷鍘绘帀 */
   .sel-menu__item:hover:not(:disabled) {
     transform: none;
+  }
+
+  /* 瀛愯彍鍗曚篃鏀惧ぇ涓€妗ｏ細鑹茬偣鍜屾牱寮?chip 瑕佹媷鎸囩偣寰椾腑锛堝搴︾敱 SelectionMenu 鍐呰仈锛?*/
+  .sel-sub {
+    padding: 7px;
+    gap: 3px;
+  }
+
+  .sel-sub__item {
+    min-height: 40px;
+    padding: 9px 10px;
+    font-size: 13.5px;
+  }
+
+  .sel-sub__chip {
+    min-height: 34px;
+    font-size: 12px;
+  }
+
+  .sel-sub__color {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+/* 鍑忓皯鍔ㄦ€佹晥鏋滐細涓嶆挱瀛愯彍鍗曠殑鍏ュ満鍔ㄧ敾锛屼氦浜掑弽棣堜篃鍙暀棰滆壊鍙樺寲 */
+@media (prefers-reduced-motion: reduce) {
+  .sel-sub {
+    animation: none;
+  }
+
+  .sel-menu__caret,
+  .sel-sub__item,
+  .sel-sub__icon,
+  .sel-sub__chip,
+  .sel-sub__color {
+    transition: none;
   }
 }

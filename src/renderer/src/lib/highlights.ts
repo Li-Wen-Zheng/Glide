@@ -10,8 +10,17 @@
  *
  * 绘制只用 CSS Custom Highlight（`::highlight()`）：不改书页 DOM，所以不会打乱
  * foliate 的分页与 CFI；重叠靠"层级"分组 + priority 决定谁盖在上面。
+ * 笔记的显示样式（下划线 / 背景色 / 波浪线 / 虚线）编进 CSS 高亮名，
+ * 规则由 core/epub/style.ts 按三档主题预生成。
  */
-import type { Highlight, HighlightColor, HighlightKind, HighlightPatch } from '@core/types'
+import type {
+  Highlight,
+  HighlightColor,
+  HighlightKind,
+  HighlightPatch,
+  HighlightStyle
+} from '@core/types'
+import { isHighlightStyle } from '@core/types'
 import type { FoliateViewElement } from './foliate'
 import { normalizeWhitespace } from '@core/text/sentence'
 
@@ -29,14 +38,25 @@ interface HighlightEntry {
   add?: (range: Range) => void
 }
 
-/** 一个颜色 + 是否笔记 + 一个层级 = 一个 CSS 高亮名（样式在 core/epub/style.ts 预置） */
+/**
+ * 一个颜色 + 是否笔记 + 笔记样式 + 一个层级 = 一个 CSS 高亮名
+ * （样式在 core/epub/style.ts 里按三档主题预生成）。
+ *
+ * 纯高亮沿用旧名 `ayreader-hl-<color>-<layer>`，只铺底纹；笔记把显示样式也编进
+ * 名字 `ayreader-hl-note-<style>-<color>-<layer>`——这样同一条文字上的「下划线」
+ * 笔记和「背景色」笔记不会落进同一个 CSS 高亮名互相覆盖。非法 style 回落
+ * underline（和数据库迁移的默认值一致）。
+ */
 export function storedHighlightName(
   color: HighlightColor,
   kind: HighlightKind,
-  layer: number
+  layer: number,
+  style: HighlightStyle
 ): string {
   const safeLayer = Math.max(0, Math.min(HIGHLIGHT_LAYERS - 1, layer))
-  return `${STORED_HIGHLIGHT_PREFIX}${kind === 'note' ? 'note-' : ''}${color}-${safeLayer}`
+  if (kind !== 'note') return `${STORED_HIGHLIGHT_PREFIX}${color}-${safeLayer}`
+  const safeStyle = isHighlightStyle(style) ? style : 'underline'
+  return `${STORED_HIGHLIGHT_PREFIX}note-${safeStyle}-${color}-${safeLayer}`
 }
 
 interface TextNodeIndex {
@@ -347,6 +367,13 @@ export interface AppliedHighlightResult {
   lost: number
   /** 通过章内模糊搜索找回的锚点，调用方负责回写数据库并更新本地状态 */
   repaired: Array<{ id: string; patch: HighlightPatch }>
+  /**
+   * 这一轮真正画到书页上的条目，按绘制顺序（长的在前）。
+   *
+   * Range 就是书页文档里的 Range——CFI 漂了的用章内搜索找回后，给的是新 Range；
+   * 调用方可以拿它做页面命中判定（例如"点到这条高亮"），只读，别再改 DOM。
+   */
+  applied: Array<{ item: Highlight; range: Range }>
 }
 
 /**
@@ -354,8 +381,10 @@ export interface AppliedHighlightResult {
  *
  * - 只画落在本章（currentIndex）里的；
  * - CFI 解不出或 quote 校验不过 → 章内模糊搜索找回 + 回写；
- * - 同一颜色/类型的 range 分到同一个 CSS 高亮名里，重叠用层号 + priority 排序：
- *   越长的先放（层低），越短/越新的后放（层高，盖在上面）。
+ * - 同一颜色 / 类型 / 笔记样式的 range 分到同一个 CSS 高亮名里，重叠用层号 + priority
+ *   排序：越长的先放（层低），越短/越新的后放（层高，盖在上面）；
+ * - 画上去的条目连同它们的书页 Range 一起通过 applied 返回，调用方用来做命中判定，
+ *   不需要再自己 resolve 一遍 CFI。
  */
 export function applyStoredHighlights(
   doc: Document,
@@ -368,7 +397,7 @@ export function applyStoredHighlights(
   const registry = capable?.CSS?.highlights
   const HighlightCtor = capable?.Highlight
   if (!registry || typeof HighlightCtor !== 'function') {
-    return { rendered: 0, lost: 0, repaired: [] }
+    return { rendered: 0, lost: 0, repaired: [], applied: [] }
   }
 
   interface Candidate {
@@ -442,6 +471,7 @@ export function applyStoredHighlights(
   }
 
   const placed: Array<{ range: Range; layer: number }> = []
+  const applied: Array<{ item: Highlight; range: Range }> = []
   for (const candidate of candidates) {
     // 层号 = 已经放在纸上、且和它重叠的条数（重叠越多越靠上），封顶
     let layer = 0
@@ -451,12 +481,21 @@ export function applyStoredHighlights(
     }
     layer = Math.min(HIGHLIGHT_LAYERS - 1, layer)
     placed.push({ range: candidate.range, layer })
-    const name = storedHighlightName(candidate.item.color, candidate.item.kind, layer)
+    const name = storedHighlightName(
+      candidate.item.color,
+      candidate.item.kind,
+      layer,
+      candidate.item.style
+    )
     const entry = getLayerEntry(name, 2 + layer)
-    if (typeof entry.add === 'function') entry.add(candidate.range)
+    if (typeof entry.add === 'function') {
+      entry.add(candidate.range)
+      // 真正进了 CSS.highlights 才算画上去；Range 原样返回（CFI 修复过就是新 Range）
+      applied.push({ item: candidate.item, range: candidate.range })
+    }
   }
 
-  return { rendered: candidates.length, lost, repaired }
+  return { rendered: candidates.length, lost, repaired, applied }
 }
 
 function rangesOverlap(a: Range, b: Range): boolean {

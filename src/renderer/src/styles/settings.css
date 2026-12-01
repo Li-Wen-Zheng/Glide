@@ -267,6 +267,66 @@
   text-align: center;
 }
 
+/* ---------------- 快捷键录入 ---------------- */
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shortcut-row {
+  /* 复用 .field--row 的"左标签右控件"，但这里是按钮不是复选框 */
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  cursor: default;
+}
+
+.shortcut-key {
+  flex: 0 0 auto;
+  min-width: 94px;
+  padding: 6px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.shortcut-key:hover {
+  border-color: var(--accent);
+}
+
+/* 录入态：框亮起来，等下一个键 */
+.shortcut-key.is-recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.shortcut-key.is-empty {
+  color: var(--ink-soft);
+}
+
+.shortcut-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shortcut-key {
+    transition: none;
+  }
+}
+
 /* ---------------- 主题三档 ----------------
  * 全局主题按钮（白纸 / 米黄 / 夜间），带一枚纸色圆点。
  * 它不带 .btn 类，所以这里把 .settings-modifiers .btn 的观感整套复刻一遍：
@@ -347,6 +407,121 @@
 /* 划词交互里的开关组（含 [data-setting='hoverInk']）与主题按钮共用
    .settings-modifiers 容器，但没有专属样式：开/关仍用 .btn，主题仍用
    .settings-theme-option，两组互不串味。 */
+
+/* ---------------- 笔记样式（新建笔记默认值） ----------------
+ * 四个样式按钮就是普通 .btn（选中态 / 夜间态由 ui.css 的 .btn / .modal .btn
+ * 规则负责），这里只加一枚"以文字自身演示样式"的小样；
+ * 六色色点是自绘圆形按钮：底色 = 该档固定色，当前档外圈 + 对勾。 */
+.settings-note-style.btn {
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.settings-note-style__sample {
+  display: inline-block;
+  padding: 0 1px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.settings-note-style__sample--underline {
+  text-decoration: underline;
+  text-decoration-color: var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.settings-note-style__sample--wavy {
+  text-decoration: underline wavy var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.settings-note-style__sample--dashed {
+  text-decoration: underline dashed var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+/* 背景色小样固定暖黄底 + 深字：底色不随主题变，夜间也不能让浅色文字浮上去 */
+.settings-note-style__sample--background {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(232, 179, 74, 0.45);
+  color: #3a2a12;
+}
+
+.settings-note-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-note-color {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--note-swatch);
+  color: var(--note-check, #fff);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(32, 36, 46, 0.18);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-note-color:hover {
+  transform: translateY(-1px) scale(1.06);
+}
+
+/* 当前档：先垫一层卡片底色再画暖金外环，深色底上也分得清 */
+.settings-note-color.is-active {
+  box-shadow:
+    0 0 0 2px var(--settings-card-bg, var(--paper)),
+    0 0 0 3.5px var(--gold-deep),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.18);
+}
+
+.settings-note-color:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 六档固定色：与书页 ::highlight / 笔记面板色点共用同一组色值 */
+.settings-note-color--amber {
+  --note-swatch: #e8b34a;
+  --note-check: #4a3410;
+}
+
+.settings-note-color--green {
+  --note-swatch: #7a9e74;
+  --note-check: #1f2a1d;
+}
+
+.settings-note-color--blue {
+  --note-swatch: #6086b0;
+}
+
+.settings-note-color--pink {
+  --note-swatch: #be748e;
+}
+
+.settings-note-color--purple {
+  --note-swatch: #8a6bb5;
+}
+
+.settings-note-color--gray {
+  --note-swatch: #8a8378;
+}
 
 /* ---------------- 开合动画列表 ---------------- */
 .motion-list {
@@ -885,6 +1060,19 @@
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
 }
 
+/* 笔记样式：四档小样的下划线/波浪线颜色跟 --gold-deep 自动提亮；
+   六色色点是固定色，深色底上换亮一档的内描边、当前档外环改用深卡片底隔开 */
+:root[data-theme='dark'] .settings-note-color {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+:root[data-theme='dark'] .settings-note-color.is-active {
+  box-shadow:
+    0 0 0 2px var(--settings-card-bg, #23262e),
+    0 0 0 3.5px var(--gold-deep),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
 :root[data-theme='dark'] .settings-nav {
   border-color: #2b2f37;
 }
@@ -1017,8 +1205,14 @@
   .motion-preview__poster,
   .motion-preview__page,
   .motion-preview__cue,
-  .settings-nav__item {
+  .settings-nav__item,
+  .settings-note-color {
     animation: none !important;
     transition: none !important;
+  }
+
+  /* 色点悬停不再上浮放大，只保留颜色/外环反馈 */
+  .settings-note-color:hover {
+    transform: none;
   }
 }

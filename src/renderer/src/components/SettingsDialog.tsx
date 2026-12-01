@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AiConfig,
   AiTestResult,
@@ -8,6 +8,8 @@ import type {
   EudicConfigInput,
   EudicInfo,
   EudicNoteMode,
+  HighlightColor,
+  HighlightStyle,
   InteractionSettings,
   ReaderTheme,
   SelectionModifier,
@@ -15,11 +17,27 @@ import type {
   TtsConfig,
   TtsTestResult
 } from '@core/types'
-import { DEFAULT_INTERACTION } from '@core/types'
+import { DEFAULT_INTERACTION, HIGHLIGHT_COLORS, HIGHLIGHT_STYLES } from '@core/types'
+import {
+  DEFAULT_SHORTCUTS,
+  SHORTCUT_ACTIONS,
+  SHORTCUT_LABELS,
+  assignShortcut,
+  bindingFromEvent,
+  formatBinding,
+  sanitizeShortcuts
+} from '@core/shortcuts'
+import type { KeyBinding, ShortcutAction, ShortcutMap } from '@core/shortcuts'
 import { getShell } from '../platform'
 import { clearLogs, getLogs, subscribeLogs } from '../platform/debug-log'
 import type { LogEntry } from '../platform/debug-log'
-import { setAppearanceMotion, setAppearanceTheme, useAppearance } from '../lib/appearance'
+import {
+  setAppearanceMotion,
+  setAppearanceNoteColor,
+  setAppearanceNoteStyle,
+  setAppearanceTheme,
+  useAppearance
+} from '../lib/appearance'
 import { BOOK_MOTION_SPECS } from '../lib/book-motion'
 import BookMotionPicker from './BookMotionPicker'
 import { Icon } from './Icon'
@@ -50,6 +68,27 @@ const THEMES: Array<{ key: ReaderTheme; label: string }> = [
   { key: 'sepia', label: '米黄' },
   { key: 'dark', label: '夜间' }
 ]
+
+/**
+ * 笔记四档显示样式 / 六色色点的中文名。
+ * 顺序直接用 core/types 里的 HIGHLIGHT_STYLES / HIGHLIGHT_COLORS（按钮顺序 = 默认值顺序），
+ * 这里只维护"值 → 中文"的文案，不在渲染里散写字符串。
+ */
+const NOTE_STYLE_LABEL: Record<HighlightStyle, string> = {
+  underline: '下划线',
+  background: '背景色',
+  wavy: '波浪线',
+  dashed: '虚线下划线'
+}
+
+const NOTE_COLOR_LABEL: Record<HighlightColor, string> = {
+  amber: '琥珀',
+  green: '绿',
+  blue: '蓝',
+  pink: '粉',
+  purple: '紫',
+  gray: '灰'
+}
 
 /** 主进程没热更新时 IPC 可能永不返回；给个上限，别让设置页卡死 */
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -112,6 +151,11 @@ export default function SettingsDialog({
   const [result, setResult] = useState<AiTestResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [interaction, setInteraction] = useState<InteractionSettings>(DEFAULT_INTERACTION)
+  /** 快捷键：动作 → 键位；录入时 recordingShortcut 指向正在录的那一行 */
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>(DEFAULT_SHORTCUTS)
+  const [recordingShortcut, setRecordingShortcut] = useState<ShortcutAction | null>(null)
+  const [shortcutNotice, setShortcutNotice] = useState<string | null>(null)
+  const [shortcutError, setShortcutError] = useState<string | null>(null)
   const [eudic, setEudic] = useState<EudicInfo | null>(null)
   const [detectingEudic, setDetectingEudic] = useState(false)
   const [eudicConfig, setEudicConfig] = useState<EudicConfig | null>(null)
@@ -134,8 +178,16 @@ export default function SettingsDialog({
   const [confirmClose, setConfirmClose] = useState(false)
   const [appearanceError, setAppearanceError] = useState<string | null>(null)
   const [themeError, setThemeError] = useState<string | null>(null)
+  /** 笔记样式 / 颜色保存失败提示；和 themeError 同一种"即改即存"错误处理 */
+  const [noteStyleError, setNoteStyleError] = useState<string | null>(null)
   /** 右栏二级菜单里当前高亮的分组 */
   const [activeSection, setActiveSection] = useState('')
+
+  // 切分类时退出快捷键录入态：否则点了键位框再切到模型设置，
+  // 后面的按键仍会被捕获成新键位（弹窗自己的 Esc / 输入都没法用）。
+  useEffect(() => {
+    setRecordingShortcut(null)
+  }, [activeTab])
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const closingRef = useRef(false)
   const closeTimerRef = useRef<number | null>(null)
@@ -197,13 +249,16 @@ export default function SettingsDialog({
   useEffect(() => {
     void (async () => {
       try {
-        const [config, dir, interactionSettings, eudicInfo, eudicCfg] = await Promise.all([
-          window.api.ai.getConfig(),
-          window.api.app.getDataDir(),
-          window.api.settings.getInteraction(),
-          window.api.eudic.detect().catch(() => null),
-          window.api.eudic.getConfig().catch(() => null)
-        ])
+        const [config, dir, interactionSettings, eudicInfo, eudicCfg, shortcutMap] =
+          await Promise.all([
+            window.api.ai.getConfig(),
+            window.api.app.getDataDir(),
+            window.api.settings.getInteraction(),
+            window.api.eudic.detect().catch(() => null),
+            window.api.eudic.getConfig().catch(() => null),
+            // 快捷键表读不出来（老主进程 / 本地存储坏）也不能让整页卡住
+            window.api.settings.getShortcuts().catch(() => DEFAULT_SHORTCUTS)
+          ])
         setBaseUrl(config.baseUrl)
         setModel(config.model)
         setThinking(config.thinking)
@@ -211,6 +266,7 @@ export default function SettingsDialog({
         initialAiRef.current = config
         setDataDir(dir)
         setInteraction(interactionSettings)
+        setShortcuts(sanitizeShortcuts(shortcutMap))
         setEudic(eudicInfo)
         setEudicConfig(eudicCfg)
         // 朗读配置单独读：主进程没热更新时这里会失败，不能让整个设置页卡在"读取中"
@@ -278,6 +334,78 @@ export default function SettingsDialog({
     }
   }
 
+  // ---- 快捷键录入 ----
+
+  /** 录入回调是稳定引用（键盘监听只在录入期间挂着），所以最新值走 ref 读 */
+  const shortcutsRef = useRef(shortcuts)
+  shortcutsRef.current = shortcuts
+
+  /**
+   * 写一个键位：先本地改（界面立刻有反馈），再落库。
+   * 冲突时 `assignShortcut` 会把对方解绑，这里把"谁的键被拿走了"说清楚。
+   */
+  const applyShortcut = useCallback(
+    async (action: ShortcutAction, binding: KeyBinding | null): Promise<void> => {
+      setRecordingShortcut(null)
+      setShortcutError(null)
+      const result = assignShortcut(shortcutsRef.current, action, binding)
+      setShortcuts(result.map)
+      if (!binding) {
+        setShortcutNotice(`已解绑「${SHORTCUT_LABELS[action]}」。`)
+      } else if (result.cleared.length) {
+        setShortcutNotice(
+          `「${SHORTCUT_LABELS[action]}」改成 ${formatBinding(binding)}；` +
+            result.cleared.map((item) => `「${SHORTCUT_LABELS[item]}」的键已解除`).join('、')
+        )
+      } else {
+        setShortcutNotice(null)
+      }
+      try {
+        setShortcuts(await window.api.settings.saveShortcuts(result.map))
+      } catch (e) {
+        setShortcutError(`保存快捷键失败：${e instanceof Error ? e.message : String(e)}`)
+      }
+    },
+    []
+  )
+
+  /**
+   * 录入态：捕获阶段吃掉键盘。
+   *
+   * 必须在捕获阶段并且 stopPropagation：否则设置弹窗自己的 Esc 会把弹窗关掉、
+   * 空格会滚动右栏——用户按什么键都不该"顺手触发别的动作"。
+   * 只按修饰键（Ctrl / Shift / Alt）时继续等主键；Backspace / Delete 视为解绑。
+   */
+  useEffect(() => {
+    if (!recordingShortcut) return
+    const action = recordingShortcut
+    const onKey = (event: KeyboardEvent): void => {
+      event.preventDefault()
+      event.stopPropagation()
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !event.ctrlKey && !event.altKey) {
+        void applyShortcut(action, null)
+        return
+      }
+      const binding = bindingFromEvent(event)
+      if (!binding) return
+      void applyShortcut(action, binding)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [recordingShortcut, applyShortcut])
+
+  const resetShortcuts = async (): Promise<void> => {
+    setRecordingShortcut(null)
+    setShortcutError(null)
+    setShortcuts(DEFAULT_SHORTCUTS)
+    setShortcutNotice('已恢复默认键位。')
+    try {
+      setShortcuts(await window.api.settings.saveShortcuts(DEFAULT_SHORTCUTS))
+    } catch (e) {
+      setShortcutError(`恢复默认失败：${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
   /** 切全局主题：即改即存，书库 / 设置页 / 阅读器一起换 */
   const changeTheme = async (next: ReaderTheme): Promise<void> => {
     setThemeError(null)
@@ -285,6 +413,28 @@ export default function SettingsDialog({
       await setAppearanceTheme(next)
     } catch {
       setThemeError('没能保存主题切换，已恢复上一个选择。')
+    }
+  }
+
+  // ---- 笔记样式（新建笔记的默认值）----
+
+  /** 默认样式即选即存；失败由 appearance store 回滚，这里只负责提示 */
+  const changeNoteStyle = async (style: HighlightStyle): Promise<void> => {
+    setNoteStyleError(null)
+    try {
+      await setAppearanceNoteStyle(style)
+    } catch {
+      setNoteStyleError('没能保存笔记样式，已恢复上一个选择。')
+    }
+  }
+
+  /** 默认颜色即选即存（六色之一） */
+  const changeNoteColor = async (color: HighlightColor): Promise<void> => {
+    setNoteStyleError(null)
+    try {
+      await setAppearanceNoteColor(color)
+    } catch {
+      setNoteStyleError('没能保存笔记颜色，已恢复上一个选择。')
     }
   }
 
@@ -539,7 +689,9 @@ export default function SettingsDialog({
       return [
         { id: 'settings-sec-theme', label: '主题' },
         { id: 'settings-sec-motion', label: '开书 / 合书动画' },
-        { id: 'settings-sec-selection', label: '划词交互' }
+        { id: 'settings-sec-note-style', label: '笔记样式' },
+        { id: 'settings-sec-selection', label: '划词交互' },
+        { id: 'settings-sec-keys', label: '快捷键' }
       ]
     }
     if (activeTab === 'model') {
@@ -722,6 +874,75 @@ export default function SettingsDialog({
         )}
       </section>
 
+      <section className="settings-section" id="settings-sec-note-style">
+        <h3 className="settings-section__title">
+          <Icon name="highlight" size={13} />
+          笔记样式
+        </h3>
+        <p className="settings-hint">
+          新建高亮 / 笔记时的默认显示样式与颜色，选中后立即保存；
+          已经存在的每一条仍可以在「高亮与笔记」面板里单独改。
+        </p>
+
+        <div className="field" data-setting="noteStyle">
+          <span className="field__label">默认样式</span>
+          <div className="settings-modifiers" role="group" aria-label="笔记默认样式">
+            {HIGHLIGHT_STYLES.map((style) => {
+              const active = appearance.noteStyle === style
+              return (
+                <button
+                  key={style}
+                  type="button"
+                  className={`btn btn--small settings-note-style${active ? ' is-active' : ''}`}
+                  data-note-style={style}
+                  aria-pressed={active}
+                  onClick={() => void changeNoteStyle(style)}
+                >
+                  <span
+                    className={`settings-note-style__sample settings-note-style__sample--${style}`}
+                    aria-hidden="true"
+                  >
+                    笔记
+                  </span>
+                  {NOTE_STYLE_LABEL[style]}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        <div className="field" data-setting="noteColor">
+          <span className="field__label">默认颜色</span>
+          <div className="settings-note-colors" role="group" aria-label="笔记默认颜色">
+            {HIGHLIGHT_COLORS.map((color) => {
+              const active = appearance.noteColor === color
+              return (
+                <button
+                  key={color}
+                  type="button"
+                  className={`settings-note-color settings-note-color--${color}${
+                    active ? ' is-active' : ''
+                  }`}
+                  data-note-color={color}
+                  title={NOTE_COLOR_LABEL[color]}
+                  aria-label={`默认用${NOTE_COLOR_LABEL[color]}色`}
+                  aria-pressed={active}
+                  onClick={() => void changeNoteColor(color)}
+                >
+                  {active && <Icon name="check" size={10} />}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {noteStyleError && (
+          <div className="notice notice--bad" role="alert">
+            {noteStyleError}
+          </div>
+        )}
+      </section>
+
       <section className="settings-section" id="settings-sec-selection">
         <h3 className="settings-section__title">
           <Icon name="sparkles" size={13} />
@@ -801,6 +1022,72 @@ export default function SettingsDialog({
             </span>
           </div>
         )}
+      </section>
+
+      <section className="settings-section" id="settings-sec-keys">
+        <div className="settings-section__head">
+          <h3 className="settings-section__title">
+            <Icon name="bookmark" size={13} />
+            快捷键
+          </h3>
+          <button className="settings-section__action" onClick={() => void resetShortcuts()}>
+            恢复默认
+          </button>
+        </div>
+        <p className="settings-hint">
+          点右边的键位框，再按下你想用的键（可以带 Ctrl / Alt / Shift）；只按修饰键会继续等主键。
+          再点一次同一个框 = 取消录入，按 Backspace 则解绑这一项。
+          <br />
+          录到的键如果和别的动作撞了，对方的键会自动解除并在下面提示。
+          书签默认 <b>M</b>：在有书签的那一页再按一次 = 取消这一页的书签。
+        </p>
+
+        {loading ? (
+          renderLoading('读取中…')
+        ) : (
+          <div className="shortcut-list" data-setting="shortcuts">
+            {SHORTCUT_ACTIONS.map((action) => {
+              const binding = shortcuts[action]
+              const recording = recordingShortcut === action
+              return (
+                <div className="field field--row shortcut-row" data-shortcut={action} key={action}>
+                  <span className="field__label">{SHORTCUT_LABELS[action]}</span>
+                  <button
+                    type="button"
+                    className={`shortcut-key${recording ? ' is-recording' : ''}${
+                      binding ? '' : ' is-empty'
+                    }`}
+                    data-shortcut-key={action}
+                    aria-label={`${SHORTCUT_LABELS[action]}：${
+                      binding ? formatBinding(binding) : '未设置'
+                    }，点一下再按新键`}
+                    onClick={() => {
+                      setShortcutError(null)
+                      setShortcutNotice(null)
+                      setRecordingShortcut(recording ? null : action)
+                    }}
+                  >
+                    {recording ? '按下新键…' : binding ? formatBinding(binding) : '未设置'}
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {shortcutNotice && (
+          <div className="notice notice--info" role="status">
+            {shortcutNotice}
+          </div>
+        )}
+        {shortcutError && (
+          <div className="notice notice--bad" role="alert">
+            {shortcutError}
+          </div>
+        )}
+        <p className="settings-hint">
+          键位只在阅读页生效：在输入框里打字、设置弹窗打开时都不会触发。
+        </p>
       </section>
     </>
   )

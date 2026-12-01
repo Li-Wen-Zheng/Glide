@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { Highlight, HighlightColor, HighlightExportFormat, HighlightPatch } from '@core/types'
+import type {
+  Highlight,
+  HighlightColor,
+  HighlightExportFormat,
+  HighlightPatch,
+  HighlightStyle
+} from '@core/types'
+import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES } from '@core/types'
 import { Icon } from './Icon'
 import '../styles/notes.css'
 
@@ -16,11 +23,22 @@ interface NotesPanelProps {
   onJump: (item: Highlight) => void
 }
 
+/** 六色色点：和划词菜单、设置里的「笔记默认颜色」用同一套文案 */
 const COLOR_LABEL: Record<HighlightColor, string> = {
   amber: '琥珀',
   green: '绿',
   blue: '蓝',
-  pink: '粉'
+  pink: '粉',
+  purple: '紫',
+  gray: '灰'
+}
+
+/** 四档显示样式：纯高亮没有样式可选，只有笔记才显示这一行 */
+const STYLE_LABEL: Record<HighlightStyle, string> = {
+  underline: '下划线',
+  background: '背景色',
+  wavy: '波浪线',
+  dashed: '虚线下划线'
 }
 
 const UNDO_WINDOW_MS = 5000
@@ -50,6 +68,8 @@ export default function NotesPanel(props: NotesPanelProps): React.JSX.Element {
   const [pendingDelete, setPendingDelete] = useState<Highlight | null>(null)
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)
   const [exporting, setExporting] = useState<HighlightExportFormat | null>(null)
+  /** 正在保存样式/颜色的那一条：这条的控件先禁用，避免连点把响应顺序打乱 */
+  const [updatingId, setUpdatingId] = useState<string | null>(null)
   const deleteTimerRef = useRef<number | null>(null)
   const listRef = useRef<HTMLUListElement | null>(null)
   const onDeleteRef = useRef(onDelete)
@@ -122,6 +142,23 @@ export default function NotesPanel(props: NotesPanelProps): React.JSX.Element {
       setNotice({ ok: false, text: `保存失败：${error instanceof Error ? error.message : String(error)}` })
     } finally {
       setSaving(false)
+    }
+  }
+
+  /**
+   * 逐条改样式 / 颜色：直接走 Reader 的 onUpdate（乐观替换列表 + 重画书页）。
+   * 同一条保存中先禁用，避免连点造成"后发先到"；失败只在提示条里说明，列表保持原样。
+   */
+  const changeItem = async (item: Highlight, patch: HighlightPatch): Promise<void> => {
+    if (updatingId === item.id) return
+    setUpdatingId(item.id)
+    setNotice(null)
+    try {
+      await onUpdate(item.id, patch)
+    } catch (error) {
+      setNotice({ ok: false, text: `保存失败：${error instanceof Error ? error.message : String(error)}` })
+    } finally {
+      setUpdatingId(null)
     }
   }
 
@@ -230,6 +267,51 @@ export default function NotesPanel(props: NotesPanelProps): React.JSX.Element {
                     {!editing && item.note.trim() && <span className="notes__note">{item.note}</span>}
                   </button>
 
+                  {/* 逐条覆盖：纯高亮只给颜色；笔记再多一行样式 chip。
+                      放在 quote 下方、编辑/删除之上，不挤占原有动作行 */}
+                  <div className="notes__style">
+                    {item.kind === 'note' && (
+                      <div className="notes__styles" role="group" aria-label="笔记样式">
+                        {HIGHLIGHT_STYLES.map((style) => {
+                          const active = (item.style ?? 'underline') === style
+                          return (
+                            <button
+                              key={style}
+                              type="button"
+                              className={`notes__style-chip${active ? ' is-active' : ''}`}
+                              aria-pressed={active}
+                              disabled={updatingId === item.id}
+                              onClick={() => void changeItem(item, { style })}
+                            >
+                              {STYLE_LABEL[style]}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    )}
+                    <div
+                      className="notes__swatches"
+                      role="group"
+                      aria-label={item.kind === 'note' ? '笔记颜色' : '高亮颜色'}
+                    >
+                      {HIGHLIGHT_COLORS.map((color) => {
+                        const active = item.color === color
+                        return (
+                          <button
+                            key={color}
+                            type="button"
+                            className={`notes__swatch notes__swatch--${color}${active ? ' is-on' : ''}`}
+                            title={COLOR_LABEL[color]}
+                            aria-label={`换成${COLOR_LABEL[color]}色`}
+                            aria-pressed={active}
+                            disabled={updatingId === item.id}
+                            onClick={() => void changeItem(item, { color })}
+                          />
+                        )
+                      })}
+                    </div>
+                  </div>
+
                   {editing ? (
                     <div className="notes__edit">
                       <textarea
@@ -283,11 +365,8 @@ export default function NotesPanel(props: NotesPanelProps): React.JSX.Element {
         <span className="notes__footer-hint">
           {highlights.length ? `共 ${highlights.length} 条，${noteCount} 条有笔记` : '还没有内容'}
         </span>
-        <span className="notes__colors" aria-label="颜色">
-          {(Object.keys(COLOR_LABEL) as HighlightColor[]).map((color) => (
-            <span key={color} className={`notes__dot notes__dot--${color}`} title={COLOR_LABEL[color]} />
-          ))}
-        </span>
+        {/* 颜色图例不再放在页脚：每条上面已经有 6 色色点，图例只会重复一遍 */}
+        <span className="notes__footer-tip">点色点 / 样式可直接改</span>
       </footer>
 
       {pendingDelete && (

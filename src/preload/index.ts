@@ -35,7 +35,9 @@ const api: AppApi = {
     getAppearance: () => ipcRenderer.invoke('settings:get-appearance'),
     saveAppearance: (settings) => ipcRenderer.invoke('settings:save-appearance', settings),
     getPageMap: (bookId) => ipcRenderer.invoke('settings:get-page-map', bookId),
-    savePageMap: (bookId, map) => ipcRenderer.invoke('settings:save-page-map', bookId, map)
+    savePageMap: (bookId, map) => ipcRenderer.invoke('settings:save-page-map', bookId, map),
+    getShortcuts: () => ipcRenderer.invoke('settings:get-shortcuts'),
+    saveShortcuts: (map) => ipcRenderer.invoke('settings:save-shortcuts', map)
   },
   eudic: {
     // force 用于设置页「重新检测」：绕过主进程缓存
@@ -89,6 +91,12 @@ const api: AppApi = {
     remove: (id) => ipcRenderer.invoke('highlights:remove', id),
     exportFile: (bookId, bookTitle, format, targetPath) =>
       ipcRenderer.invoke('highlights:export', bookId, bookTitle, format, targetPath)
+  },
+  bookmarks: {
+    list: (bookId) => ipcRenderer.invoke('bookmarks:list', bookId),
+    create: (input) => ipcRenderer.invoke('bookmarks:create', input),
+    update: (id, patch) => ipcRenderer.invoke('bookmarks:update', id, patch),
+    remove: (id) => ipcRenderer.invoke('bookmarks:remove', id)
   }
 }
 

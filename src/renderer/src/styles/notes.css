@@ -150,6 +150,104 @@
   gap: 2px;
 }
 
+/* ---------------- 逐条样式 / 颜色 ----------------
+   纯高亮只显示一行色点；笔记再多一行样式 chip（左样式、右颜色）。
+   都是小按钮而不是文字链，保证每条都能一眼看出"这条现在是什么样子"。 */
+.notes__style {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.notes__styles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.notes__style-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--reader-soft);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.notes__style-chip:hover:not(:disabled) {
+  border-color: var(--reader-accent);
+  color: var(--reader-panel-ink);
+}
+
+.notes__style-chip.is-active {
+  background: var(--reader-accent-soft);
+  border-color: transparent;
+  color: var(--reader-accent);
+  font-weight: 600;
+}
+
+.notes__style-chip:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.notes__style-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notes__swatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.notes__swatch {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  opacity: 0.5;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.notes__swatch:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* 当前色：和书签色点同一套"外圈留白 + 强调环"的选中态 */
+.notes__swatch.is-on {
+  opacity: 1;
+  box-shadow:
+    0 0 0 2px var(--reader-panel-bg),
+    0 0 0 3px var(--reader-soft);
+}
+
+.notes__swatch:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.notes__swatch:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .notes__delete {
   color: #b4544a !important;
 }
@@ -194,9 +292,13 @@
   color: var(--reader-soft);
 }
 
-.notes__colors {
-  display: flex;
-  gap: 5px;
+/* 页脚只留一句操作提示：颜色说明已经由每条上的色点承担，不再重复图例 */
+.notes__footer-tip {
+  flex: 0 1 auto;
+  font-size: 10px;
+  color: var(--reader-soft);
+  opacity: 0.8;
+  text-align: right;
 }
 
 .notes__dot {
@@ -207,20 +309,36 @@
   flex: 0 0 auto;
 }
 
-.notes__dot--amber {
+/* 六色是预生成配色的固定档（书页里的 ::highlight 也只认这六档）；
+   列表圆点和可点色点共用同一组色值，紫 / 灰是在原有四色上补的两档 */
+.notes__dot--amber,
+.notes__swatch--amber {
   background: #e8b34a;
 }
 
-.notes__dot--green {
+.notes__dot--green,
+.notes__swatch--green {
   background: #7a9e74;
 }
 
-.notes__dot--blue {
+.notes__dot--blue,
+.notes__swatch--blue {
   background: #6086b0;
 }
 
-.notes__dot--pink {
+.notes__dot--pink,
+.notes__swatch--pink {
   background: #be748e;
+}
+
+.notes__dot--purple,
+.notes__swatch--purple {
+  background: #8a6bb5;
+}
+
+.notes__dot--gray,
+.notes__swatch--gray {
+  background: #8a8378;
 }
 
 .notes__item .notes__dot {
@@ -240,8 +358,25 @@
   font-size: 11.5px;
 }
 
+/* ---------------- 夜间 ----------------
+   面板挂在 .reader 里，纸色 / 线色 / 强调色都由 --reader-* token 跟着
+   .reader[data-theme] 切，这里只需要补两处写死的圆形色点描边：
+   深色底上给色点加一圈极淡的亮边，灰 / 紫两档才不会糊进背景。 */
+.reader[data-theme='dark'] .notes__swatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.reader[data-theme='dark'] .notes__swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--reader-panel-bg),
+    0 0 0 3px var(--reader-soft),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .notes__item {
+  .notes__item,
+  .notes__style-chip,
+  .notes__swatch {
     transition: none;
   }
 }

@@ -14,7 +14,13 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { AppearanceSettings, BookMotion, ReaderTheme } from '@core/types'
+import type {
+  AppearanceSettings,
+  BookMotion,
+  HighlightColor,
+  HighlightStyle,
+  ReaderTheme
+} from '@core/types'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@core/types'
 
 /** index.html 首屏脚本读的就是这个 key，两处必须逐字一致 */
@@ -96,7 +102,8 @@ export function hydrateAppearance(): Promise<void> {
 /**
  * 选中即保存（乐观更新）。先改本地状态让界面立刻有反馈，失败再回滚。
  *
- * 两个字段共用一条串行保存链：保存序号递增，旧响应（序号落后）直接丢掉，
+ * 所有字段（开合样式 / 主题 / 笔记默认样式 / 笔记默认颜色）共用一条串行保存链：
+ * 保存序号递增，旧响应（序号落后）直接丢掉，
  * 这样连续点主题时最后停在用户最后选的那一档，而不是被先发后到的响应改回去。
  */
 async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void> {
@@ -104,7 +111,16 @@ async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void
 
   const previous = state
   const next = { ...state, ...patch }
-  if (next.motion === state.motion && next.theme === state.theme) return
+  // 四个字段都要比：只比 motion/theme 的话，改笔记样式/颜色会被这里当成"没变"直接吞掉，
+  // 既不 emit 界面也不保存（点色点没有任何反应）
+  if (
+    next.motion === state.motion &&
+    next.theme === state.theme &&
+    next.noteStyle === state.noteStyle &&
+    next.noteColor === state.noteColor
+  ) {
+    return
+  }
 
   state = next
   // 主题是纯前端表现：先切根节点，保存是否成功不影响这一帧的观感
@@ -146,6 +162,19 @@ export async function setAppearanceMotion(motion: BookMotion): Promise<void> {
 /** 切全局主题：书库 / 设置 / 阅读器一起换，并写 boot key 供下次启动首屏用 */
 export async function setAppearanceTheme(theme: ReaderTheme): Promise<void> {
   await patchAppearance({ theme })
+}
+
+/**
+ * 新建笔记的默认显示样式（下划线 / 背景色 / 波浪线 / 虚线下划线）。
+ * 只是"下一条的默认值"：已经存在的每条笔记仍可在笔记面板里单独覆盖。
+ */
+export async function setAppearanceNoteStyle(style: HighlightStyle): Promise<void> {
+  await patchAppearance({ noteStyle: style })
+}
+
+/** 新建笔记的默认颜色（琥珀 / 绿 / 蓝 / 粉 / 紫 / 灰六档之一） */
+export async function setAppearanceNoteColor(color: HighlightColor): Promise<void> {
+  await patchAppearance({ noteColor: color })
 }
 
 /** 设置页订阅用；App 这种只读一次的场景直接取 snapshot */

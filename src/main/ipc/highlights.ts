@@ -3,6 +3,7 @@ import type { SaveDialogOptions } from 'electron'
 import { writeFileSync } from 'node:fs'
 import { statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
+import { HIGHLIGHT_STYLES, isHighlightColor } from '@core/types'
 import type {
   Highlight,
   HighlightColor,
@@ -10,14 +11,16 @@ import type {
   HighlightExportResult,
   HighlightInput,
   HighlightKind,
-  HighlightPatch
+  HighlightPatch,
+  HighlightStyle
 } from '@core/types'
 import * as booksRepo from '../db/repositories/books'
 import * as highlightsRepo from '../db/repositories/highlights'
 import log from '../logger'
 
 const KINDS: HighlightKind[] = ['highlight', 'note']
-const COLORS: HighlightColor[] = ['amber', 'green', 'blue', 'pink']
+/** 颜色 / 样式的清单以 core/types 为唯一真源（六色、四样式） */
+const STYLES: readonly HighlightStyle[] = HIGHLIGHT_STYLES
 const FORMATS: HighlightExportFormat[] = ['json', 'csv', 'markdown']
 const EXT: Record<HighlightExportFormat, string> = { json: 'json', csv: 'csv', markdown: 'md' }
 
@@ -48,7 +51,12 @@ function cleanKind(value: unknown): HighlightKind {
 }
 
 function cleanColor(value: unknown): HighlightColor {
-  return COLORS.includes(value as HighlightColor) ? (value as HighlightColor) : 'amber'
+  return isHighlightColor(value) ? value : 'amber'
+}
+
+/** 笔记样式：非法值（老客户端不传 / 脏数据）统一回落到默认下划线 */
+function cleanStyle(value: unknown): HighlightStyle {
+  return STYLES.includes(value as HighlightStyle) ? (value as HighlightStyle) : 'underline'
 }
 
 function cleanInput(input: unknown): HighlightInput {
@@ -57,7 +65,7 @@ function cleanInput(input: unknown): HighlightInput {
   if (!bookId || !booksRepo.getBook(bookId)) throw new Error('这本书不在书库里')
   const quote = cleanText(raw.quote, 4000)
   if (!quote.trim()) throw new Error('高亮内容为空')
-  return {
+  const clean: HighlightInput = {
     bookId,
     kind: cleanKind(raw.kind),
     color: cleanColor(raw.color),
@@ -66,10 +74,15 @@ function cleanInput(input: unknown): HighlightInput {
     quote,
     prefix: cleanText(raw.prefix, 500),
     suffix: cleanText(raw.suffix, 500),
-    note: cleanText(raw.note, 20000),
     chapterIndex: cleanIndex(raw.chapterIndex),
     chapterLabel: cleanText(raw.chapterLabel, 200)
   }
+  // note / style 只在调用方明确传了才带下去：
+  // 仓层的"纯高亮升级成笔记"分支要靠 undefined 区分"没传"和"传了空串"，
+  // 否则会把已有备注/样式误清掉（`input.note ?? existing.note` 对空串无效）。
+  if (raw.note !== undefined) clean.note = cleanText(raw.note, 20000)
+  if (raw.style !== undefined) clean.style = cleanStyle(raw.style)
+  return clean
 }
 
 function cleanPatch(input: unknown): HighlightPatch {
@@ -77,6 +90,7 @@ function cleanPatch(input: unknown): HighlightPatch {
   const patch: HighlightPatch = {}
   if (raw.kind !== undefined) patch.kind = cleanKind(raw.kind)
   if (raw.color !== undefined) patch.color = cleanColor(raw.color)
+  if (raw.style !== undefined) patch.style = cleanStyle(raw.style)
   if (raw.note !== undefined) patch.note = cleanText(raw.note, 20000)
   if (raw.cfiStart !== undefined) patch.cfiStart = cleanCfi(raw.cfiStart)
   if (raw.cfiEnd !== undefined) patch.cfiEnd = cleanCfi(raw.cfiEnd)

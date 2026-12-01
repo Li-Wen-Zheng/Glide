@@ -21,6 +21,8 @@ import {
   isReaderTheme,
   normalizeAppearance
 } from '@core/types'
+import { DEFAULT_SHORTCUTS, sanitizeShortcuts } from '@core/shortcuts'
+import type { ShortcutMap } from '@core/shortcuts'
 import * as booksRepo from '../db/repositories/books'
 import * as progressRepo from '../db/repositories/progress'
 import * as settingsRepo from '../db/repositories/settings'
@@ -28,6 +30,7 @@ import * as bookStylesRepo from '../db/repositories/bookStyles'
 import { coverMimeForPath, importBook, saveCover } from '../services/import'
 import { registerAiIpc } from './ai'
 import { registerBackupIpc } from './backup'
+import { registerBookmarksIpc } from './bookmarks'
 import { registerEudicIpc } from './eudic'
 import { registerHighlightsIpc } from './highlights'
 import { registerReaderIpc } from './reader'
@@ -38,6 +41,7 @@ import log from '../logger'
 const READER_STYLE_KEY = 'reader_style'
 const INTERACTION_KEY = 'interaction'
 const APPEARANCE_KEY = 'appearance'
+const SHORTCUTS_KEY = 'shortcuts'
 /** 全书页数缓存的 key 前缀；一本书只留一份，换排版/窗口尺寸会被覆盖 */
 const PAGE_MAP_PREFIX = 'page_map:'
 
@@ -136,6 +140,17 @@ function readAppearance(): AppearanceSettings {
     settingsRepo.writeSetting(APPEARANCE_KEY, JSON.stringify(clean))
   }
   return clean
+}
+
+/** 阅读器快捷键：坏 JSON / 缺字段都回落到默认，永远返回一张完整的表 */
+function readShortcuts(): ShortcutMap {
+  const raw = settingsRepo.readSetting(SHORTCUTS_KEY)
+  if (!raw) return DEFAULT_SHORTCUTS
+  try {
+    return sanitizeShortcuts(JSON.parse(raw))
+  } catch {
+    return DEFAULT_SHORTCUTS
+  }
 }
 
 export function registerIpc(): void {
@@ -274,6 +289,15 @@ export function registerIpc(): void {
     settingsRepo.writeSetting(PAGE_MAP_PREFIX + bookId, JSON.stringify({ ...map, savedAt: Date.now() }))
   })
 
+  ipcMain.handle('settings:get-shortcuts', () => readShortcuts())
+
+  ipcMain.handle('settings:save-shortcuts', (_e, input: unknown) => {
+    // 冲突（两个动作抢同一个键）由渲染层的录入界面负责解除；这里只负责挡住坏数据
+    const clean = sanitizeShortcuts(input)
+    settingsRepo.writeSetting(SHORTCUTS_KEY, JSON.stringify(clean))
+    return clean
+  })
+
   // 渲染进程的未捕获错误：只写盘，不回执（排障用，不能反过来拖慢界面）
   ipcMain.on('app:log-error', (_event, message: unknown) => {
     if (typeof message === 'string' && message.trim()) log.error('[renderer]', message.slice(0, 2000))
@@ -281,6 +305,7 @@ export function registerIpc(): void {
 
   registerAiIpc()
   registerBackupIpc()
+  registerBookmarksIpc()
   registerEudicIpc()
   registerHighlightsIpc()
   registerReaderIpc()
