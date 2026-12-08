@@ -19,7 +19,15 @@ import type {
 } from '@core/types'
 import { clamp } from '@core/utils'
 import { resolveDocumentLang } from '@core/epub/style'
-import { classifySelectionKind } from '@core/text/cardKind'
+import { cleanAiTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
+import {
+  createPanelHistory,
+  getPanelHistoryNavInfo,
+  pushPanelHistory,
+  stepPanelHistory,
+  type PanelHistoryState
+} from '@core/panel-history'
+import { classifyMainCardKind, classifySelectionKind } from '@core/text/cardKind'
 import { ensureParentLatinFont } from '../lib/reader-fonts'
 import { getAppearanceSnapshot, useAppearance } from '../lib/appearance'
 import { createFoliateView, guardRendererAgainstEarlyRender, textOf, tocLabel } from '../lib/foliate'
@@ -27,9 +35,11 @@ import { isInteractiveInputFocused } from '../lib/dom-utils'
 import type { FoliateRenderer, FoliateViewElement, RelocateDetail, TocItem } from '../lib/foliate'
 import {
   clearEncounterHint as clearEncounterHintInDocument,
-  lemmasFromRange,
+  extractEncounterPage,
+  findEncounterMatchAtPoint,
   normalizeEncounterWord,
-  paintEncounterHint as paintEncounterHintInDocument
+  paintEncounterMatches as paintEncounterMatchesInDocument,
+  type EncounterPaintedMatch
 } from '../lib/encounter'
 import { excerptAtCfi, marksOnPage } from '../lib/bookmarks'
 import {
@@ -155,6 +165,7 @@ import SearchPanel from '../components/SearchPanel'
 import NotesPanel from '../components/NotesPanel'
 import TocTree from '../components/TocTree'
 import type { AiWordHit } from '../components/AiPanel'
+import type { AiReviewTermRequest } from '../components/AiMarkdownView'
 import SelectionMenu from '../components/SelectionMenu'
 import DictPanel from '../components/DictPanel'
 import HoverGloss from '../components/HoverGloss'
@@ -283,6 +294,17 @@ export default function Reader({
   const [dictTarget, setDictTarget] = useState<DictTarget | null>(null)
   const dictTargetRef = useRef<DictTarget | null>(null)
   dictTargetRef.current = dictTarget
+  /** 侧边固定 / 伴读独立窗的统一查询历史（查词 + AI 精读 + 句子翻译） */
+  type PanelHistoryEntry =
+    | { kind: 'dict'; target: DictTarget }
+    | { kind: 'ai'; target: AiTarget }
+  const [panelHistory, setPanelHistory] = useState<PanelHistoryState<PanelHistoryEntry>>(() =>
+    createPanelHistory<PanelHistoryEntry>()
+  )
+  const panelHistoryRef = useRef(panelHistory)
+  panelHistoryRef.current = panelHistory
+  const recordAiHistoryRef = useRef<(target: AiTarget) => void>(() => {})
+  const navigatePanelHistoryRef = useRef<(delta: -1 | 1) => boolean>(() => false)
   /** 独立伴读窗口：查词、AI 精读与普通机翻共用一个外部独立小窗 */
   const companionSupported = Boolean(window.api.companion?.isSupported?.())
   const [companionDetached, setCompanionDetached] = useState(false)
@@ -362,6 +384,8 @@ export default function Reader({
   const lastRelocateSigRef = useRef('')
   /** 开关打开且窗口够宽：两个条件同时满足才允许停靠 */
   const pinEnabled = appearance.pinPanels && pinWideEnough
+  const pinEnabledRef = useRef(pinEnabled)
+  pinEnabledRef.current = pinEnabled
   /** 「本书出现」跳转前的阅读位置：非 null 表示可以「回到原处」 */
   const bookJumpRef = useRef<{ cfi: string | null; fraction: number } | null>(null)
   /** 已经停在某个出现位置上：面板里给「回到原处」，Esc 也先回原位 */
@@ -384,8 +408,12 @@ export default function Reader({
   const encounterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 当前页命中的在学词形（小写）：正文虚线下划线与「点词直接查词」共用这一份 */
   const encounterWordsRef = useRef<Set<string>>(new Set())
+  /** 当前页已画出虚线的完整命中列表（含单词与多词词组 Range，供点击与悬停命中测试） */
+  const encounterMatchesRef = useRef<EncounterPaintedMatch[]>([])
   /** 当前页「再遇见」结果缓存：同页重排（改字号/主题）只补画，不重复请求 */
   const encounterLemmasRef = useRef<{ cfi: string; lemmas: string[] } | null>(null)
+  /** 「再遇见」异步请求序号：防止旧请求晚回覆盖新收词后的下划线 */
+  const encounterReqSeqRef = useRef(0)
   /** 新收一个词后立刻作废当前页缓存、重扫一次：刚加入的词要马上在正文里认出来 */
   const refreshEncounterRef = useRef<() => void>(() => {})
   /** Alt 悬停微型释义（可优化项 1）：气泡目标、计时器与当前词 key */
@@ -863,6 +891,20 @@ export default function Reader({
       return
     }
 
+    // 侧边固定分栏或独立伴读窗开启时，支持 Alt+← / Alt+→ 前后回看查词/AI 历史（含书页 iframe 焦点）
+    if (
+      keyEvent.altKey &&
+      !keyEvent.ctrlKey &&
+      !keyEvent.metaKey &&
+      !keyEvent.shiftKey &&
+      (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowRight')
+    ) {
+      if (navigatePanelHistoryRef.current(keyEvent.key === 'ArrowLeft' ? -1 : 1)) {
+        event.preventDefault()
+        return
+      }
+    }
+
     // 查词 / 划词菜单 / AI 面板 / 朗读条激活时，同步响应全局「单词 / 整句发音」键（哪怕焦点刚停在面板按钮上）
     const binding = bindingFromEvent(keyEvent)
     if (binding) {
@@ -1169,12 +1211,27 @@ export default function Reader({
 
   /* ---------------- Alt 悬停微型释义（可优化项 1） ---------------- */
 
-  /** 指针下这一处可查的英文词：词、稳定 key、以及词在窗口坐标里的矩形 */
+  /** 指针下这一处可查的英文词或已划线多词词组：词条、稳定 key、以及在窗口坐标里的矩形 */
   const glossSpotAt = useCallback(
     (doc: Document, block: HTMLElement | null, x: number, y: number) => {
       if (!block) return null
       const raw = block.textContent ?? ''
       if (!raw.trim()) return null
+      const phraseHit = findEncounterMatchAtPoint(encounterMatchesRef.current, doc, x, y, {
+        multiWordOnly: true,
+        within: block
+      })
+      if (phraseHit) {
+        const phraseText =
+          normalizeWhitespace(phraseHit.match.range.toString()) || phraseHit.match.lemma
+        if (phraseText && !hasCjk(phraseText)) {
+          const rect = glossWindowRect(doc, phraseHit.match.range, phraseHit.rect)
+          if (rect) {
+            const start = offsetOfRangeStart(doc, block, phraseHit.match.range)
+            return { word: phraseText, key: glossBlockKey(block, start, phraseText), rect }
+          }
+        }
+      }
       const point = wordAtPoint(doc, block, x, y, interactionRef.current.wordHitMode)
       if (!point.onText || point.kind !== 'word' || !point.word) return null
       const word = point.word.text.trim()
@@ -1337,22 +1394,25 @@ export default function Reader({
   /** 清掉当前页的「再遇见」虚线下划线（换页 / 关闭开关 / 离开本书） */
   const clearEncounterHint = useCallback((doc?: Document | null): void => {
     encounterWordsRef.current = new Set()
+    encounterMatchesRef.current = []
     clearEncounterHintInDocument(doc ?? pageRangeRef.current?.doc ?? null)
   }, [])
 
-  /** 把命中的在学词画成极浅虚线下划线；返回画上去的条数（0 = 这一页没有命中） */
+  /** 把命中的在学词 / 多词词组画成极浅虚线下划线；返回画上去的条数（0 = 这一页没有命中） */
   const paintEncounterHint = useCallback(
     (doc: Document, range: Range, lemmas: string[], theme: ReaderTheme): number => {
-      const normalized = lemmas
-        .map((lemma) => normalizeEncounterWord(lemma))
-        .filter((lemma) => lemma.length >= 2 && lemma.length <= 32)
-      if (!normalized.length) {
+      const cleaned = lemmas
+        .map((lemma) => String(lemma ?? '').trim().toLowerCase())
+        .filter((lemma) => lemma.length >= 2)
+      if (!cleaned.length) {
         clearEncounterHint(doc)
         return 0
       }
-      const painted = paintEncounterHintInDocument(doc, range, normalized, theme)
-      encounterWordsRef.current = painted > 0 ? new Set(normalized) : new Set()
-      return painted
+      const { count, matches } = paintEncounterMatchesInDocument(doc, range, cleaned, theme)
+      encounterMatchesRef.current = count > 0 ? matches : []
+      encounterWordsRef.current =
+        count > 0 ? new Set(matches.filter((m) => m.wordCount === 1).map((m) => m.norm)) : new Set()
+      return count
     },
     [clearEncounterHint]
   )
@@ -1675,8 +1735,51 @@ export default function Reader({
    * 「本书出现 N 次」都在这里做一次，避免两套逻辑各自漏一步（R3-F3）。
    * keepInk：保留被查词的选区底色，面板贴着词展开时还看得出查的是哪个词。
    */
+  const panelHistoryKey = useCallback((entry: PanelHistoryEntry): string => {
+    if (entry.kind === 'dict') {
+      return `dict\u0000${entry.target.word.trim().toLowerCase()}\u0000${entry.target.cfi ?? ''}\u0000${(entry.target.sentence ?? '').trim()}`
+    }
+    return `ai\u0000${entry.target.mode}\u0000${(entry.target.word ?? '').trim().toLowerCase()}\u0000${entry.target.cfi ?? ''}\u0000${entry.target.text.trim()}`
+  }, [])
+
+  const panelHistoryLabel = useCallback((entry: PanelHistoryEntry): string => {
+    if (entry.kind === 'dict') return entry.target.word.trim()
+    if (entry.target.mode === 'word' && entry.target.word?.trim()) {
+      return `AI 词义：${entry.target.word.trim()}`
+    }
+    const snippet = normalizeWhitespace(entry.target.text).slice(0, 26)
+    const ellipsis = normalizeWhitespace(entry.target.text).length > 26 ? '…' : ''
+    return entry.target.mode === 'translate'
+      ? `句子翻译：${snippet}${ellipsis}`
+      : `AI 精读：${snippet}${ellipsis}`
+  }, [])
+
+  const pushHistoryEntry = useCallback(
+    (entry: PanelHistoryEntry): void => {
+      const next = pushPanelHistory(panelHistoryRef.current, entry, panelHistoryKey)
+      panelHistoryRef.current = next
+      setPanelHistory(next)
+    },
+    [panelHistoryKey]
+  )
+
+  const recordAiHistory = useCallback(
+    (target: AiTarget): void => {
+      pushHistoryEntry({ kind: 'ai', target })
+    },
+    [pushHistoryEntry]
+  )
+  recordAiHistoryRef.current = recordAiHistory
+
+  // 换书时重置当前书的侧边查询历史
+  useEffect(() => {
+    const fresh = createPanelHistory<PanelHistoryEntry>()
+    panelHistoryRef.current = fresh
+    setPanelHistory(fresh)
+  }, [bookId])
+
   const openDictPanel = useCallback(
-    (target: DictTarget): void => {
+    (target: DictTarget, options?: { skipHistory?: boolean }): void => {
       const view = viewRef.current
       if (view) setOccurrences(getBookOccurrences(view, bookId))
       closeMenu({ keepInk: !target.fromHover })
@@ -1700,8 +1803,63 @@ export default function Reader({
       }
       setCompanionKind('dict')
       setDictTarget(target)
+      if (!options?.skipHistory && target.word.trim()) {
+        pushHistoryEntry({ kind: 'dict', target: { ...target, fromHistory: false } })
+      }
     },
-    [bookId, closeMenu]
+    [bookId, closeMenu, pushHistoryEntry]
+  )
+
+  const navigatePanelHistory = useCallback(
+    (delta: -1 | 1): void => {
+      const stepped = stepPanelHistory(panelHistoryRef.current, delta)
+      if (!stepped) return
+      panelHistoryRef.current = stepped.state
+      setPanelHistory(stepped.state)
+      const { entry } = stepped
+      if (entry.kind === 'dict') {
+        const restored: DictTarget = { ...entry.target, fromHistory: true }
+        const view = viewRef.current
+        if (view) setOccurrences(getBookOccurrences(view, bookId))
+        setShowToc(false)
+        setShowSearch(false)
+        setShowSettings(false)
+        setAiTarget(null)
+        if (!companionDetachedRef.current && pinnedPanelRef.current === 'ai') {
+          setPinnedPanel(pinEnabledRef.current ? 'dict' : null)
+        }
+        setCompanionKind('dict')
+        setDictTarget(restored)
+      } else {
+        setShowToc(false)
+        setShowSearch(false)
+        setShowSettings(false)
+        setDictTarget(null)
+        if (
+          !companionDetachedRef.current &&
+          (pinnedPanelRef.current === 'dict' || dictPinnedRef.current)
+        ) {
+          setPinnedPanel(pinEnabledRef.current ? 'ai' : null)
+        }
+        setCompanionKind('ai')
+        setAiTarget(entry.target)
+      }
+    },
+    [bookId]
+  )
+
+  const panelHistoryNav = useMemo(
+    () => getPanelHistoryNavInfo(panelHistory, panelHistoryLabel),
+    [panelHistory, panelHistoryLabel]
+  )
+
+  const panelHistoryControls = useMemo(
+    () => ({
+      ...panelHistoryNav,
+      onBack: () => navigatePanelHistory(-1),
+      onForward: () => navigatePanelHistory(1)
+    }),
+    [panelHistoryNav, navigatePanelHistory]
   )
 
   /** 提取指针下可触发「放置查词」的英文单词与语境 */
@@ -1725,6 +1883,36 @@ export default function Reader({
       if (!block) return null
       const raw = block.textContent ?? ''
       if (!raw.trim()) return null
+      const phraseHit = findEncounterMatchAtPoint(encounterMatchesRef.current, doc, x, y, {
+        multiWordOnly: true,
+        within: block
+      })
+      if (phraseHit) {
+        const phraseText =
+          normalizeWhitespace(phraseHit.match.range.toString()) || phraseHit.match.lemma
+        if (phraseText && !hasCjk(phraseText)) {
+          const start = offsetOfRangeStart(doc, block, phraseHit.match.range)
+          const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect()
+          const span = findSentenceAt(raw, start)
+          return {
+            word: phraseText,
+            sentence: normalizeWhitespace(raw.slice(span.start, span.end)) || phraseText,
+            range: phraseHit.match.range,
+            block,
+            before: (block.previousElementSibling?.textContent ?? '')
+              .trim()
+              .replace(/\s+/g, ' ')
+              .slice(-160),
+            after: (block.nextElementSibling?.textContent ?? '')
+              .trim()
+              .replace(/\s+/g, ' ')
+              .slice(0, 160),
+            key: glossBlockKey(block, start, phraseText),
+            x: (frameRect?.left ?? 0) + phraseHit.rect.left + phraseHit.rect.width / 2,
+            y: (frameRect?.top ?? 0) + phraseHit.rect.bottom
+          }
+        }
+      }
       const point = wordAtPoint(doc, block, x, y, interactionRef.current.wordHitMode)
       if (!point.onText || point.kind !== 'word' || !point.word) return null
       const word = point.word.text.trim()
@@ -2074,40 +2262,55 @@ export default function Reader({
       }
     }
 
-    const scheduleEncounter = (cfi: string | null, range: Range | null): void => {
+    const scheduleEncounter = (
+      cfi: string | null,
+      range: Range | null,
+      immediate = false
+    ): void => {
       if (!cfi) return
-      if (cfi === encounterCfiRef.current) {
+      if (!immediate && cfi === encounterCfiRef.current) {
         // 同一页重排（改字号 / 主题 / 重新渲染）：不重复请求，用这一页的缓存词表补画
         const cached = encounterLemmasRef.current
         if (cached && cached.cfi === cfi) applyEncounterHint(cfi, range, cached.lemmas)
         return
       }
-      if (encounterTimerRef.current) clearTimeout(encounterTimerRef.current)
-      encounterTimerRef.current = setTimeout(() => {
+      if (encounterTimerRef.current) {
+        clearTimeout(encounterTimerRef.current)
         encounterTimerRef.current = null
+      }
+      const runScan = (): void => {
         // 去抖窗口里又翻页了：这一页不再算「再遇见」
         if (cfi !== locationRef.current.cfi) return
-        const lemmas = lemmasFromRange(range)
+        const { lemmas, pageText } = extractEncounterPage(range)
         encounterCfiRef.current = cfi
-        if (!lemmas.length) {
+        if (!lemmas.length && !pageText) {
           encounterLemmasRef.current = { cfi, lemmas: [] }
           clearEncounterHint()
           return
         }
+        const seq = ++encounterReqSeqRef.current
         // 浏览器壳 / 复习库未就绪时 IPC 会拒绝：阅读不该被复习系统打断，静默跳过
         void window.api.review
-          .encounter(lemmas)
+          .encounter(lemmas, pageText)
           .then((result) => {
-            if (!result) return
+            if (!result || seq !== encounterReqSeqRef.current) return
             const hitLemmas = Array.isArray(result.lemmas) ? result.lemmas : []
             encounterLemmasRef.current = { cfi, lemmas: hitLemmas }
             applyEncounterHint(cfi, range, hitLemmas)
           })
           .catch(() => {})
+      }
+      if (immediate) {
+        runScan()
+        return
+      }
+      encounterTimerRef.current = setTimeout(() => {
+        encounterTimerRef.current = null
+        runScan()
       }, 600)
     }
 
-    /** 新收词后作废当前页缓存并重扫：刚加入的词要立刻在正文里认出（点词可直接查它） */
+    /** 新收词/词组后立刻作废当前页缓存并重扫：刚加入的词条马上在正文里画出虚线 */
     refreshEncounterRef.current = () => {
       encounterCfiRef.current = null
       encounterLemmasRef.current = null
@@ -2115,7 +2318,7 @@ export default function Reader({
         clearTimeout(encounterTimerRef.current)
         encounterTimerRef.current = null
       }
-      scheduleEncounter(locationRef.current.cfi, pageRangeRef.current?.range ?? null)
+      scheduleEncounter(locationRef.current.cfi, pageRangeRef.current?.range ?? null, true)
     }
 
     dragCommitSyncRef.current = () => {
@@ -2483,15 +2686,17 @@ export default function Reader({
             : preferFree
               ? 'translate'
               : 'passage'
-          setCompanionKind('ai')
-          setAiTarget({
+          const nextAi: AiTarget = {
             text: resolved.text.slice(0, 3000),
             word: wordMode ? (resolved.word ?? undefined) : undefined,
             mode,
             cfi: target.cfi,
             before: target.before,
             after: target.after
-          })
+          }
+          setCompanionKind('ai')
+          setAiTarget(nextAi)
+          recordAiHistoryRef.current(nextAi)
           // 这里只清菜单状态，别换成 closeMenu()：它刚画好墨迹，closeMenu 会把墨迹一起清掉
           setMenu(null)
           if (pinnedPanelRef.current !== 'notes') setShowNotes(false)
@@ -2580,18 +2785,21 @@ export default function Reader({
         const openDictForWord = (
           doc: Document,
           index: number,
-          resolved: ResolvedSelection
+          resolved: ResolvedSelection,
+          anchorRect?: DOMRect | null
         ): void => {
           const word = resolved.word?.trim() || resolved.text.trim()
           if (!word) return
           const target = buildTarget(doc, index, resolved)
           const position = resolveOccurrencePosition(doc, index, resolved.range, resolved.block)
           const frameRect = doc.defaultView?.frameElement?.getBoundingClientRect()
-          let rect: DOMRect | null = null
-          try {
-            rect = resolved.range.getBoundingClientRect()
-          } catch {
-            rect = null
+          let rect: DOMRect | null = anchorRect ?? null
+          if (!rect) {
+            try {
+              rect = resolved.range.getBoundingClientRect()
+            } catch {
+              rect = null
+            }
           }
           const x = (frameRect?.left ?? 0) + (rect ? rect.left + rect.width / 2 : 0)
           const y = (frameRect?.top ?? 0) + (rect ? rect.bottom : 0)
@@ -2898,12 +3106,56 @@ export default function Reader({
              * 若浮层/菜单开着或落在段落内部（哪怕段落右侧空白/行间空隙），只关浮层不翻页。
              */
             const inBlock = Boolean(target?.closest(BLOCK_SELECTOR))
-            if (!inBlock && !isCoarsePointer() && encounterWordsRef.current.size > 0) {
+            if (
+              !inBlock &&
+              !isCoarsePointer() &&
+              (encounterWordsRef.current.size > 0 || encounterMatchesRef.current.length > 0)
+            ) {
               /*
                * 「再遇见」下划线可能画在非段落块里（标题页的 div、封面上的书名等）：
                * 那些位置本来没有划词菜单，但下划线承诺了「点一下看自己存的释义」，
                * 所以这里单独给一条直达查词的路，不要求目标是 p / li。
                */
+              const hitEncounter = findEncounterMatchAtPoint(
+                encounterMatchesRef.current,
+                doc,
+                mouse.clientX,
+                mouse.clientY
+              )
+              if (hitEncounter) {
+                const startNode = hitEncounter.match.range.startContainer
+                const wordRoot =
+                  (target as HTMLElement | null) ??
+                  (startNode.nodeType === 1
+                    ? (startNode as HTMLElement)
+                    : startNode.parentElement)
+                const phraseText =
+                  normalizeWhitespace(hitEncounter.match.range.toString()) ||
+                  hitEncounter.match.lemma
+                if (wordRoot && phraseText) {
+                  const raw = wordRoot.textContent ?? ''
+                  const offset = offsetOfRangeStart(doc, wordRoot, hitEncounter.match.range)
+                  const span = findSentenceAt(raw, offset)
+                  const sentence =
+                    normalizeWhitespace(raw.slice(span.start, span.end)) || phraseText
+                  mouse.preventDefault()
+                  mouse.stopPropagation()
+                  openDictForWord(
+                    doc,
+                    index,
+                    {
+                      unit: 'word',
+                      text: phraseText,
+                      word: phraseText,
+                      sentence,
+                      range: hitEncounter.match.range,
+                      block: wordRoot
+                    },
+                    hitEncounter.rect
+                  )
+                  return
+                }
+              }
               const wordRoot = target as HTMLElement | null
               const raw = wordRoot?.textContent ?? ''
               if (wordRoot && raw.trim()) {
@@ -2955,6 +3207,49 @@ export default function Reader({
                 }
               }
               return
+            }
+            // 「再遇见」在学多词词组：点在词组任一词或词间空格/虚线上，直接打开该词组的查词面板
+            if (
+              !isParagraphMode(mouse) &&
+              !isSentenceMode(mouse) &&
+              !isCoarsePointer() &&
+              encounterMatchesRef.current.length > 0
+            ) {
+              const blockEl = target?.closest(BLOCK_SELECTOR) as HTMLElement | null
+              const phraseHit = findEncounterMatchAtPoint(
+                encounterMatchesRef.current,
+                doc,
+                mouse.clientX,
+                mouse.clientY,
+                { multiWordOnly: true, within: blockEl }
+              )
+              if (phraseHit && blockEl) {
+                const phraseText =
+                  normalizeWhitespace(phraseHit.match.range.toString()) || phraseHit.match.lemma
+                if (phraseText) {
+                  const raw = blockEl.textContent ?? ''
+                  const offset = offsetOfRangeStart(doc, blockEl, phraseHit.match.range)
+                  const span = findSentenceAt(raw, offset)
+                  const sentence =
+                    normalizeWhitespace(raw.slice(span.start, span.end)) || phraseText
+                  mouse.preventDefault()
+                  mouse.stopPropagation()
+                  openDictForWord(
+                    doc,
+                    index,
+                    {
+                      unit: 'word',
+                      text: phraseText,
+                      word: phraseText,
+                      sentence,
+                      range: phraseHit.match.range,
+                      block: blockEl
+                    },
+                    phraseHit.rect
+                  )
+                  return
+                }
+              }
             }
             const resolved = resolveAt(doc, mouse)
             if (!resolved) {
@@ -3176,6 +3471,7 @@ export default function Reader({
       }
       // 换书：Alt 悬停气泡与「再遇见」缓存都属于上一本书
       dismissHoverGloss()
+      encounterReqSeqRef.current += 1
       encounterLemmasRef.current = null
       refreshEncounterRef.current = () => {}
       clearEncounterHint()
@@ -4492,23 +4788,27 @@ export default function Reader({
    * CFI 沿用当前这次解释的位置，问 AI 时仍然能落回书里的那一段。
    */
   const openAiWordMenu = useCallback((hit: AiWordHit) => {
-    // AI 弹窗里的词没有书页 Range：只放声音，不做逐词高亮
+    // AI 弹窗里的词/词组没有书页 Range：只放声音，不做逐词高亮；
+    // sentence 已经由 AiPanel 自动联动匹配到文章原句，保留 CFI 与前后文便于直接加入复习
     ttsSourceRef.current = null
+    const currentAi = aiTargetRef.current
     setMenu({
       x: hit.x,
       y: hit.y,
-      unit: 'word',
+      unit: hit.isPhrase ? 'selection' : 'word',
       text: hit.word,
       word: hit.word,
       sentence: hit.sentence,
-      cfi: aiTarget?.cfi ?? null,
-      before: '',
-      after: '',
+      cfi: currentAi?.cfi ?? null,
+      before: currentAi?.before ?? '',
+      after: currentAi?.after ?? '',
       anchor: null,
       // AI 弹窗里的词没有书页 Range，不可能命中书里的笔记
-      annotation: null
+      annotation: null,
+      hitStart: hit.hitStart,
+      hitEnd: hit.hitEnd
     })
-  }, [aiTarget])
+  }, [])
 
   /**
    * 关闭 AI 精读 / 目录 / 排版三个浮层，并把它们留在书页里的墨迹与悬停高亮一起清掉。
@@ -4968,17 +5268,90 @@ export default function Reader({
   ])
   quickAddRef.current = quickAddFromSelection
 
+  /** AI 解释里的词/固定搭配加入复习：自动联动文章对应原句，遵循静默收词或预览弹窗设置 */
+  const openReviewFromAiTerm = useCallback(
+    (req: AiReviewTermRequest) => {
+      const term = cleanAiTerm(req.term)
+      if (!term) return
+      const context = normalizeWhitespace(req.sentence || '') || term
+      let hitStart = req.hitStart
+      let hitEnd = req.hitEnd
+      if (!(hitEnd > hitStart && hitStart >= 0 && hitEnd <= context.length)) {
+        const resolved = resolveSourceSentenceForTerm(term, context)
+        hitStart = resolved.hitStart
+        hitEnd = resolved.hitEnd
+      }
+      const kind = classifyMainCardKind(term)
+      const currentAi = aiTargetRef.current
+      const currentDict = dictTargetRef.current
+      const input: CardCreateInput = {
+        kind,
+        surface: term,
+        lemma: term.toLowerCase(),
+        gloss: req.gloss.trim() || undefined,
+        context,
+        contextBefore: req.contextBefore || currentAi?.before || currentDict?.before || null,
+        contextAfter: req.contextAfter || currentAi?.after || currentDict?.after || null,
+        hitStart,
+        hitEnd,
+        bookId,
+        cfi: req.cfi ?? currentAi?.cfi ?? currentDict?.cfi ?? null,
+        chapterLabel: chapterLabelRef.current
+      }
+      if (interactionRef.current.instantAdd) {
+        void (async () => {
+          const aiGloss = req.gloss.trim()
+          const resolved = aiGloss
+            ? { gloss: aiGloss, glossSource: 'ai' as const }
+            : await resolveQuickAddGloss(term)
+          await silentAddCard({ ...input, ...resolved })
+        })()
+        return
+      }
+      setReviewDraftInput(input)
+    },
+    [bookId, resolveQuickAddGloss, silentAddCard]
+  )
+
+  /** 从 AI 解释里点击「查词」：保留文章原句语境并记入侧边历史 */
+  const lookupFromAiTerm = useCallback(
+    (word: string, sentence: string) => {
+      const cleaned = cleanAiTerm(word)
+      if (!cleaned) return
+      const currentAi = aiTargetRef.current
+      const currentDict = dictTargetRef.current
+      openDictPanel({
+        word: cleaned,
+        x: Math.round(window.innerWidth / 2),
+        y: Math.round(window.innerHeight / 2),
+        sentence: normalizeWhitespace(sentence) || currentAi?.text || currentDict?.sentence || cleaned,
+        cfi: currentAi?.cfi ?? currentDict?.cfi ?? null,
+        before: currentAi?.before ?? currentDict?.before,
+        after: currentAi?.after ?? currentDict?.after
+      })
+    },
+    [openDictPanel]
+  )
+
   /** 预览窗口确认后：按编辑过的词条重新在原句里定位，再真正写库 */
   const handleReviewDialogSubmit = useCallback(
     async (edited: { surface: string; gloss: string }): Promise<boolean> => {
       const base = reviewDraftInput
       if (!base) return true
-      const hit = base.kind === 'sentence' ? null : locateInContext(base.context, edited.surface)
+      let hit = base.kind === 'sentence' ? null : locateInContext(base.context, edited.surface)
+      if (!hit && base.kind !== 'sentence') {
+        const fuzzy = resolveSourceSentenceForTerm(edited.surface, base.context)
+        if (fuzzy.matched && fuzzy.hitEnd > fuzzy.hitStart) {
+          hit = { start: fuzzy.hitStart, end: fuzzy.hitEnd }
+        }
+      }
+      const nextKind = base.kind === 'sentence' ? 'sentence' : classifyMainCardKind(edited.surface)
       const finalInput: CardCreateInput = {
         ...base,
+        kind: nextKind,
         surface: edited.surface,
-        lemma: base.kind === 'sentence' ? null : edited.surface.toLowerCase(),
-        gloss: base.kind === 'sentence' ? undefined : edited.gloss,
+        lemma: nextKind === 'sentence' ? null : edited.surface.toLowerCase(),
+        gloss: nextKind === 'sentence' ? undefined : edited.gloss,
         hitStart: hit?.start ?? base.hitStart ?? 0,
         hitEnd: hit?.end ?? base.hitEnd ?? 0
       }
@@ -5004,17 +5377,19 @@ export default function Reader({
     }
     setShowSettings(false)
     if (pinnedPanelRef.current !== 'notes') setShowNotes(false)
-    setCompanionKind('ai')
-    setAiTarget({
+    const nextAi: AiTarget = {
       text: isWord ? menu.sentence : menu.text,
       word: isWord ? (menu.word ?? undefined) : undefined,
       mode: isWord ? 'word' : 'passage',
       cfi: menu.cfi,
       before: menu.before,
       after: menu.after
-    })
+    }
+    setCompanionKind('ai')
+    setAiTarget(nextAi)
+    recordAiHistory(nextAi)
     closeMenu()
-  }, [menu, closeMenu])
+  }, [menu, closeMenu, recordAiHistory])
 
   const translateFromMenu = useCallback(() => {
     if (!menu) return
@@ -5028,16 +5403,18 @@ export default function Reader({
     }
     setShowSettings(false)
     if (pinnedPanelRef.current !== 'notes') setShowNotes(false)
-    setCompanionKind('ai')
-    setAiTarget({
+    const nextAi: AiTarget = {
       text: menu.text,
       mode: 'translate',
       cfi: menu.cfi,
       before: menu.before,
       after: menu.after
-    })
+    }
+    setCompanionKind('ai')
+    setAiTarget(nextAi)
+    recordAiHistory(nextAi)
     closeMenu()
-  }, [menu, closeMenu])
+  }, [menu, closeMenu, recordAiHistory])
 
   const copyFromMenu = useCallback(async () => {
     if (!menu) return
@@ -5476,11 +5853,21 @@ export default function Reader({
         position: target.position ?? null,
         occurrences: occSnap,
         jumped: Boolean(jumpedOccurrence),
-        suppressAutoPlay: Boolean(target.fromHover),
-        canAddToReview: reviewReady
+        suppressAutoPlay: Boolean(target.fromHover || target.fromHistory),
+        canAddToReview: reviewReady,
+        history: panelHistoryNav
       }
     },
-    [bookId, title, style.theme, style.dictFontSize, occurrences, jumpedOccurrence, reviewReady]
+    [
+      bookId,
+      title,
+      style.theme,
+      style.dictFontSize,
+      occurrences,
+      jumpedOccurrence,
+      reviewReady,
+      panelHistoryNav
+    ]
   )
 
   const buildAiCompanionPayload = useCallback(
@@ -5496,9 +5883,11 @@ export default function Reader({
       mode: target.mode,
       hasAiKey: aiHasKey,
       contextBefore: target.before,
-      contextAfter: target.after
+      contextAfter: target.after,
+      canAddToReview: reviewReady,
+      history: panelHistoryNav
     }),
-    [bookId, title, style.theme, style.aiFontSize, aiHasKey]
+    [bookId, title, style.theme, style.aiFontSize, aiHasKey, reviewReady, panelHistoryNav]
   )
 
   const detachPanel = useCallback(
@@ -5614,7 +6003,12 @@ export default function Reader({
         break
       }
       case 'switch-to-ai': {
-        setAiTarget((cur) => (cur ? { ...cur, mode: 'passage' } : null))
+        const cur = aiTargetRef.current
+        if (cur) {
+          const nextAi: AiTarget = { ...cur, mode: 'passage' }
+          setAiTarget(nextAi)
+          recordAiHistory(nextAi)
+        }
         break
       }
       case 'open-settings': {
@@ -5623,6 +6017,10 @@ export default function Reader({
       }
       case 'add-to-review': {
         openReviewFromDict(action.gloss)
+        break
+      }
+      case 'add-term-to-review': {
+        openReviewFromAiTerm(action)
         break
       }
       case 'jump-occurrence': {
@@ -5639,8 +6037,14 @@ export default function Reader({
           x: Math.round(window.innerWidth / 2),
           y: Math.round(window.innerHeight / 2),
           sentence: action.sentence,
-          cfi: aiTargetRef.current?.cfi ?? null
+          cfi: aiTargetRef.current?.cfi ?? dictTargetRef.current?.cfi ?? null,
+          before: aiTargetRef.current?.before ?? dictTargetRef.current?.before,
+          after: aiTargetRef.current?.after ?? dictTargetRef.current?.after
         })
+        break
+      }
+      case 'history-nav': {
+        navigatePanelHistory(action.delta)
         break
       }
     }
@@ -5750,6 +6154,11 @@ export default function Reader({
   dictPinnedRef.current = dictPinned
   dockOpenRef.current = dockOpen
   const preferFreeTranslate = freeTranslate.enabled && (!aiHasKey || freeTranslate.preferOverAi)
+  navigatePanelHistoryRef.current = (delta: -1 | 1): boolean => {
+    if (!(dockPanel === 'dict' || dockPanel === 'ai' || companionDetached)) return false
+    navigatePanelHistory(delta)
+    return true
+  }
 
   /**
    * 三个面板各写一份、两处复用：浮窗（pinnedNow=false）与右侧分栏（pinnedNow=true）。
@@ -5784,13 +6193,16 @@ export default function Reader({
           inkDocRef.current = null
         }}
         onAddToReview={(gloss) => openReviewFromDict(gloss)}
+        onAddTermToReview={reviewReady ? openReviewFromAiTerm : undefined}
+        onLookupTerm={dictReady ? lookupFromAiTerm : undefined}
+        historyNav={panelHistoryControls}
         occurrences={occurrences}
         position={dictTarget.position}
         onJump={(occ) => void jumpToOccurrence(occ)}
         jumped={Boolean(jumpedOccurrence)}
         onReturn={returnFromOccurrenceJump}
         speechRef={dictSpeechRef}
-        suppressAutoPlay={Boolean(dictTarget.fromHover)}
+        suppressAutoPlay={Boolean(dictTarget.fromHover || dictTarget.fromHistory)}
         pinned={pinnedNow}
         pinnable={pinEnabled && !interaction.hoverLookup}
         onTogglePin={() => togglePin('dict')}
@@ -5813,15 +6225,22 @@ export default function Reader({
         word={aiTarget.word}
         mode={aiTarget.mode}
         hasAiKey={aiHasKey}
-        onSwitchToAi={() =>
-          setAiTarget((cur) => (cur ? { ...cur, mode: 'passage' } : null))
-        }
+        onSwitchToAi={() => {
+          const cur = aiTargetRef.current
+          if (!cur) return
+          const nextAi: AiTarget = { ...cur, mode: 'passage' }
+          setAiTarget(nextAi)
+          recordAiHistory(nextAi)
+        }}
         contextBefore={aiTarget.before}
         contextAfter={aiTarget.after}
         bookTitle={title}
         fontSize={style.aiFontSize}
         onFontSize={(next) => setStyle((s) => ({ ...s, aiFontSize: next }))}
         onWordMenu={openAiWordMenu}
+        onAddTermToReview={reviewReady ? openReviewFromAiTerm : undefined}
+        onLookupTerm={dictReady ? lookupFromAiTerm : undefined}
+        historyNav={panelHistoryControls}
         speechRef={aiSpeechRef}
         onClose={closeAi}
         onOpenSettings={() => openSettings('model')}

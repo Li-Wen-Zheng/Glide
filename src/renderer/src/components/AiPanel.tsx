@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import { AI_FONT_SIZE_MAX, AI_FONT_SIZE_MIN } from '@core/types'
+import { AI_FONT_SIZE_MAX, AI_FONT_SIZE_MIN, type PanelHistoryNavInfo } from '@core/types'
 import { clamp } from '@core/utils'
 import { formatBinding } from '@core/shortcuts'
-import { findSentenceAt, normalizeWhitespace } from '@core/text/sentence'
+import { cleanAiTerm, isAddableEnglishTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
+import { countEntryWords } from '@core/text/cardKind'
 import { offsetAtPoint, wordAtOffset } from '../lib/selection'
 import { useShortcuts } from '../lib/shortcuts-store'
 import {
   AI_FOLLOW_UP_MAX_ROUNDS,
-  markdownForDisplay,
   useAiExplain,
   useAiFollowUp
 } from '../lib/use-ai-explain'
@@ -23,13 +21,24 @@ import {
   type DragOutAnchor
 } from '../lib/use-floating-panel'
 import { Icon } from './Icon'
+import AiMarkdownView, { type AiReviewTermRequest } from './AiMarkdownView'
 
-/** 弹窗里右键一个单词时抛给阅读器的内容：坐标 + 词 + 它所在的句子 */
+/** 弹窗里右键一个单词或选中词组时抛给阅读器的内容：坐标 + 词/词组 + 自动匹配到的文章原句 */
 export interface AiWordHit {
   x: number
   y: number
   word: string
+  /** 是否为多词词组 */
+  isPhrase?: boolean
+  /** 自动联动匹配到的文章原句 */
   sentence: string
+  hitStart?: number
+  hitEnd?: number
+}
+
+export interface PanelHistoryControls extends PanelHistoryNavInfo {
+  onBack: () => void
+  onForward: () => void
 }
 
 interface AiPanelProps {
@@ -49,10 +58,16 @@ interface AiPanelProps {
   fontSize: number
   onFontSize: (next: number) => void
   /**
-   * 弹窗里右键某个单词。解释里出现的生词同样值得查一下，
-   * 但查词/加词/朗读的逻辑都在阅读器里，这里只负责报位置。
+   * 弹窗里右键某个单词/选中词组。解释里出现的生词或固定搭配同样值得查一下或加入复习，
+   * 查词/加词/朗读的逻辑都在阅读器里，这里负责报位置与自动匹配好的文章原句。
    */
   onWordMenu?: (hit: AiWordHit) => void
+  /** 在 AI 解释里点击词/固定搭配的「+ 复习」或拖选词组加入复习 */
+  onAddTermToReview?: (req: AiReviewTermRequest) => void
+  /** 在 AI 解释里点击「查词」跳转查本地词库 */
+  onLookupTerm?: (word: string, sentence: string) => void
+  /** 固定在侧边分栏或伴读独立窗时的前后查询历史切换 */
+  historyNav?: PanelHistoryControls
   speechRef?: MutableRefObject<{ speakWord: () => void; speakSentence: () => void } | null>
   onClose: () => void
   onOpenSettings: () => void
@@ -119,8 +134,25 @@ function describeSpeech(
   return { label: '朗读原文', title: '朗读原文' }
 }
 
-/** 右键位置 → 英文单词 + 它所在的句子；中文没有分词器，返回 null */
-function wordUnderPoint(x: number, y: number): { word: string; sentence: string } | null {
+/** 右键位置 → 英文单词或已选中的英文词组；中文没有分词器，返回 null */
+function termUnderPoint(
+  x: number,
+  y: number,
+  container: HTMLElement | null
+): { term: string; isPhrase: boolean } | null {
+  // 优先认用户刚拖选的英文词或固定搭配
+  const sel = window.getSelection()
+  if (container && sel && !sel.isCollapsed && sel.rangeCount > 0) {
+    const range = sel.getRangeAt(0)
+    if (container.contains(range.commonAncestorContainer)) {
+      const selected = sel.toString()
+      if (isAddableEnglishTerm(selected)) {
+        const term = cleanAiTerm(selected)
+        return { term, isPhrase: countEntryWords(term) >= 2 }
+      }
+    }
+  }
+
   const block = document.elementFromPoint(x, y)?.closest(WORD_BLOCK_SELECTOR) as HTMLElement | null
   if (!block) return null
   const text = block.textContent ?? ''
@@ -132,9 +164,7 @@ function wordUnderPoint(x: number, y: number): { word: string; sentence: string 
   if (CJK_CHAR.test(text[offset] ?? '')) return null
   const word = wordAtOffset(text, offset)
   if (!word) return null
-  const span = findSentenceAt(text, word.start)
-  const sentence = normalizeWhitespace(text.slice(span.start, span.end))
-  return { word: word.text, sentence: sentence || word.text }
+  return { term: word.text, isPhrase: false }
 }
 
 const QUOTE_HEIGHT_STORAGE_KEY = 'glide.panel.ai.quote-height'
@@ -165,6 +195,9 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     fontSize,
     onFontSize,
     onWordMenu,
+    onAddTermToReview,
+    onLookupTerm,
+    historyNav,
     speechRef,
     onClose,
     onOpenSettings,
@@ -285,6 +318,16 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
 
   const [nonce, setNonce] = useState(0)
   const [copied, setCopied] = useState(false)
+  /** 独立伴读窗内的右键快捷菜单（主窗口走 Reader 的 SelectionMenu，外窗自备轻量菜单） */
+  const [localMenu, setLocalMenu] = useState<{
+    x: number
+    y: number
+    term: string
+    sentence: string
+    hitStart: number
+    hitEnd: number
+  } | null>(null)
+  const localMenuRef = useRef<HTMLDivElement | null>(null)
   /**
    * 整句模式的快捷指令：backboneKey = 点「拆分句子主干」时那张卡片的身份。
    *
@@ -449,9 +492,30 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     setCopied(false)
     setBackboneKey(null)
     setFollowUpDraft('')
+    setLocalMenu(null)
     followUp.reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset 只读写 ref，不必进依赖
   }, [bookId, cfi, text, word, mode, contextBefore, contextAfter, bookTitle])
+
+  useEffect(() => {
+    if (!localMenu) return
+    const onPointerDown = (e: MouseEvent): void => {
+      if (localMenuRef.current?.contains(e.target as Node)) return
+      setLocalMenu(null)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setLocalMenu(null)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [localMenu])
 
   // 重新生成（含「拆分句子主干」触发的重跑）清追问与「已复制」标签，不动当前模式
   useEffect(() => {
@@ -532,16 +596,58 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
   }
 
   /**
-   * 右键取词。没落在英文单词上时不拦默认行为——
-   * 中文没有分词器（和书页里"中文退化成整句"同一个限制），
-   * 弹一个只有两项可用的菜单反而让人以为点错了。
+   * 右键取词 / 取词组。自动把词条联动匹配到本次查询的文章原句（而非 AI 解释 Markdown 行）；
+   * 主窗口交给阅读器 SelectionMenu，独立伴读窗则在面板内弹出轻量菜单（支持加入复习 / 查词 / 复制）。
    */
   const handleContextMenu = (event: React.MouseEvent<HTMLElement>): void => {
-    if (!onWordMenu) return
-    const hit = wordUnderPoint(event.clientX, event.clientY)
-    if (!hit) return
+    if (!onWordMenu && !onAddTermToReview && !onLookupTerm) return
+    const picked = termUnderPoint(event.clientX, event.clientY, panelRef.current)
+    if (!picked) return
+    const resolved = resolveSourceSentenceForTerm(picked.term, text, {
+      contextBefore,
+      contextAfter
+    })
     event.preventDefault()
-    onWordMenu({ x: event.clientX, y: event.clientY, ...hit })
+
+    if (detached) {
+      const panelRect = panelRef.current?.getBoundingClientRect()
+      const relX = panelRect ? event.clientX - panelRect.left : event.clientX
+      const relY = panelRect ? event.clientY - panelRect.top : event.clientY
+      const maxX = Math.max(8, (panelRect?.width ?? 320) - 148)
+      const maxY = Math.max(8, (panelRect?.height ?? 320) - 112)
+      setLocalMenu({
+        x: Math.max(8, Math.min(maxX, Math.round(relX))),
+        y: Math.max(8, Math.min(maxY, Math.round(relY))),
+        term: picked.term,
+        sentence: resolved.sentence,
+        hitStart: resolved.hitStart,
+        hitEnd: resolved.hitEnd
+      })
+      return
+    }
+
+    onWordMenu?.({
+      x: event.clientX,
+      y: event.clientY,
+      word: picked.term,
+      isPhrase: picked.isPhrase,
+      sentence: resolved.sentence,
+      hitStart: resolved.hitStart,
+      hitEnd: resolved.hitEnd
+    })
+  }
+
+  const showHistoryNav = Boolean((pinned || detached) && historyNav)
+
+  const handlePanelMouseUp = (event: React.MouseEvent<HTMLElement>): void => {
+    if (!showHistoryNav || !historyNav) return
+    if (event.button === 3 && historyNav.canBack) {
+      event.preventDefault()
+      historyNav.onBack()
+    } else if (event.button === 4 && historyNav.canForward) {
+      event.preventDefault()
+      historyNav.onForward()
+    }
   }
 
   const headerPointerDown = detached ? onCompanionHeaderPointerDown : onHeaderPointerDown
@@ -579,6 +685,7 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
         data-detached={detached ? 'true' : 'false'}
         style={{ '--ai-fs': `${fontSize}px` } as React.CSSProperties}
         onContextMenu={handleContextMenu}
+        onMouseUp={handlePanelMouseUp}
       >
         <header
           className={`ai-panel__header${dragging ? ' is-dragging' : ''}${
@@ -606,6 +713,45 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
           <span className="ai-panel__title">
             {mode === 'translate' ? '句子翻译' : mode === 'word' ? 'AI 词义' : 'AI 精读'}
           </span>
+          {showHistoryNav && historyNav && (
+            <div
+              className="ai-panel__history"
+              role="group"
+              aria-label="查询历史前后切换"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="ai-panel__history-btn"
+                data-panel-history="back"
+                disabled={!historyNav.canBack}
+                onClick={historyNav.onBack}
+                title={
+                  historyNav.canBack
+                    ? `上一条：${historyNav.backLabel ?? ''}（Alt+←）`
+                    : '没有更早的查询记录'
+                }
+                aria-label="上一条查询记录"
+              >
+                <Icon name="chevron-left" size={13} />
+              </button>
+              <button
+                type="button"
+                className="ai-panel__history-btn"
+                data-panel-history="forward"
+                disabled={!historyNav.canForward}
+                onClick={historyNav.onForward}
+                title={
+                  historyNav.canForward
+                    ? `下一条：${historyNav.forwardLabel ?? ''}（Alt+→）`
+                    : '已是最新一条'
+                }
+                aria-label="下一条查询记录"
+              >
+                <Icon name="chevron-right" size={13} />
+              </button>
+            </div>
+          )}
           {meta.model && <span className="ai-panel__model">{meta.model}</span>}
           <div className="ai-panel__right">
             {detached && companionHeaderControls}
@@ -708,9 +854,11 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
             <p className="ai-error__title">{isTranslate ? '翻译失败' : '解释失败'}</p>
             <p className="ai-error__message">{error}</p>
             <div className="ai-error__actions">
-              {(isTranslate || error?.includes('API Key')) && (
+              {(isTranslate ||
+                error?.includes('API Key') ||
+                /HTTP (400|401|402|403|404)/.test(error ?? '')) && (
                 <button className="btn btn--small" onClick={onOpenSettings}>
-                  {isTranslate ? '去模型设置' : '去设置 Key'}
+                  {isTranslate ? '去模型设置' : error?.includes('API Key') ? '去设置 Key' : '去模型设置'}
                 </button>
               )}
               {isTranslate && hasAiKey && onSwitchToAi && (
@@ -755,18 +903,16 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
                   </blockquote>
                 </div>
               ) : (
-                <div className="ai-markdown">
-                  {/*
-                   * 流式内容随时可能停在半截 Markdown 上（未闭合的 **、反引号、
-                   * [链接](url）。直接把原始 content 交给 ReactMarkdown，会把
-                   * 标记符号当正文露出来，还会在闭合时整段重排。渲染前先让
-                   * remend 把未闭合的块补齐。复制 / 重新生成用的仍是原始 content。
-                   */}
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                    {markdownForDisplay(content, phase === 'streaming')}
-                  </ReactMarkdown>
-                  {phase === 'streaming' && <span className="ai-caret" />}
-                </div>
+                <AiMarkdownView
+                  content={content}
+                  streaming={phase === 'streaming'}
+                  sourceText={text}
+                  cfi={cfi}
+                  contextBefore={contextBefore}
+                  contextAfter={contextAfter}
+                  onAddTermToReview={onAddTermToReview}
+                  onLookupTerm={onLookupTerm}
+                />
               ))}
 
             {/*
@@ -806,12 +952,16 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
                           </p>
                         ) : turn.content ? (
                           <>
-                            <div className="ai-markdown">
-                              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                                {markdownForDisplay(turn.content, turn.phase === 'streaming')}
-                              </ReactMarkdown>
-                              {turn.phase === 'streaming' && <span className="ai-caret" />}
-                            </div>
+                            <AiMarkdownView
+                              content={turn.content}
+                              streaming={turn.phase === 'streaming'}
+                              sourceText={text}
+                              cfi={cfi}
+                              contextBefore={contextBefore}
+                              contextAfter={contextAfter}
+                              onAddTermToReview={onAddTermToReview}
+                              onLookupTerm={onLookupTerm}
+                            />
                             {turn.phase === 'aborted' && (
                               <p className="ai-followup__pending">
                                 已停止
@@ -952,6 +1102,69 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
           </button>
         </div>
       </footer>
+
+      {localMenu && (
+        <div
+          ref={localMenuRef}
+          className="ai-local-menu"
+          role="menu"
+          style={{ left: `${localMenu.x}px`, top: `${localMenu.y}px` }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="ai-local-menu__head" title={localMenu.term}>
+            {localMenu.term}
+          </div>
+          {onAddTermToReview && (
+            <button
+              type="button"
+              className="ai-local-menu__item"
+              role="menuitem"
+              onClick={() => {
+                onAddTermToReview({
+                  term: localMenu.term,
+                  gloss: '',
+                  sentence: localMenu.sentence,
+                  hitStart: localMenu.hitStart,
+                  hitEnd: localMenu.hitEnd,
+                  cfi,
+                  contextBefore,
+                  contextAfter
+                })
+                setLocalMenu(null)
+              }}
+            >
+              <Icon name="check" size={13} />
+              加入复习
+            </button>
+          )}
+          {onLookupTerm && (
+            <button
+              type="button"
+              className="ai-local-menu__item"
+              role="menuitem"
+              onClick={() => {
+                onLookupTerm(localMenu.term, localMenu.sentence)
+                setLocalMenu(null)
+              }}
+            >
+              <Icon name="dict" size={13} />
+              查词（本地）
+            </button>
+          )}
+          <button
+            type="button"
+            className="ai-local-menu__item"
+            role="menuitem"
+            onClick={() => {
+              void navigator.clipboard?.writeText?.(localMenu.term).catch(() => {})
+              setLocalMenu(null)
+            }}
+          >
+            <Icon name="copy" size={13} />
+            复制
+          </button>
+        </div>
+      )}
       </aside>
 
       {!pinned &&

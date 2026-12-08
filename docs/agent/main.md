@@ -42,7 +42,7 @@
 | `services/seedBooks.ts` | 首次启动后台异步导入 `resources/books` 预置书（`seedBundledBooksAsync` / `ensureBundledBooksReady`） |
 | `services/dict.ts` | 本地英汉词库只读单例（预编译语句 + 缓存元信息 + 30s 失败限频） |
 | `services/dictAudio.ts` | 离线词包只读单例、二进制 `Uint8Array` 传 Opus、LRU 256、缺包返回 `available:false` |
-| `services/ai.ts` | AI 配置读取 `resolveAiRuntime`（单次解密）与连通性测试（流式在 core/ai/stream.ts） |
+| `services/ai.ts` | AI 配置（含自定义精读提示词）读取 `resolveAiRuntime`（单次解密）与连通性测试（委托 `core/ai/stream.ts` 的 `probeAiConnection` 实测推理） |
 | `services/translate.ts` | 中国境内免 Key 免费句子翻译（微软必应中国/网易有道双引擎、令牌缓存、`ai_requests` 结果缓存、连通测试） |
 | `services/secrets.ts` | API Key 用 Electron safeStorage 加密；不进数据库/日志/备份 |
 | `services/tts.ts` | 朗读引擎（Edge，免 Key、带词边界）、高/低双优先级队列、缓存节流清理、二进制 `Uint8Array` 返回 |

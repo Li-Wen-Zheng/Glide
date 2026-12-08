@@ -47,7 +47,7 @@ export function DownloadSection() {
           </div>
 
           <p className="download__note" data-reveal style={{ '--d': 4 } as CSSProperties}>
-            v0.5.2 · MIT 开源 · Windows 10 / 11 · 无需登录 · 本地优先
+            v0.5.3 · MIT 开源 · Windows 10 / 11 · 无需登录 · 本地优先
           </p>
 
           <ul className="download__meta" data-reveal style={{ '--d': 5 } as CSSProperties}>

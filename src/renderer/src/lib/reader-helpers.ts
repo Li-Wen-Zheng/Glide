@@ -78,6 +78,9 @@ export interface MenuState {
   } | null
   annotation: Highlight | null
   position?: OccurrencePosition | null
+  /** 预先定位好的词条区间（如来自 AI 解释里的变形词/间隔固定搭配） */
+  hitStart?: number
+  hitEnd?: number
 }
 
 export interface DictTarget {
@@ -91,6 +94,8 @@ export interface DictTarget {
   position?: OccurrencePosition | null
   /** 由「放置查词」悬停触发：自动固定到右侧且不自动朗读 */
   fromHover?: boolean
+  /** 由侧边历史前后切换恢复：静默展示，不重复自动播报发音 */
+  fromHistory?: boolean
 }
 
 /** 大屏右侧固定分栏的最小窗口宽度 */
@@ -147,6 +152,8 @@ export function buildReviewCardInput(
   }
 
   const hit = kind === 'sentence' ? null : locateInContext(context, surface)
+  const fallbackStart = typeof menu.hitStart === 'number' ? menu.hitStart : 0
+  const fallbackEnd = typeof menu.hitEnd === 'number' ? menu.hitEnd : 0
   return {
     kind,
     surface,
@@ -154,8 +161,8 @@ export function buildReviewCardInput(
     context,
     contextBefore: menu.before || null,
     contextAfter: menu.after || null,
-    hitStart: hit?.start ?? 0,
-    hitEnd: hit?.end ?? 0,
+    hitStart: hit?.start ?? fallbackStart,
+    hitEnd: hit?.end ?? fallbackEnd,
     bookId,
     cfi: menu.cfi,
     chapterLabel: menu.anchor?.chapterLabel || fallbackChapterLabel
@@ -399,13 +406,18 @@ export function glossBlockKey(block: HTMLElement, wordStart: number, word: strin
 
 export function glossWindowRect(
   doc: Document,
-  range: Range
+  range: Range,
+  rectOverride?: DOMRect | null
 ): { left: number; top: number; width: number; height: number } | null {
   let rect: DOMRect
-  try {
-    rect = range.getBoundingClientRect()
-  } catch {
-    return null
+  if (rectOverride) {
+    rect = rectOverride
+  } else {
+    try {
+      rect = range.getBoundingClientRect()
+    } catch {
+      return null
+    }
   }
   if (!(rect.width > 0.5 && rect.height > 0.5)) return null
   const frame = doc.defaultView?.frameElement as HTMLElement | null

@@ -240,6 +240,8 @@
   padding: 9px 11px;
   border-radius: 9px;
   border: 1px solid transparent;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
   animation: rise-in 260ms var(--ease-out) both;
 }

@@ -13,7 +13,7 @@
 | `src/App.tsx` | 顶层路由（library / reader / review）与四套过场：开书、合书、进复习、回复习；全局主题与标题条色 |
 | `src/pages/Library.tsx` | 书库：导入、书架、筛选排序、分组、拖拽、右键菜单、详情/导出/设置入口 |
 | `src/pages/Reader.tsx` | 阅读器：foliate 接入、排版、翻页、目录/搜索/书签/高亮/笔记、划词菜单、查词/AI/朗读、右侧分栏调宽、独立伴读窗编排、进度与阅读时长 |
-| `src/pages/CompanionWindow.tsx` | 伴读独立窗口页（`?window=companion`）：查词/AI 精读/普通机翻共用外窗，支持顶栏拖动磁吸与拖回、吸附左/右边缘、固定到屏幕置顶与八向缩放 |
+| `src/pages/CompanionWindow.tsx` | 伴读独立窗口页（`?window=companion`）：查词/AI 精读/普通机翻共用外窗，支持顶栏拖动磁吸与拖回、吸附左/右边缘、固定到屏幕置顶、八向缩放、查询历史前后切换与 AI 词条联动原句加入复习 |
 | `src/pages/Review.tsx` | 复习页：主队列 / 句卡精读、评分撤销、全部卡片、分组练习、导出、跳回书中原位 |
 
 ## 组件（`src/components/`）
@@ -33,13 +33,14 @@
 | `BookExportModal.tsx` | 书籍 Markdown 导出选项（笔记/时长/每日明细） |
 | `GroupNameModal.tsx` | 新建 / 重命名分组 |
 | `ConfirmModal.tsx` | 通用确认框与 `useConfirmDialog` |
-| `SettingsDialog.tsx` | 设置弹窗外壳、分类切换与滚动目录；各标签页拆在 `components/settings/` 下（`SettingsShared` / `SettingsAppearanceTab` / `SettingsDictionaryTab` / `SettingsModelTab` / `SettingsTtsTab` / `SettingsBackupTab`） |
+| `SettingsDialog.tsx` | 设置弹窗外壳、分类切换与滚动目录；各标签页拆在 `components/settings/` 下（`SettingsShared` / `SettingsAppearanceTab` / `SettingsDictionaryTab` / `SettingsModelTab`（含免费翻译、自定义 AI 服务与 AI 精读提示词编辑） / `SettingsTtsTab` / `SettingsBackupTab`） |
 | `DictAssetsPanel.tsx` | 设置页离线词库/词包信息与发音模式三档 |
-| `DictPanel.tsx` | 本地查词浮窗/右侧固定分栏/独立伴读窗：义项、发音（放置查词可静默不自动播）、个人释义、加入复习、拖出/弹出独立窗与宽度记忆；出现位置与内嵌 AI 拆在 `components/dict/`（`DictOccurrencesSection` / `DictInlineAiSection`） |
+| `DictPanel.tsx` | 本地查词浮窗/右侧固定分栏/独立伴读窗：义项、发音（放置查词与历史回看静默不自动播）、个人释义、加入复习、侧边历史前后切换、拖出/弹出独立窗与宽度记忆；出现位置与内嵌 AI 拆在 `components/dict/`（`DictOccurrencesSection` / `DictInlineAiSection`） |
 | `library/LibraryCards.tsx` | 书库单书卡片、分组拼贴卡片与长按拖拽替身 overlay |
 | `reader/{ReaderTopBar,ReaderSpreadOverlay,ReaderTypographyPanel,ReaderFooter}.tsx` | 阅读器顶栏、双页装饰层、排版面板与页脚控制栏（单独订阅 progressStore；含章节快捷入口、带章节刻度的进度滑块、页码/百分比胶囊与快捷书签） |
 | `HoverGloss.tsx` | Alt 悬停单行释义气泡 |
-| `AiPanel.tsx` | AI 解释 / 免费句子翻译面板（浮窗/右侧分栏/独立伴读窗）：流式 Markdown、追问、国内免费句译与转 AI 精读、朗读原文、顶栏拖拽/八向调宽与拖出独立窗 |
+| `AiPanel.tsx` | AI 解释 / 免费句子翻译面板（浮窗/右侧分栏/独立伴读窗）：流式 Markdown、固定搭配与词条联动原句加入复习、追问、国内免费句译与转 AI 精读、侧边历史前后切换、朗读原文、顶栏拖拽/八向调宽与拖出独立窗 |
+| `AiMarkdownView.tsx` | AI 解释 Markdown 共享渲染视图（`AiPanel` 与 `DictInlineAiSection` 共用）：列表英文词/固定搭配行内「+ 复习」按钮与正文拖选英文词/词组浮条，自动联动匹配文章原句 |
 | `SelectionMenu.tsx` | 划词上下文菜单（查词/复习/高亮/复制/朗读/翻译句子/问 AI） |
 | `NotesPanel.tsx` | 高亮与笔记列表、编辑、导出、删除撤销 |
 | `TocTree.tsx` | 目录树 + 书签挂载、章节跳转 |
@@ -90,7 +91,7 @@
 | `reader-progress-store.ts` | 阅读进度 `fraction` 与页码的 `useSyncExternalStore` 外部状态源 |
 | `use-reader-tts.ts` | 正文朗读控制 Hook（Edge/系统语音、Blob 生命周期、rAF 逐词高亮） |
 | `use-floating-panel.ts` | 浮窗定位（`@floating-ui/dom` 与右缘定位）、顶栏拖拽、四边八向缩放与宽度持久化、以及拖出主窗口边界撕离独立窗复用 Hook |
-| `encounter.ts` | 翻页时提取词形，触发「再遇见」加成 |
+| `encounter.ts` | 翻页与收词时提取单词与按块文本触发「再遇见」加成，给在学单词与多词词组画虚线下划线并提供点击/悬停命中测试 |
 | `reader-fonts.ts` | Literata 拉丁子集内联与系统字体选项 |
 | `review-context.ts` | 原句切成「前 / 目标词 / 后」三段 |
 | `review-jump.ts` | 复习卡「回书中原位」的跳转描述 |

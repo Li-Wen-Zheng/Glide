@@ -176,3 +176,59 @@ export function findSentenceAt(text: string, offset: number): SentenceSpan {
 export function normalizeWhitespace(text: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
+
+export interface SplitSentenceItem {
+  text: string
+  start: number
+  end: number
+}
+
+/**
+ * 把一段可能包含多句或换行的原文切成独立句子列表（复用 isSentenceEnd 规则）。
+ *
+ * 用于从整段 AI 解释的原文里定位某个词/词组实际出自哪一句，
+ * 避免长段落把整段都塞进复习卡片的原句字段。
+ */
+export function splitSentences(text: string): SplitSentenceItem[] {
+  const raw = text ?? ''
+  if (!raw.trim()) return []
+
+  const results: SplitSentenceItem[] = []
+  let segStart = 0
+
+  const pushSegment = (from: number, to: number): void => {
+    let start = from
+    let end = to
+    while (start < end && /\s/.test(raw[start])) start += 1
+    while (end > start && /\s/.test(raw[end - 1])) end -= 1
+    if (end <= start) return
+    const normalized = normalizeWhitespace(raw.slice(start, end))
+    if (!normalized) return
+    results.push({ text: normalized, start, end })
+  }
+
+  let i = 0
+  while (i < raw.length) {
+    // 连续换行（分段）直接断开
+    if (raw[i] === '\n' && raw[i + 1] === '\n') {
+      pushSegment(segStart, i)
+      while (i < raw.length && /\s/.test(raw[i])) i += 1
+      segStart = i
+      continue
+    }
+    if (isSentenceEnd(raw, i)) {
+      const end = closersEnd(raw, i + 1)
+      pushSegment(segStart, end)
+      segStart = end
+      i = end
+      continue
+    }
+    i += 1
+  }
+
+  if (segStart < raw.length) {
+    pushSegment(segStart, raw.length)
+  }
+
+  return results
+}

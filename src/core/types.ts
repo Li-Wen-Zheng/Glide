@@ -6,9 +6,11 @@
 import type { ShortcutMap } from './shortcuts'
 import type { ReviewOrder } from './srs/queue'
 import type { CompanionDockSide, CompanionResizeDir, ScreenRect } from './companion'
+import type { PanelHistoryNavInfo } from './panel-history'
 
 export type { ReviewOrder } from './srs/queue'
 export type { CompanionDockSide, CompanionResizeDir, ScreenRect } from './companion'
+export type { PanelHistoryNavInfo } from './panel-history'
 
 /** 预加载脚本通过 contextBridge 暴露给渲染进程的全部能力。 */
 export interface AppApi {
@@ -248,8 +250,8 @@ export interface AppApi {
     /** 重置卡片复习进度（回到新卡状态，保留卡片内容） */
     resetProgress(cardIds: string[]): Promise<CardBatchResult>
     stats(): Promise<ReviewStats>
-    /** §8.4 再遇见加成：翻到含该词的句子 → stability × 1.1（每卡每天最多一次）；返回本次加成数与命中的在学词形 */
-    encounter(lemmas: string[]): Promise<EncounterResult>
+    /** §8.4 再遇见加成：翻到含该词/词组的句子 → stability × 1.1（每卡每天最多一次）；返回本次加成数与命中的在学词形（含多词词组） */
+    encounter(lemmas: string[], pageText?: string): Promise<EncounterResult>
     /** 「全部卡片」总览：按书 / 加入日期 / 到期日期分组，可搜索与筛选 */
     catalog(query: CardCatalogQuery): Promise<CardCatalogResult>
     /** 从「全部卡片」某个分组或搜索结果拉取完整复习队列 */
@@ -563,6 +565,28 @@ export function normalizeAppearance(
 
 // ---------------------------------------------------------------- AI
 
+/** 支持在设置里自定义的 AI 精读系统提示词类型 */
+export type AiPromptKind = 'explain' | 'word' | 'backbone'
+
+/**
+ * 用户自定义系统提示词覆盖表。
+ * 空字符串表示「使用内置默认模板」——这样未来升级默认模板时未自定义的用户会自动获得新版。
+ */
+export interface AiPromptOverrides {
+  /** 整句 / 段落精读 */
+  explain: string
+  /** 单词语境解释 */
+  word: string
+  /** 拆分句子主干 */
+  backbone: string
+}
+
+export const DEFAULT_AI_PROMPTS: AiPromptOverrides = {
+  explain: '',
+  word: '',
+  backbone: ''
+}
+
 /** 读给界面的配置：Key 只暴露"有没有"，绝不返回明文 */
 export interface AiConfig {
   baseUrl: string
@@ -570,14 +594,17 @@ export interface AiConfig {
   hasKey: boolean
   /** true = 允许模型思考（更慢、更贵，但有时更准）；默认 false */
   thinking: boolean
+  /** 用户自定义的 AI 精读提示词（各项为空字符串表示使用内置默认） */
+  prompts: AiPromptOverrides
 }
 
-/** 保存配置时可以向 apiKey 传新值；留空表示"保持原 Key 不变" */
+/** 保存配置时可以向 apiKey 传新值；留空表示"保持原 Key 不变"；prompts 不传则保持现有提示词不变 */
 export interface AiConfigInput {
   baseUrl: string
   model: string
   apiKey?: string
   thinking: boolean
+  prompts?: Partial<AiPromptOverrides>
 }
 
 export interface AiTestResult {
@@ -650,7 +677,9 @@ export const DEFAULT_AI_MODEL = 'hy4-flash'
  *   - 短命的错误默认：api.hunyuan.cloud.tencent.com/v1 + hy4-flash
  *     （混元直连端点配 TokenHub 的 Key 会 401，这组默认只活了不到一天）
  */
-export function normalizeAiConfig(saved: Omit<AiConfig, 'hasKey'>): Omit<AiConfig, 'hasKey'> {
+export function normalizeAiConfig(
+  saved: Omit<AiConfig, 'hasKey' | 'prompts'> & { prompts?: Partial<AiPromptOverrides> | null }
+): Omit<AiConfig, 'hasKey'> {
   const legacyDefaults = [
     { baseUrl: 'https://api.deepseek.com', model: 'deepseek-flash' },
     { baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1', model: 'hy4-flash' }
@@ -658,7 +687,15 @@ export function normalizeAiConfig(saved: Omit<AiConfig, 'hasKey'>): Omit<AiConfi
   const isLegacyDefault = legacyDefaults.some(
     (legacy) => saved.baseUrl === legacy.baseUrl && saved.model === legacy.model
   )
-  return isLegacyDefault ? { ...saved, baseUrl: DEFAULT_AI_BASE_URL, model: DEFAULT_AI_MODEL } : saved
+  const rawPrompts = saved.prompts ?? {}
+  const prompts: AiPromptOverrides = {
+    explain: typeof rawPrompts.explain === 'string' ? rawPrompts.explain : '',
+    word: typeof rawPrompts.word === 'string' ? rawPrompts.word : '',
+    backbone: typeof rawPrompts.backbone === 'string' ? rawPrompts.backbone : ''
+  }
+  return isLegacyDefault
+    ? { ...saved, baseUrl: DEFAULT_AI_BASE_URL, model: DEFAULT_AI_MODEL, prompts }
+    : { ...saved, prompts }
 }
 
 // ---------------------------------------------------------------- 免费句子翻译（免 Key · 国内直连）
@@ -1464,7 +1501,7 @@ export interface ReviewQueueSnapshot {
 export interface EncounterResult {
   /** 本次实际加成（stability × 1.1）的卡片数；今天已加成过的不重复计 */
   added: number
-  /** 命中的词条原形（lemma）：界面拿它和正文分词结果比对后画线 */
+  /** 命中的词条原形（lemma，含单词与多词词组）：界面拿它和正文分词结果比对后画线 */
   lemmas: string[]
 }
 
@@ -1763,6 +1800,7 @@ export interface CompanionDictPayload {
   jumped?: boolean
   suppressAutoPlay?: boolean
   canAddToReview?: boolean
+  history?: PanelHistoryNavInfo
 }
 
 export interface CompanionAiPayload {
@@ -1778,6 +1816,8 @@ export interface CompanionAiPayload {
   hasAiKey?: boolean
   contextBefore?: string
   contextAfter?: string
+  canAddToReview?: boolean
+  history?: PanelHistoryNavInfo
 }
 
 export type CompanionPayload = CompanionDictPayload | CompanionAiPayload
@@ -1807,6 +1847,18 @@ export type CompanionAction =
   | { type: 'switch-to-ai' }
   | { type: 'open-settings' }
   | { type: 'add-to-review'; gloss: string }
+  | {
+      type: 'add-term-to-review'
+      term: string
+      gloss: string
+      sentence: string
+      hitStart: number
+      hitEnd: number
+      cfi: string | null
+      contextBefore?: string
+      contextAfter?: string
+    }
   | { type: 'jump-occurrence'; occurrence: CompanionOccurrenceItem }
   | { type: 'return-occurrence' }
   | { type: 'lookup-word'; word: string; sentence: string }
+  | { type: 'history-nav'; delta: -1 | 1 }

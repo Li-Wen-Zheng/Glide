@@ -2,15 +2,20 @@
  * 查词弹窗内嵌的「问 AI（此处意思）」流式输出块，单独成组件使流式字块刷新只重绘该区块。
  */
 import type { RefObject } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { Icon } from '../Icon'
-import { markdownForDisplay, type useAiExplain } from '../../lib/use-ai-explain'
+import AiMarkdownView, { type AiReviewTermRequest } from '../AiMarkdownView'
+import type { useAiExplain } from '../../lib/use-ai-explain'
 
 interface DictInlineAiSectionProps {
   sectionRef: RefObject<HTMLElement | null>
   ai: ReturnType<typeof useAiExplain>
   copied: boolean
+  sourceText: string
+  cfi?: string | null
+  contextBefore?: string
+  contextAfter?: string
+  onAddTermToReview?: (req: AiReviewTermRequest) => void
+  onLookupTerm?: (word: string, sentence: string) => void
   onStop: () => void
   onRetry: () => void
   onCopy: () => void
@@ -21,6 +26,12 @@ export default function DictInlineAiSection({
   sectionRef,
   ai,
   copied,
+  sourceText,
+  cfi,
+  contextBefore,
+  contextAfter,
+  onAddTermToReview,
+  onLookupTerm,
   onStop,
   onRetry,
   onCopy,
@@ -62,11 +73,13 @@ export default function DictInlineAiSection({
           <p className="ai-error__title">解释失败</p>
           <p className="ai-error__message">{ai.error}</p>
           <div className="ai-error__actions">
-            {ai.error?.includes('API Key') && onOpenSettings && (
-              <button className="btn btn--small" onClick={onOpenSettings}>
-                去设置 Key
-              </button>
-            )}
+            {(ai.error?.includes('API Key') ||
+              /HTTP (400|401|402|403|404)/.test(ai.error ?? '')) &&
+              onOpenSettings && (
+                <button className="btn btn--small" onClick={onOpenSettings}>
+                  {ai.error?.includes('API Key') ? '去设置 Key' : '去模型设置'}
+                </button>
+              )}
             <button className="btn btn--small" onClick={onRetry}>
               重试
             </button>
@@ -93,12 +106,16 @@ export default function DictInlineAiSection({
           )}
 
           {ai.content && (
-            <div className="ai-markdown">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {markdownForDisplay(ai.content, ai.phase === 'streaming')}
-              </ReactMarkdown>
-              {ai.phase === 'streaming' && <span className="ai-caret" />}
-            </div>
+            <AiMarkdownView
+              content={ai.content}
+              streaming={ai.phase === 'streaming'}
+              sourceText={sourceText}
+              cfi={cfi}
+              contextBefore={contextBefore}
+              contextAfter={contextAfter}
+              onAddTermToReview={onAddTermToReview}
+              onLookupTerm={onLookupTerm}
+            />
           )}
 
           {(ai.meta.fromCache ||

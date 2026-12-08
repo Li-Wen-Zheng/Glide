@@ -125,7 +125,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dict-panel__pin {
+  .dict-panel__pin,
+  .dict-panel__history-btn {
     transition: none;
   }
 }
@@ -248,6 +249,48 @@
   font-size: 14px;
   font-weight: 650;
   letter-spacing: 0.03em;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* 侧边固定 / 独立伴读窗的「前后词 / 前后 AI 记录」导航组 */
+.dict-panel__history {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--paper-sunken);
+  flex: 0 0 auto;
+}
+
+.dict-panel__history-btn {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--dict-soft);
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.dict-panel__history-btn:hover:not(:disabled) {
+  color: var(--dict-accent);
+  background: var(--accent-soft);
+}
+
+.dict-panel__history-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.dict-panel__history-btn:focus-visible {
+  outline: 2px solid var(--dict-accent);
+  outline-offset: 1px;
 }
 
 .dict-panel__source {

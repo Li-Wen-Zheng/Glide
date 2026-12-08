@@ -19,7 +19,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3b82f6.svg" alt="License: MIT" /></a>
-  <a href="https://github.com/Li-Wen-Zheng/Glide/releases/latest"><img src="https://img.shields.io/badge/release-v0.5.2-10b981.svg" alt="Release: v0.5.2" /></a>
+  <a href="https://github.com/Li-Wen-Zheng/Glide/releases/latest"><img src="https://img.shields.io/badge/release-v0.5.3-10b981.svg" alt="Release: v0.5.3" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg" alt="Platform: Windows 10/11" />
   <a href="https://li-wen-zheng.github.io/glide-site/"><img src="https://img.shields.io/badge/官网与在线体验-glide--site-d97706.svg" alt="Website: glide-site" /></a>
 </p>
@@ -83,7 +83,7 @@
 
 ### 下载安装包（推荐）
 
-前往 [GitHub Releases](https://github.com/Li-Wen-Zheng/Glide/releases/latest) 下载 `Glide-0.5.2-setup.exe`（Windows 10 / 11 x64，已内置离线英汉词典、离线发音词包与 18 本英文经典公版书），双击安装即可开箱使用。
+前往 [GitHub Releases](https://github.com/Li-Wen-Zheng/Glide/releases/latest) 下载 `Glide-0.5.3-setup.exe`（Windows 10 / 11 x64，已内置离线英汉词典、离线发音词包与 18 本英文经典公版书），双击安装即可开箱使用。
 
 ### 从源码运行（环境要求）
 - **Node.js >= 22.0.0**（使用 Node 内置 `node:sqlite` 与 `--experimental-strip-types`）

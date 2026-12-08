@@ -10,12 +10,14 @@
 |---|---|
 | `types.ts` | 全局类型契约与默认值：`AppApi`、Book、ReaderStyle、Highlight、Card、AI/TTS/免费翻译/交互/伴读独立窗配置、IPC 入参出参等 |
 | `companion.ts` | 伴读独立窗口纯几何逻辑：主窗口左右边缘磁吸/解吸、工作区裁剪、拖回主窗热区判定、八向缩放与吸附态调宽 |
+| `panel-history.ts` | 侧边固定分栏与独立伴读窗的统一查询历史栈（查词 + AI 精读 + 句子翻译前后切换、去重与上限裁剪） |
 | `utils.ts` | 纯工具函数：`clamp`、`toArrayBuffer` 等平台无关底层辅助 |
 | `shortcuts.ts` | 阅读器可配置快捷键：动作定义、默认表、绑定匹配/格式化、坏数据清洗 |
 | `reading-time.ts` | 阅读时长聚合、跨零点归属（算开始那天）、日历热力图分桶 |
 | `translate.ts` | 免 Key 免费句子翻译纯逻辑：语种自动判向、分块切分、微软必应/网易有道中国站回包解析 |
-| `ai/prompt.ts` | 划词解释提示词模板与消息组装（三段式输出结构） |
-| `ai/stream.ts` | OpenAI 兼容协议的 SSE 流式对话（主进程与浏览器共用，只用 fetch/TextDecoder/AbortSignal） |
+| `ai/prompt.ts` | 划词解释提示词模板、自定义提示词覆盖归一化与消息组装（`explain.v4` 四段式，含「固定搭配与常用表达」、主干拆解、词模式与追问） |
+| `ai/terms.ts` | AI 解释列表里的英文词/固定搭配提取与简明释义清洗，以及从原文（单句/多句段落）自动匹配所属句子与高亮区间 |
+| `ai/stream.ts` | OpenAI 兼容协议的 SSE 流式/非流式对话、HTTP 错误中文格式化 `formatAiHttpError` 与真实推理连通测试 `probeAiConnection`（主进程与浏览器共用，只用 fetch/TextDecoder/AbortSignal） |
 | `epub/metadata.ts` | 把 foliate 解析出的 title/author 多种形态拍平成可入库元数据 |
 | `epub/style.ts` | 由 `ReaderStyle` 生成注入书页 iframe 的 CSS（字号/行高/主题/字体/排版微调）与文档语言补全 `resolveDocumentLang` |
 | `export/markdown.ts` | 书籍 Markdown 导出：笔记/高亮、阅读时长、每日明细可独立勾选 |
@@ -24,8 +26,9 @@
 | `srs/grade.ts` | 评分映射：自评 + 揭示深度 + 反应时间 → Again/Hard/Good/Easy |
 | `srs/queue.ts` | 每日队列组装：到期卡、预算截断、学习步插队、句子队列上限 |
 | `srs/context.ts` | 合并多语境并去重，保留最完整元信息 |
-| `text/sentence.ts` | 从文字中找「光标所在的那一句」（边界用例被 `smoke:sentence` 钉死） |
+| `text/sentence.ts` | 从文字中找「光标所在的那一句」及多句切分 `splitSentences`（边界用例被 `smoke:sentence` 钉死） |
 | `text/morphology.ts` | 英文词形拆解，产出词库中可能存在的词根候选（同源词提示） |
 | `text/cardKind.ts` | 判定 word / phrase / sentence（建卡与迁移共用） |
+| `text/encounter.ts` | 「再遇见」单词与多词词组归一化、按块分词匹配与区间合并纯逻辑（主进程与渲染层共用） |
 
 相关改动步骤见 [conventions.md](conventions.md)。

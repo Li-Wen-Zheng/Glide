@@ -23,7 +23,7 @@ export function registerAiIpc(): void {
 
   ipcMain.handle('ai:explain', async (event, req: ExplainRequest) => {
     const { config, apiKey } = await resolveAiRuntime()
-    const { messages, templateId } = buildMessagesFor(req)
+    const { messages, templateId } = buildMessagesFor(req, config.prompts)
     // 缓存键 = 模型 + 模板版本 + 思考开关 + 完整对话内容。换模型、改模板或切思考都必须重新答。
     const promptHash = createHash('sha1')
       .update(

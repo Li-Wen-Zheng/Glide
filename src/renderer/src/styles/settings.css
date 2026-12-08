@@ -1509,3 +1509,48 @@
   background: var(--paper-sunken);
   border-radius: var(--radius-xs);
 }
+
+/* ---------------- AI 精读提示词编辑 ---------------- */
+.settings-prompt__tab {
+  gap: 5px;
+}
+
+.settings-prompt__dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+  flex: 0 0 auto;
+}
+
+.settings-prompt__label-row {
+  justify-content: space-between;
+}
+
+.settings-prompt__counter {
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-faint);
+}
+
+.field__input.settings-prompt__textarea {
+  width: 100%;
+  min-height: 220px;
+  max-height: 440px;
+  resize: vertical;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:root[data-theme='dark'] .settings-prompt__counter {
+  color: #7f786c;
+}
+
+:root[data-theme='dark'] .settings-prompt__dot {
+  background: #e0b56d;
+}

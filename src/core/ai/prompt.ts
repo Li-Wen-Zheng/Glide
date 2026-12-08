@@ -7,13 +7,17 @@
  * 结构（与用户确认过的样式一致）：
  *   翻译（原文由面板顶部固定区展示，答案不再复述）
  *   1. 结构分析
- *   2. 分句逐层拆解（含逐词/短语解析）
- *   3. 整体结构
+ *   2. 固定搭配与常用表达
+ *   3. 分句逐层拆解（含逐词/短语解析）
+ *   4. 整体结构
  */
-import type { ExplainRequest } from '../types'
+import type { AiPromptKind, AiPromptOverrides, ExplainRequest } from '../types'
+
+/** 单条自定义系统提示词的最大字符数，防止误粘贴超大文本撑爆请求 */
+export const AI_PROMPT_MAX_CHARS = 12_000
 
 /** 模板版本号：改模板时必须一起改它，否则旧缓存会被当成新答案复用 */
-export const EXPLAIN_TEMPLATE_ID = 'explain.v3'
+export const EXPLAIN_TEMPLATE_ID = 'explain.v4'
 
 export const EXPLAIN_SYSTEM_PROMPT = `你是一位面向中文母语学习者的英语精读老师。用户会给你一段英文原文（可能是一个短语、一个句子或一段话），可能附带上下文。
 
@@ -26,7 +30,14 @@ export const EXPLAIN_SYSTEM_PROMPT = `你是一位面向中文母语学习者的
 
 用一两句话说明这段原文的整体语法结构。开头用"这是一个……"的句式，例如："这是一个由 and 连接的动词短语（主谓结构），承前省略了主语（应为 I）。"
 
-## 2. 分句逐层拆解（含逐词/短语解析）
+## 2. 固定搭配与常用表达
+
+列出这段原文中出现的固定搭配、动词短语、介词短语、习语或高频句型结构（尽量写出通用原型，如 \`take ... for granted\`、\`in terms of\`；若原句用了变形可在括号内注明原文形式）。每条按下面格式写：
+- **英文搭配**："中文意思"，简明用法说明（如常接名词 / doing / to do，或在本句中的语境作用）
+
+如果原文确实非常简短且没有明显的固定搭配，只写一句"本句无明显固定搭配。"即可，不要硬凑。
+
+## 3. 分句逐层拆解（含逐词/短语解析）
 
 - **第一层片段（按原文顺序）**
   - 词或短语：词性与语法成分，"中文释义"，必要的补充说明（如承前省略、指代对象）
@@ -34,16 +45,16 @@ export const EXPLAIN_SYSTEM_PROMPT = `你是一位面向中文母语学习者的
 
 如果原文有多层结构，用缩进表示层级。
 
-## 3. 整体结构
+## 4. 整体结构
 
 > 用斜杠分隔的整体结构，例如：and / meant / it
 
 补充要求：
 - 原文已经显示在阅读面板顶部，不要在回答里复述原文；回答从 **翻译** 直接开始。
-- 全部用中文讲解，英文只出现在被解析的词句里。
+- 全部用中文讲解，英文只出现在被解析的词句和固定搭配里。
 - 拆解顺序与原文从左到右一致，不要遗漏功能词。
 - 不要举原文之外的例句，不要写"希望对你有帮助"这类客套话。
-- 原文很短（一两个词）时，第 2 部分就逐个词拆；原文是整段时，先切分句子再拆词。`
+- 原文很短（一两个词）时，第 3 部分就逐个词拆；原文是整段时，先切分句子再拆词。`
 
 export interface ChatMessage {
   /** assistant 只为「同一张卡片里的追问」回放上一轮答案而存在 */
@@ -57,7 +68,7 @@ export interface ChatMessage {
  * 整句模式的快捷指令「拆分句子主干」用的独立模板。
  *
  * 为什么单独一个 id：这是同一段原文的另一种答案（只要骨架、不要翻译），
- * 让它和 `explain.v3` 共用缓存会让用户点了按钮却看到上一次的整段解释。
+ * 让它和 `explain.v4` 共用缓存会让用户点了按钮却看到上一次的整段解释。
  * 改模板时同样要升版本号。
  */
 export const BACKBONE_TEMPLATE_ID = 'explain.backbone.v1'
@@ -90,7 +101,7 @@ export const BACKBONE_SYSTEM_PROMPT = `你是面向中文母语学习者的英�
  */
 const FOLLOW_UP_RULE = `这是一次追问：用户已经在上面看过这段原文的完整解释，现在只问其中一个点。
 要求：
-- 只回答这一次问的问题，不要重讲整段原文，不要复述上面已经说过的内容，也不要重新输出「翻译 / 结构分析 / 逐词拆解」这些段落。
+- 只回答这一次问的问题，不要重讲整段原文，不要复述上面已经说过的内容，也不要重新输出「翻译 / 结构分析 / 固定搭配 / 逐词拆解」这些段落。
 - 先给结论（一两句），必要再补一句依据；整段回答控制在 200 字以内。
 - 不要开场白、不要"希望能帮到你"这类客套话。
 - 问题涉及原文之外的信息（语感、常见用法）时，先说明这是基于语法或语感的推断。
@@ -188,15 +199,51 @@ export function buildWordUserContent(req: ExplainRequest): string {
     .join('\n')
 }
 
+/** 内置默认系统提示词映射表（供设置页展示默认模板与恢复默认使用） */
+export const DEFAULT_AI_SYSTEM_PROMPTS: Record<AiPromptKind, string> = {
+  explain: EXPLAIN_SYSTEM_PROMPT,
+  word: WORD_SYSTEM_PROMPT,
+  backbone: BACKBONE_SYSTEM_PROMPT
+}
+
+/**
+ * 归一化单条自定义系统提示词：
+ * - 统一换行符并裁剪首尾空白
+ * - 留空或与内置默认完全一致时返回空字符串（视为使用内置默认）
+ * - 超出长度上限时安全截断
+ */
+export function normalizeAiPromptOverride(raw: unknown, defaultPrompt: string): string {
+  if (typeof raw !== 'string') return ''
+  const normalized = raw.replace(/\r\n?/g, '\n').trim()
+  if (!normalized) return ''
+  const defaultNormalized = defaultPrompt.replace(/\r\n?/g, '\n').trim()
+  if (normalized === defaultNormalized) return ''
+  return normalized.slice(0, AI_PROMPT_MAX_CHARS)
+}
+
+/** 归一化整套自定义系统提示词覆盖表（兼容老数据 / 缺失键） */
+export function normalizeAiPrompts(input: unknown): AiPromptOverrides {
+  const raw = (input ?? {}) as Partial<Record<AiPromptKind, unknown>>
+  return {
+    explain: normalizeAiPromptOverride(raw.explain, EXPLAIN_SYSTEM_PROMPT),
+    word: normalizeAiPromptOverride(raw.word, WORD_SYSTEM_PROMPT),
+    backbone: normalizeAiPromptOverride(raw.backbone, BACKBONE_SYSTEM_PROMPT)
+  }
+}
+
+/** 自定义提示词模板 id 后缀：与默认模板区分，便于缓存统计与排障 */
+const CUSTOM_TEMPLATE_SUFFIX = '.custom'
+
 /**
  * 组装一次解释请求的 messages，并给出缓存用的模板 id。
  *
- * **纯函数**：同样的 req 永远得到同样的 messages / templateId——prompt-hash 缓存
+ * **纯函数**：同样的 req + prompts 永远得到同样的 messages / templateId——prompt-hash 缓存
  * （ipc/ai.ts、web-api.ts）直接拿它算 key，这里一旦掺进时间、随机数或外部状态，
  * 缓存就永远不命中。
  *
  * 模式与 id 的对应：
- * - 整句精读 `explain.v3` / 主干拆解 `explain.backbone.v1` / 词义 `word.v1`
+ * - 整句精读 `explain.v4` / 主干拆解 `explain.backbone.v1` / 词义 `word.v1`
+ * - 使用用户自定义提示词时在上述 id 后加 `.custom`
  * - 追问在这三个 id 后加 `.followup`：追问的答案只属于这一轮对话，
  *   不能和同一句的首次解释共用缓存。
  *
@@ -205,7 +252,10 @@ export function buildWordUserContent(req: ExplainRequest): string {
  * 原始内容必须重新带上：主进程与浏览器预览都是无状态请求，
  * 少了它模型不知道"这里 / 这个时态"指的是哪句。
  */
-export function buildMessagesFor(req: ExplainRequest): {
+export function buildMessagesFor(
+  req: ExplainRequest,
+  prompts?: Partial<AiPromptOverrides> | null
+): {
   messages: ChatMessage[]
   templateId: string
 } {
@@ -215,16 +265,19 @@ export function buildMessagesFor(req: ExplainRequest): {
   const isBackbone = req.instruction === 'backbone'
   const isWord = !isBackbone && req.mode === 'word' && Boolean(req.word?.trim())
 
-  const baseTemplateId = isBackbone
+  const kind: AiPromptKind = isBackbone ? 'backbone' : isWord ? 'word' : 'explain'
+  const defaultTemplateId = isBackbone
     ? BACKBONE_TEMPLATE_ID
     : isWord
       ? WORD_TEMPLATE_ID
       : EXPLAIN_TEMPLATE_ID
-  const baseSystem = isBackbone
-    ? BACKBONE_SYSTEM_PROMPT
-    : isWord
-      ? WORD_SYSTEM_PROMPT
-      : EXPLAIN_SYSTEM_PROMPT
+  const defaultSystem = DEFAULT_AI_SYSTEM_PROMPTS[kind]
+  const customSystem = normalizeAiPromptOverride(prompts?.[kind], defaultSystem)
+
+  const baseTemplateId = customSystem
+    ? `${defaultTemplateId}${CUSTOM_TEMPLATE_SUFFIX}`
+    : defaultTemplateId
+  const baseSystem = customSystem || defaultSystem
 
   const messages: ChatMessage[] = [
     { role: 'system', content: isFollowUp ? `${baseSystem}\n\n${FOLLOW_UP_RULE}` : baseSystem },

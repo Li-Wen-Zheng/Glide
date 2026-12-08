@@ -80,6 +80,11 @@ export function invalidateWordKnowledgeCache(): void {
   knowledgeRevision += 1
 }
 
+/** 供同进程只读缓存（如再遇见多词词组索引）复用同一套卡片变更版本号 */
+export function getWordKnowledgeRevision(): number {
+  return knowledgeRevision
+}
+
 function syncCache(): void {
   const db = getDb()
   if (db !== cacheDb || knowledgeRevision !== cacheVersion) {

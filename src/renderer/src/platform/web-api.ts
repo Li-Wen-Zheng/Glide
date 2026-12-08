@@ -30,6 +30,7 @@ import { clamp, toArrayBuffer } from '@core/utils'
 import {
   DEFAULT_AI_BASE_URL,
   DEFAULT_AI_MODEL,
+  DEFAULT_AI_PROMPTS,
   DEFAULT_FREE_TRANSLATE,
   DEFAULT_READER_STYLE,
   DEFAULT_TTS_CACHE_MAX_MB,
@@ -40,8 +41,8 @@ import {
   normalizeFreeTranslateConfig,
   normalizeInteraction
 } from '@core/types'
-import { buildMessagesFor } from '@core/ai/prompt'
-import { streamChat } from '@core/ai/stream'
+import { buildMessagesFor, normalizeAiPrompts } from '@core/ai/prompt'
+import { probeAiConnection, streamChat } from '@core/ai/stream'
 import { allocateUniqueFileNames, buildBookExportMarkdown, safeExportFileName } from '@core/export/markdown'
 import { aggregateReadingSessions, buildDayHourlyBuckets } from '@core/reading-time'
 import { sanitizeShortcuts } from '@core/shortcuts'
@@ -385,9 +386,15 @@ function readAiConfig(): AiConfig {
   const saved = readJson<Omit<AiConfig, 'hasKey'>>(LS.ai, {
     baseUrl: DEFAULT_AI_BASE_URL,
     model: DEFAULT_AI_MODEL,
-    thinking: false
+    thinking: false,
+    prompts: DEFAULT_AI_PROMPTS
   })
-  return { ...normalizeAiConfig(saved), hasKey: Boolean(readApiKey()) }
+  const normalized = normalizeAiConfig(saved)
+  return {
+    ...normalized,
+    prompts: normalizeAiPrompts(normalized.prompts),
+    hasKey: Boolean(readApiKey())
+  }
 }
 
 /** 浏览器只存音色和语速偏好，实际发声走系统语音 */
@@ -823,10 +830,15 @@ export function createWebApi(): AppApi {
     ai: {
       getConfig: async () => readAiConfig(),
       saveConfig: async (input: AiConfigInput) => {
+        const prev = readAiConfig()
+        const prompts = input.prompts
+          ? normalizeAiPrompts({ ...prev.prompts, ...input.prompts })
+          : prev.prompts
         writeJson(LS.ai, {
           baseUrl: input.baseUrl.trim() || DEFAULT_AI_BASE_URL,
           model: input.model.trim() || DEFAULT_AI_MODEL,
-          thinking: Boolean(input.thinking)
+          thinking: Boolean(input.thinking),
+          prompts
         } satisfies Omit<AiConfig, 'hasKey'>)
         if (input.apiKey !== undefined) writeApiKey(input.apiKey.trim())
         return readAiConfig()
@@ -834,38 +846,21 @@ export function createWebApi(): AppApi {
       test: async (): Promise<AiTestResult> => {
         const apiKey = readApiKey()
         if (!apiKey) return { ok: false, message: '还没有配置 API Key' }
-        const config = readAiConfig()
-        try {
-          const response = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/models`, {
-            headers: { Authorization: `Bearer ${apiKey}` },
-            signal: AbortSignal.timeout(15_000)
-          })
-          if (!response.ok) {
-            const body = await response.text()
-            return { ok: false, message: `接口返回 HTTP ${response.status}：${body.slice(0, 200)}` }
-          }
-          const data = (await response.json()) as { data?: Array<{ id?: string }> }
-          const models = (data.data ?? []).map((m) => m.id).filter((id): id is string => !!id)
-          if (models.length && !models.includes(config.model)) {
-            return {
-              ok: true,
-              message: `连接正常，但模型列表里没有 ${config.model}（可用：${models.join('、')}）`
-            }
-          }
-          return { ok: true, message: `连接正常（${models.join('、') || '未返回模型列表'}）` }
-        } catch (error) {
-          const message = error instanceof Error ? error.message : String(error)
-          return { ok: false, message: `连接失败：${message}` }
-        }
+        return probeAiConnection({ config: readAiConfig(), apiKey })
       },
       explain: async (req) => {
         const config = readAiConfig()
         // 提示词模板来自 core/，与桌面版完全同一份，两端回答结构才不会分叉
-        const { messages, templateId } = buildMessagesFor(req)
+        const { messages, templateId } = buildMessagesFor(req, config.prompts)
 
-        // 缓存键 = 模型 + 模板版本 + 完整对话内容
+        // 缓存键 = 模型 + 模板版本 + 思考开关 + 完整对话内容
         const promptHash = hashKey(
-          [config.model, templateId, ...messages.map((message) => message.content)].join('\u0000')
+          [
+            config.model,
+            templateId,
+            String(config.thinking),
+            ...messages.map((message) => message.content)
+          ].join('\u0000')
         )
         const cached = aiState.cache.get(promptHash)
         if (cached) {

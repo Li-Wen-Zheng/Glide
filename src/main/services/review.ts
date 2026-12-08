@@ -701,7 +701,7 @@ export function resetProgress(cardIds: string[]): CardBatchResult {
  * 渲染层拿它给正文画极浅虚线下划线（可优化项 3）；没有可加成的卡时也照样返回词形。
  * 提示词形不受「每卡每天一次」闸门限制：今天刚收的词、今天复习过的词也要在书里认出来。
  */
-export function encounter(lemmas: string[]): EncounterResult {
+export function encounter(lemmas: string[], pageText?: string): EncounterResult {
   const cleaned = [
     ...new Set(
       (lemmas ?? [])
@@ -710,9 +710,13 @@ export function encounter(lemmas: string[]): EncounterResult {
         .filter((lemma) => !!lemma)
     )
   ]
-  if (!cleaned.length) return { added: 0, lemmas: [] }
-  // 单次查询同时取出今日需提示的在学词形与今日可加成的活卡
-  const { activeCards: cards, learningLemmas: hitLemmas } = findEncounterByLemmas(cleaned)
+  const cleanPageText = typeof pageText === 'string' && pageText.trim() ? pageText : undefined
+  if (!cleaned.length && !cleanPageText) return { added: 0, lemmas: [] }
+  // 单次查询同时取出今日需提示的在学词形（含多词词组）与今日可加成的活卡
+  const { activeCards: cards, learningLemmas: hitLemmas } = findEncounterByLemmas(
+    cleaned,
+    cleanPageText
+  )
   if (!cards.length) return { added: 0, lemmas: hitLemmas }
 
   const pending = cards.filter(

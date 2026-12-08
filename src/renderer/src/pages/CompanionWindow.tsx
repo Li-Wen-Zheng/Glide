@@ -18,7 +18,9 @@ import type {
 } from '@core/types'
 import DictPanel from '../components/DictPanel'
 import AiPanel, { type AiWordHit } from '../components/AiPanel'
+import type { AiReviewTermRequest } from '../components/AiMarkdownView'
 import { Icon } from '../components/Icon'
+import { isInteractiveInputFocused } from '../lib/dom-utils'
 import type { BookOccurrences, DictOccurrence } from '../lib/dict-occurrences'
 import '../styles/companion.css'
 
@@ -86,6 +88,22 @@ export default function CompanionWindow(): React.JSX.Element {
       if (event.key === 'Escape') {
         event.preventDefault()
         window.api.companion.dispatchAction({ type: 'close' })
+        return
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        !isInteractiveInputFocused(event.target as Element | null)
+      ) {
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          window.api.companion.dispatchAction({ type: 'history-nav', delta: -1 })
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          window.api.companion.dispatchAction({ type: 'history-nav', delta: 1 })
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -223,6 +241,31 @@ export default function CompanionWindow(): React.JSX.Element {
     })
   }, [])
 
+  const handleLookupTerm = useCallback((word: string, sentence: string) => {
+    window.api.companion.dispatchAction({
+      type: 'lookup-word',
+      word,
+      sentence
+    })
+  }, [])
+
+  const handleAddTermToReview = useCallback((req: AiReviewTermRequest) => {
+    window.api.companion.dispatchAction({
+      type: 'add-term-to-review',
+      ...req
+    })
+  }, [])
+
+  const historyNav = useMemo(() => {
+    const info = payload?.history
+    if (!info) return undefined
+    return {
+      ...info,
+      onBack: () => window.api.companion.dispatchAction({ type: 'history-nav', delta: -1 }),
+      onForward: () => window.api.companion.dispatchAction({ type: 'history-nav', delta: 1 })
+    }
+  }, [payload?.history])
+
   const toolBtnClass = payload?.kind === 'dict' ? 'dict-panel__tool-btn' : 'ai-panel__tool-btn'
 
   const headerControls = (
@@ -319,6 +362,9 @@ export default function CompanionWindow(): React.JSX.Element {
                 ? (gloss) => window.api.companion.dispatchAction({ type: 'add-to-review', gloss })
                 : undefined
             }
+            onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
+            onLookupTerm={handleLookupTerm}
+            historyNav={historyNav}
             occurrences={occurrencesAdapter}
             position={payload.position}
             onJump={handleJumpOccurrence}
@@ -356,6 +402,9 @@ export default function CompanionWindow(): React.JSX.Element {
               })
             }}
             onWordMenu={handleAiWordMenu}
+            onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
+            onLookupTerm={handleLookupTerm}
+            historyNav={historyNav}
             onClose={closePanel}
             onOpenSettings={() => window.api.companion.dispatchAction({ type: 'open-settings' })}
             detached

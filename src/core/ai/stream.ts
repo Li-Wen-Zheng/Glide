@@ -8,6 +8,7 @@
  * 依赖限制：只用 fetch / TextDecoder / AbortSignal，这三样在 Node 与浏览器里都有，
  * 所以这里不引任何 Node 内置模块，两种壳可以共用。
  */
+import type { AiTestResult } from '../types'
 import type { ChatMessage } from './prompt'
 
 /**
@@ -23,6 +24,95 @@ export function candidateEndpoints(baseUrl: string): string[] {
   if (/\/chat\/completions$/.test(base)) return [base]
   if (/\/v1$/.test(base)) return [`${base}/chat/completions`]
   return [`${base}/chat/completions`, `${base}/v1/chat/completions`]
+}
+
+export interface AiHttpErrorContext {
+  baseUrl?: string
+  model?: string
+}
+
+function extractApiErrorDetail(rawBody: string): { detail: string; code: string } {
+  const trimmed = rawBody.trim()
+  if (!trimmed) return { detail: '', code: '' }
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      error?: string | { message?: unknown; code?: unknown; type?: unknown }
+      message?: unknown
+      error_msg?: unknown
+      code?: unknown
+    }
+    let detail = ''
+    let code = ''
+    if (typeof parsed.error === 'string') {
+      detail = parsed.error
+    } else if (parsed.error && typeof parsed.error === 'object') {
+      if (typeof parsed.error.message === 'string') detail = parsed.error.message
+      if (parsed.error.code !== undefined && parsed.error.code !== null) {
+        code = String(parsed.error.code)
+      }
+    }
+    if (!detail && typeof parsed.message === 'string') detail = parsed.message
+    if (!detail && typeof parsed.error_msg === 'string') detail = parsed.error_msg
+    if (!code && parsed.code !== undefined && parsed.code !== null) code = String(parsed.code)
+    if (detail) return { detail: detail.trim().slice(0, 420), code }
+  } catch {
+    // 非 JSON 响应体，直接回退截断原文
+  }
+  return { detail: trimmed.slice(0, 300), code: '' }
+}
+
+/**
+ * 把 OpenAI 兼容接口的 HTTP 错误格式化成可读中文提示（保留解码后的原始信息，避免截断半截 JSON）。
+ */
+export function formatAiHttpError(
+  status: number,
+  rawBody: string,
+  context?: AiHttpErrorContext
+): string {
+  const { detail, code } = extractApiErrorDetail(rawBody)
+  const lower = detail.toLowerCase()
+  const isTokenHub = (context?.baseUrl ?? '').toLowerCase().includes('tokenhub.tencentmaas.com')
+  const tail = detail ? `\n原始信息：${detail}` : ''
+
+  if (
+    status === 402 ||
+    code === '401008' ||
+    lower.includes('free trial quota') ||
+    lower.includes('postpaid billing') ||
+    lower.includes('insufficient_quota') ||
+    lower.includes('insufficient balance')
+  ) {
+    if (lower.includes('free trial quota') || lower.includes('postpaid billing') || code === '401008') {
+      const planHint = isTokenHub
+        ? '；若使用 Token Plan 订阅 Key（sk-tp- 开头），请将接口地址改为 https://tokenhub.tencentmaas.com/plan/v3'
+        : ''
+      return `免费试用额度已用完且未开启后付费（HTTP ${status}）：请前往服务商控制台开启按量后付费或充值${planHint}，也可尝试换用仍有额度的模型。${tail}`
+    }
+    return `账户余额不足或额度已用完（HTTP ${status}）：请前往服务商控制台检查余额、套餐或计费状态。${tail}`
+  }
+
+  if (status === 401) {
+    return `API Key 无效、已过期或与当前接口地址不匹配（HTTP 401）。${tail}`
+  }
+  if (status === 403) {
+    const modelPart = context?.model ? `「${context.model}」` : '该模型'
+    return `当前账号或 API Key 无权调用${modelPart}（HTTP 403）。${tail}`
+  }
+  if (status === 429) {
+    return `请求过于频繁或触发配额/限流限制（HTTP 429），请稍后重试。${tail}`
+  }
+  if (status === 404) {
+    return detail
+      ? `接口地址或模型不存在（HTTP 404）：${detail}`
+      : '接口地址不存在（HTTP 404），请检查接口地址与模型名称。'
+  }
+  if (status === 400) {
+    return `请求参数或模型名称不被接口接受（HTTP 400）${detail ? `：${detail}` : '。'}`
+  }
+  if (status >= 500) {
+    return `模型服务暂时异常（HTTP ${status}），请稍后重试。${tail}`
+  }
+  return `接口返回 HTTP ${status}：${detail || '未知错误'}`
 }
 
 export interface StreamChatConfig {
@@ -80,6 +170,10 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
   applyThinking(body, options.config)
 
   let lastError: Error | null = null
+  const errorContext: AiHttpErrorContext = {
+    baseUrl: options.config.baseUrl,
+    model: options.config.model
+  }
 
   for (const endpoint of candidateEndpoints(options.config.baseUrl)) {
     let response: Response
@@ -99,12 +193,13 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
     }
 
     if (response.status === 404) {
-      lastError = new Error(`接口地址不存在（404）：${endpoint}`)
+      const text = await response.text().catch(() => '')
+      lastError = new Error(formatAiHttpError(404, text, errorContext))
       continue
     }
     if (!response.ok) {
       const text = await response.text().catch(() => '')
-      throw new Error(`接口返回 HTTP ${response.status}：${text.slice(0, 300)}`)
+      throw new Error(formatAiHttpError(response.status, text, errorContext))
     }
     return readSse(response, options)
   }
@@ -115,8 +210,8 @@ export async function streamChat(options: StreamChatOptions): Promise<StreamChat
 /**
  * 一次性（非流式）对话，给「不需要边打字边看」的短任务用。
  *
- * 目前只有复习卡补全（句中释义 + 整句翻译，D85）用它：调用方要的是完整 JSON，
- * 流式反而要在外面再拼一次。其余协议细节与 streamChat 保持一致。
+ * 用于复习卡补全（句中释义 + 整句翻译，D85）与连通性实测（probeAiConnection）：
+ * 协议细节与 streamChat 保持一致。
  */
 export interface CompleteChatOptions {
   config: StreamChatConfig
@@ -144,6 +239,10 @@ export async function completeChat(options: CompleteChatOptions): Promise<Comple
   applyThinking(body, options.config)
 
   let lastError: Error | null = null
+  const errorContext: AiHttpErrorContext = {
+    baseUrl: options.config.baseUrl,
+    model: options.config.model
+  }
 
   for (const endpoint of candidateEndpoints(options.config.baseUrl)) {
     const response = await fetch(endpoint, {
@@ -162,26 +261,80 @@ export async function completeChat(options: CompleteChatOptions): Promise<Comple
     })
 
     if (response.status === 404) {
-      lastError = new Error(`接口地址不存在（404）：${endpoint}`)
+      const text = await response.text().catch(() => '')
+      lastError = new Error(formatAiHttpError(404, text, errorContext))
       continue
     }
     if (!response.ok) {
       const text = await response.text().catch(() => '')
-      throw new Error(`接口返回 HTTP ${response.status}：${text.slice(0, 300)}`)
+      throw new Error(formatAiHttpError(response.status, text, errorContext))
     }
 
-    const data = (await response.json()) as {
+    const rawText = await response.text().catch(() => '')
+    let data: {
+      error?: unknown
       choices?: Array<{ message?: { content?: string | null } }>
       usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
+    try {
+      data = JSON.parse(rawText) as typeof data
+    } catch {
+      throw new Error('接口返回了非 JSON 响应，请检查接口地址是否正确')
+    }
+    if (data.error && !data.choices?.length) {
+      throw new Error(formatAiHttpError(200, rawText, errorContext))
+    }
+    if (!Array.isArray(data.choices) || data.choices.length === 0) {
+      throw new Error('接口未返回有效的模型回复，请检查接口地址与模型名称')
+    }
     return {
-      content: data.choices?.[0]?.message?.content ?? '',
+      content: data.choices[0]?.message?.content ?? '',
       inputTokens: data.usage?.prompt_tokens,
       outputTokens: data.usage?.completion_tokens
     }
   }
 
   throw lastError ?? new Error('没有可用的接口地址')
+}
+
+export interface ProbeAiConnectionOptions {
+  config: StreamChatConfig
+  apiKey: string
+  signal?: AbortSignal
+}
+
+/**
+ * 真实探测 AI 配置是否可用（主进程与浏览器预览共用）。
+ *
+ * 不再只调 GET /models：很多网关（如腾讯云 TokenHub）允许拉取模型列表，
+ * 但实际推理会因为免费试用额度用完/未开后付费（HTTP 402）、模型无权限（403）
+ * 或路径/参数不兼容而失败。这里发一次极短的 chat/completions 实测，
+ * 与真实精读走完全一致的端点尝试、思考参数与错误解析逻辑。
+ */
+export async function probeAiConnection(options: ProbeAiConnectionOptions): Promise<AiTestResult> {
+  const signal = options.signal ?? AbortSignal.timeout(20_000)
+  const startedAt = Date.now()
+  try {
+    await completeChat({
+      config: options.config,
+      apiKey: options.apiKey,
+      messages: [{ role: 'user', content: 'Hi' }],
+      signal,
+      maxTokens: 16,
+      temperature: 0
+    })
+    const latencyMs = Math.max(1, Date.now() - startedAt)
+    return {
+      ok: true,
+      message: `连接正常，模型 ${options.config.model} 推理可用（耗时 ${latencyMs} ms）`
+    }
+  } catch (error) {
+    if (signal.aborted) {
+      return { ok: false, message: '连接超时，请检查网络或接口地址' }
+    }
+    const detail = error instanceof Error ? error.message : String(error)
+    return { ok: false, message: detail }
+  }
 }
 
 /** 逐块解析 SSE：`data: {...}` 每块是一个 delta，`[DONE]` 结束 */

@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
-import type { DictEntry, DictLookupResult, DictSense, ExplainRequest } from '@core/types'
+import type {
+  DictEntry,
+  DictLookupResult,
+  DictSense,
+  ExplainRequest,
+  PanelHistoryNavInfo
+} from '@core/types'
 import { DEFAULT_READER_STYLE, DICT_FONT_SIZE_MAX, DICT_FONT_SIZE_MIN } from '@core/types'
 import { clamp } from '@core/utils'
 import { formatBinding } from '@core/shortcuts'
 import { Icon } from './Icon'
 import SoundButton from './SoundButton'
+import type { AiReviewTermRequest } from './AiMarkdownView'
 import DictInlineAiSection from './dict/DictInlineAiSection'
 import DictOccurrencesSection from './dict/DictOccurrencesSection'
 import { resolveWordPackAudio, useTtsSlot, type WordPackResolution } from '../lib/use-tts-slot'
@@ -96,6 +103,15 @@ interface DictPanelProps {
   onClose: () => void
   /** 快速加入复习（面板底部主按钮）；gloss 是本次能猜到的句中释义，猜不到传空字符串 */
   onAddToReview?: (gloss: string) => void
+  /** 内嵌 AI 解释中的词/词组加入复习（自动联动文章原句） */
+  onAddTermToReview?: (req: AiReviewTermRequest) => void
+  /** 内嵌 AI 解释中点击查词 */
+  onLookupTerm?: (word: string, sentence: string) => void
+  /** 固定在侧边分栏或伴读独立窗时的前后查询历史切换 */
+  historyNav?: PanelHistoryNavInfo & {
+    onBack: () => void
+    onForward: () => void
+  }
   /** 弹窗内「问 AI（此处意思）」需要的书本与所在句上下文 */
   bookId?: string | null
   bookTitle?: string
@@ -507,6 +523,18 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
   const headerPointerDown = detached ? props.onCompanionHeaderPointerDown : onHeaderPointerDown
   const headerPointerMove = detached ? props.onCompanionHeaderPointerMove : onDragPointerMove
   const headerPointerUp = detached ? props.onCompanionHeaderPointerUp : onDragPointerUp
+  const showHistoryNav = Boolean((pinned || detached) && props.historyNav)
+
+  const handlePanelMouseUp = (event: React.MouseEvent<HTMLElement>): void => {
+    if (!showHistoryNav || !props.historyNav) return
+    if (event.button === 3 && props.historyNav.canBack) {
+      event.preventDefault()
+      props.historyNav.onBack()
+    } else if (event.button === 4 && props.historyNav.canForward) {
+      event.preventDefault()
+      props.historyNav.onForward()
+    }
+  }
 
   return (
     <div
@@ -538,6 +566,7 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
         className={`dict-panel${interacting ? ' is-interacting' : ''}`}
         style={{ '--dict-fs': `${fontSize}px` } as React.CSSProperties}
         aria-label="查词"
+        onMouseUp={handlePanelMouseUp}
         {...tiltHandlers}
       >
         <header
@@ -564,6 +593,45 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
             <Icon name="dict" size={15} />
           </span>
           <span className="dict-panel__title">查词</span>
+          {showHistoryNav && props.historyNav && (
+            <div
+              className="dict-panel__history"
+              role="group"
+              aria-label="查询历史前后切换"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="dict-panel__history-btn"
+                data-panel-history="back"
+                disabled={!props.historyNav.canBack}
+                onClick={props.historyNav.onBack}
+                title={
+                  props.historyNav.canBack
+                    ? `上一条：${props.historyNav.backLabel ?? ''}（Alt+←）`
+                    : '没有更早的查询记录'
+                }
+                aria-label="上一条查询记录"
+              >
+                <Icon name="chevron-left" size={13} />
+              </button>
+              <button
+                type="button"
+                className="dict-panel__history-btn"
+                data-panel-history="forward"
+                disabled={!props.historyNav.canForward}
+                onClick={props.historyNav.onForward}
+                title={
+                  props.historyNav.canForward
+                    ? `下一条：${props.historyNav.forwardLabel ?? ''}（Alt+→）`
+                    : '已是最新一条'
+                }
+                aria-label="下一条查询记录"
+              >
+                <Icon name="chevron-right" size={13} />
+              </button>
+            </div>
+          )}
           {entry && (
             <span className="dict-panel__source">{SOURCE_LABEL[entry.source] ?? entry.source}</span>
           )}
@@ -757,6 +825,12 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
               sectionRef={aiSectionRef}
               ai={ai}
               copied={aiCopied}
+              sourceText={props.sentence?.trim() || activeWord}
+              cfi={props.cfi}
+              contextBefore={props.contextBefore}
+              contextAfter={props.contextAfter}
+              onAddTermToReview={props.onAddTermToReview}
+              onLookupTerm={props.onLookupTerm}
               onStop={ai.stop}
               onRetry={() => setAiNonce((n) => n + 1)}
               onCopy={() => void copyAi()}

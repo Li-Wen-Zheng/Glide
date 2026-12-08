@@ -5,10 +5,16 @@ import type {
   ReviewSrs
 } from '@core/types'
 import type { QueueRow } from '@core/srs/queue'
+import {
+  createEncounterMatcher,
+  matchEncounterPhrasesInText,
+  parseEncounterPhrase,
+  type EncounterMatcher
+} from '@core/text/encounter'
 import { getDb } from '../../connection'
 import { withTx } from '../../tx'
 import { getTodayTotalReadingSeconds } from '../readingTime'
-import { invalidateWordKnowledgeCache } from '../wordKnowledge'
+import { getWordKnowledgeRevision, invalidateWordKnowledgeCache } from '../wordKnowledge'
 import { getCard, listContexts } from './crud'
 import {
   SRS_JOINED_COLUMNS,
@@ -367,16 +373,72 @@ export function stats(now: number): ReviewStatsRow {
   }
 }
 
+let phraseCacheDb: unknown = null
+let phraseCacheRevision = -1
+let phraseCacheMatcher: EncounterMatcher | null = null
+
+/** 缓存当前库内所有未毕业的多词词组匹配器，随 wordKnowledgeRevision 同步失效 */
+function getActivePhraseMatcher(): EncounterMatcher {
+  const db = getDb()
+  const rev = getWordKnowledgeRevision()
+  if (phraseCacheMatcher && phraseCacheDb === db && phraseCacheRevision === rev) {
+    return phraseCacheMatcher
+  }
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT c.lemma
+         FROM cards c
+         JOIN cards_srs s ON s.card_id = c.id
+        WHERE c.kind IN ('word', 'phrase')
+          AND c.lemma IS NOT NULL
+          AND (c.kind = 'phrase' OR instr(c.lemma, ' ') > 0)
+          AND s.mastered = 0`
+    )
+    .all() as unknown as Array<{ lemma: string | null }>
+  const phraseLemmas: string[] = []
+  for (const row of rows) {
+    if (typeof row.lemma !== 'string') continue
+    const parsed = parseEncounterPhrase(row.lemma)
+    if (parsed) phraseLemmas.push(parsed.lemma)
+  }
+  phraseCacheMatcher = createEncounterMatcher(phraseLemmas)
+  phraseCacheDb = db
+  phraseCacheRevision = rev
+  return phraseCacheMatcher
+}
+
 /**
- * 「再遇见」单次查询：合并取出所有在学卡片（用于今日提示词形集合），
+ * 「再遇见」单次查询：合并取出所有在学卡片（含单词与多词词组，用于今日提示词形集合），
  * 并在内存中拆出今日尚未加成过的活卡集合（走 idx_cards_lemma 部分索引）。
  */
-export function findEncounterByLemmas(lemmas: string[]): {
+export function findEncounterByLemmas(
+  lemmas: string[],
+  pageText?: string
+): {
   activeCards: CardWithContexts[]
   learningLemmas: string[]
 } {
-  if (!lemmas.length) return { activeCards: [], learningLemmas: [] }
-  const normalized = lemmas.map((l) => l.toLowerCase())
+  const lookupSet = new Set<string>()
+  for (const raw of lemmas) {
+    const lemma = raw.trim().toLowerCase()
+    if (!lemma) continue
+    lookupSet.add(lemma)
+    // 兼容历史库里带弯撇号（reader’s）或直撇号（reader's）的词形
+    if (lemma.includes("'")) lookupSet.add(lemma.replace(/'/g, '\u2019'))
+    if (lemma.includes('\u2019') || lemma.includes('\u2018')) {
+      lookupSet.add(lemma.replace(/[\u2018\u2019]/g, "'"))
+    }
+  }
+  if (pageText) {
+    const phraseMatcher = getActivePhraseMatcher()
+    if (phraseMatcher.hasPhrases) {
+      for (const hit of matchEncounterPhrasesInText(pageText, phraseMatcher, 200)) {
+        lookupSet.add(hit)
+      }
+    }
+  }
+  if (!lookupSet.size) return { activeCards: [], learningLemmas: [] }
+  const normalized = [...lookupSet]
   const placeholders = normalized.map(() => '?').join(',')
   const startOfDay = startOfLocalDayMs(Date.now())
   const rows = getDb()
@@ -447,12 +509,12 @@ export function findEncounterByLemmas(lemmas: string[]): {
   return { activeCards, learningLemmas }
 }
 
-export function findActiveByLemmas(lemmas: string[]): CardWithContexts[] {
-  return findEncounterByLemmas(lemmas).activeCards
+export function findActiveByLemmas(lemmas: string[], pageText?: string): CardWithContexts[] {
+  return findEncounterByLemmas(lemmas, pageText).activeCards
 }
 
-export function findLearningLemmas(lemmas: string[]): string[] {
-  return findEncounterByLemmas(lemmas).learningLemmas
+export function findLearningLemmas(lemmas: string[], pageText?: string): string[] {
+  return findEncounterByLemmas(lemmas, pageText).learningLemmas
 }
 
 /**

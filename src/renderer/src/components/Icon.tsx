@@ -17,6 +17,7 @@ export type IconName =
   | 'trash'
   | 'arrow-left'
   | 'arrow-right'
+  | 'chevron-left'
   | 'chevron-right'
   | 'sparkles'
   | 'dict'
@@ -121,6 +122,7 @@ const PATHS: Record<IconName, React.JSX.Element> = {
       <path d="m14.4 6.6 5.4 5.4-5.4 5.4" />
     </>
   ),
+  'chevron-left': <path d="m14.5 5.8-6.2 6.2 6.2 6.2" />,
   'chevron-right': <path d="m9.5 5.8 6.2 6.2-6.2 6.2" />,
   sparkles: (
     <>

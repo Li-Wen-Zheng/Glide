@@ -15,6 +15,7 @@ Glide（通阅溯源）：Windows 桌面英文阅读器，Electron + React。书
 | `src/renderer/`：页面、组件、lib、样式、浏览器预览 | [docs/agent/renderer.md](docs/agent/renderer.md) |
 | `scripts/`、词库/词包构建、resources | [docs/agent/scripts-resources.md](docs/agent/scripts-resources.md) |
 | 官网 `site/` | [docs/agent/site.md](docs/agent/site.md) |
+| 宣传片 `promo/`（Remotion + genny 合成配乐） | [docs/agent/promo.md](docs/agent/promo.md) |
 | 怎么跑测试、冒烟矩阵、CDP 用法 | [docs/agent/testing.md](docs/agent/testing.md) |
 | 硬约束、新增 IPC/表/面板/动效的改动步骤 | [docs/agent/conventions.md](docs/agent/conventions.md) |
 | `docs/` 设计文档索引（D1–D97 等） | [docs/agent/docs-map.md](docs/agent/docs-map.md) |
@@ -29,6 +30,7 @@ src/renderer/   React 界面
 scripts/        构建与冒烟脚本
 resources/      词库、词包、预置书
 site/           独立产品官网工程（Vite + React）
+promo/          独立产品宣传片工程（Remotion + genny 合成配乐）
 vendor/         foliate-js（git 子模块，不要直接改）
 ```
 

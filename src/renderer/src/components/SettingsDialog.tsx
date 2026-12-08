@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AiConfig,
+  AiPromptKind,
+  AiPromptOverrides,
   AiTestResult,
   FreeTranslateConfig,
   InteractionSettings,
@@ -8,7 +10,8 @@ import type {
   TtsCacheInfo,
   TtsConfig
 } from '@core/types'
-import { DEFAULT_FREE_TRANSLATE, DEFAULT_INTERACTION } from '@core/types'
+import { DEFAULT_AI_PROMPTS, DEFAULT_FREE_TRANSLATE, DEFAULT_INTERACTION } from '@core/types'
+import { DEFAULT_AI_SYSTEM_PROMPTS, normalizeAiPrompts } from '@core/ai/prompt'
 import { DEFAULT_SHORTCUTS, sanitizeShortcuts, type ShortcutAction, type ShortcutMap } from '@core/shortcuts'
 import { getShell } from '../platform'
 import { setShortcutsSnapshot } from '../lib/shortcuts-store'
@@ -46,6 +49,14 @@ const TABS: Array<{ id: SettingsTab; label: string; hint: string; icon: IconName
   { id: 'backup', label: '备份 / 恢复', hint: '导出与还原', icon: 'upload' }
 ]
 
+function toPromptDrafts(prompts: AiPromptOverrides): AiPromptOverrides {
+  return {
+    explain: prompts.explain || DEFAULT_AI_SYSTEM_PROMPTS.explain,
+    word: prompts.word || DEFAULT_AI_SYSTEM_PROMPTS.word,
+    backbone: prompts.backbone || DEFAULT_AI_SYSTEM_PROMPTS.backbone
+  }
+}
+
 export default function SettingsDialog({
   onClose,
   onSaved,
@@ -66,6 +77,10 @@ export default function SettingsDialog({
   const [apiKey, setApiKey] = useState('')
   const [thinking, setThinking] = useState(false)
   const [hasKey, setHasKey] = useState(false)
+  const [promptDrafts, setPromptDrafts] = useState<AiPromptOverrides>(() =>
+    toPromptDrafts(DEFAULT_AI_PROMPTS)
+  )
+  const [promptSavedNotice, setPromptSavedNotice] = useState<string | null>(null)
   const [dataDir, setDataDir] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -146,6 +161,7 @@ export default function SettingsDialog({
         setModel(config.model)
         setThinking(config.thinking)
         setHasKey(config.hasKey)
+        setPromptDrafts(toPromptDrafts(config.prompts))
         initialAiRef.current = config
         setDataDir(dir)
         setInteraction(interactionSettings)
@@ -175,29 +191,49 @@ export default function SettingsDialog({
   }, [])
 
   const initialAi = initialAiRef.current
+  const normalizedDraftPrompts = useMemo(() => normalizeAiPrompts(promptDrafts), [promptDrafts])
+  const promptsDirty =
+    initialAi !== null &&
+    (normalizedDraftPrompts.explain !== initialAi.prompts.explain ||
+      normalizedDraftPrompts.word !== initialAi.prompts.word ||
+      normalizedDraftPrompts.backbone !== initialAi.prompts.backbone)
   const aiDirty =
     initialAi !== null &&
     (baseUrl !== initialAi.baseUrl ||
       model !== initialAi.model ||
       thinking !== initialAi.thinking ||
-      apiKey.trim().length > 0)
+      apiKey.trim().length > 0 ||
+      promptsDirty)
+
+  const updatePromptDraft = (kind: AiPromptKind, value: string): void => {
+    setPromptSavedNotice(null)
+    setPromptDrafts((prev) => ({ ...prev, [kind]: value }))
+  }
+
+  const resetPromptDraft = (kind: AiPromptKind): void => {
+    setPromptSavedNotice(null)
+    setPromptDrafts((prev) => ({ ...prev, [kind]: DEFAULT_AI_SYSTEM_PROMPTS[kind] }))
+  }
 
   const save = async (): Promise<AiConfig | null> => {
     setSaving(true)
     setError(null)
+    setPromptSavedNotice(null)
     try {
       const config = await window.api.ai.saveConfig({
         baseUrl,
         model,
         thinking,
         // 留空表示不改动已保存的 Key（界面上永远不回显明文）
-        apiKey: apiKey.trim() ? apiKey.trim() : undefined
+        apiKey: apiKey.trim() ? apiKey.trim() : undefined,
+        prompts: normalizedDraftPrompts
       })
       setBaseUrl(config.baseUrl)
       setModel(config.model)
       setThinking(config.thinking)
       setHasKey(config.hasKey)
       setApiKey('')
+      setPromptDrafts(toPromptDrafts(config.prompts))
       initialAiRef.current = config
       onSaved?.(config)
       return config
@@ -206,6 +242,13 @@ export default function SettingsDialog({
       return null
     } finally {
       setSaving(false)
+    }
+  }
+
+  const savePrompts = async (): Promise<void> => {
+    const saved = await save()
+    if (saved) {
+      setPromptSavedNotice('提示词已保存，后续 AI 精读将立即按新提示词生效。')
     }
   }
 
@@ -282,8 +325,10 @@ export default function SettingsDialog({
       setBaseUrl(initial.baseUrl)
       setModel(initial.model)
       setThinking(initial.thinking)
+      setPromptDrafts(toPromptDrafts(initial.prompts))
     }
     setApiKey('')
+    setPromptSavedNotice(null)
     setConfirmClose(false)
     requestClose(true)
   }
@@ -319,11 +364,13 @@ export default function SettingsDialog({
       return shell === 'electron'
         ? [
             { id: 'settings-sec-translate', label: '免费句子翻译' },
-            { id: 'settings-sec-ai', label: '自定义 AI（可选）' }
+            { id: 'settings-sec-ai', label: '自定义 AI（可选）' },
+            { id: 'settings-sec-prompts', label: 'AI 精读提示词' }
           ]
         : [
             { id: 'settings-sec-translate', label: '免费句子翻译' },
             { id: 'settings-sec-ai', label: '自定义 AI（可选）' },
+            { id: 'settings-sec-prompts', label: 'AI 精读提示词' },
             { id: 'settings-sec-log', label: '诊断日志' }
           ]
     }
@@ -624,6 +671,13 @@ export default function SettingsDialog({
                     onSave={save}
                     onTest={test}
                     onClearKey={clearAiKey}
+                    promptDrafts={promptDrafts}
+                    normalizedPrompts={normalizedDraftPrompts}
+                    promptsDirty={promptsDirty}
+                    promptSavedNotice={promptSavedNotice}
+                    onUpdatePrompt={updatePromptDraft}
+                    onResetPrompt={resetPromptDraft}
+                    onSavePrompts={savePrompts}
                   />
                 )}
                 {activeTab === 'dictionary' && (

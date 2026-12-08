@@ -1,0 +1,398 @@
+{
+ "out_dir": "public/audio/sfx",
+ "normalize": -1.0,
+ "sounds": [
+  {
+   "out": "whoosh.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "whoosh",
+     "params": {
+      "dur": 0.45,
+      "low": 250,
+      "high": 5200,
+      "direction": "up"
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "whoosh_down.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "whoosh",
+     "params": {
+      "dur": 0.5,
+      "low": 200,
+      "high": 4200,
+      "direction": "down"
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "swoosh.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "swoosh",
+     "params": {
+      "dur": 0.22
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "impact.wav",
+   "layers": [
+    {
+     "type": "drum",
+     "kind": "kick",
+     "params": {
+      "tune": 38,
+      "decay": 1.1,
+      "punch": 1.0
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "hit",
+     "gain": 0.6,
+     "params": {
+      "dur": 0.35,
+      "tone": 90,
+      "crunch": 0.25
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "whoosh",
+     "gain": 0.4,
+     "params": {
+      "dur": 0.6,
+      "low": 150,
+      "high": 2500,
+      "direction": "down"
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.25,
+     "size": 0.8
+    }
+   ]
+  },
+  {
+   "out": "pop.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "pop",
+     "params": {
+      "freq": 720
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "click",
+     "gain": 0.3,
+     "params": {
+      "tone": 2600
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "click.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "switch",
+     "params": {
+      "state": "on",
+      "seed": 3
+     }
+    }
+   ]
+  },
+  {
+   "out": "tick.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "click",
+     "params": {
+      "tone": 1800
+     }
+    }
+   ]
+  },
+  {
+   "out": "page.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "paper",
+     "params": {
+      "action": "turn",
+      "seed": 5
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "flip.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "card",
+     "params": {
+      "action": "flip",
+      "seed": 4
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "typing.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.0,
+     "gain": 1.0,
+     "params": {
+      "key": "normal",
+      "seed": 11
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.107,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 12
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.19,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 13
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.285,
+     "gain": 0.8,
+     "params": {
+      "key": "space",
+      "seed": 14
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.392,
+     "gain": 1.0,
+     "params": {
+      "key": "normal",
+      "seed": 15
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.475,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 16
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.57,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 17
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.677,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 18
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.76,
+     "gain": 1.0,
+     "params": {
+      "key": "space",
+      "seed": 19
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.855,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 20
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 0.962,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 21
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 1.045,
+     "gain": 0.8,
+     "params": {
+      "key": "normal",
+      "seed": 22
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 1.14,
+     "gain": 1.0,
+     "params": {
+      "key": "normal",
+      "seed": 23
+     }
+    },
+    {
+     "type": "sfx",
+     "kind": "keyboard",
+     "at": 1.247,
+     "gain": 0.8,
+     "params": {
+      "key": "space",
+      "seed": 24
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.12,
+     "size": 0.35
+    }
+   ]
+  },
+  {
+   "out": "chime.wav",
+   "layers": [
+    {
+     "type": "seq",
+     "inst": "bell",
+     "steps": "E5:0.09 B5:0.5",
+     "vel": 0.7,
+     "params": {
+      "bright": 0.6,
+      "decay": 1.2
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.3,
+     "size": 0.5
+    }
+   ]
+  },
+  {
+   "out": "sparkle.wav",
+   "layers": [
+    {
+     "type": "sfx",
+     "kind": "magic",
+     "params": {
+      "dur": 1.0,
+      "density": 14,
+      "freq": "C6"
+     }
+    }
+   ],
+   "fx": [
+    {
+     "type": "reverb",
+     "mix": 0.3,
+     "size": 0.6
+    }
+   ]
+  }
+ ]
+}

@@ -846,6 +846,7 @@ export function forwardCompanionAction(action: CompanionAction): void {
     if (
       action.type === 'open-settings' ||
       action.type === 'add-to-review' ||
+      action.type === 'add-term-to-review' ||
       action.type === 'reattach'
     ) {
       if (mainWindowRef.isMinimized()) mainWindowRef.restore()

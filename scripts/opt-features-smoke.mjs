@@ -1888,8 +1888,8 @@ async function runPromptChecks() {
   const follow1 = buildMessagesFor({ ...base, followUp: { history: [], question: '  为什么用 the best？  ' } })
   record(
     section,
-    '纯函数：第一轮追问 = explain.v3.followup / system→原文→问题',
-    follow1.templateId === 'explain.v3.followup' &&
+    `纯函数：第一轮追问 = ${EXPLAIN_TEMPLATE_ID}.followup / system→原文→问题`,
+    follow1.templateId === `${EXPLAIN_TEMPLATE_ID}.followup` &&
       follow1.messages.map((m) => m.role).join(',') === 'system,user,user' &&
       follow1.messages[0].content.startsWith(first.messages[0].content) &&
       follow1.messages[0].content.includes('这是一次追问') &&

@@ -43,6 +43,8 @@ node --experimental-strip-types scripts/layout-spread-test.mjs
 node --experimental-strip-types scripts/scroll-boundary-test.mjs
 node --experimental-strip-types scripts/translate-lookup-test.mjs
 node --experimental-strip-types scripts/companion-window-test.mjs
+node --experimental-strip-types scripts/encounter-test.mjs
+node --experimental-strip-types scripts/ai-terms-history-test.mjs
 ```
 
 ## 注意

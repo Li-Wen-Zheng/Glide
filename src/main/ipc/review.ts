@@ -31,6 +31,7 @@ import type {
 } from '@core/types'
 import { defaultReviewExportFileName } from '@core/export/reviewCards'
 import { isReviewOrder } from '@core/srs/queue'
+import { MAX_ENCOUNTER_ENTRY_LENGTH } from '@core/text/encounter'
 import { allowsExplicitPaths } from '../paths'
 import log from '../logger'
 import * as review from '../services/review'
@@ -50,7 +51,8 @@ const MAX_SURFACE = 200
 const MAX_CONTEXT = 4000
 const MAX_TRANSLATION = 2000
 const MAX_LABEL = 200
-const MAX_LEMMAS = 200
+const MAX_LEMMAS = 400
+const MAX_PAGE_TEXT = 24_000
 const MAX_BUDGET_MINUTES = 180
 
 const CARD_KINDS: CardKind[] = ['word', 'phrase', 'sentence']
@@ -148,7 +150,7 @@ function sanitizeBudget(value: unknown): number | undefined {
   return Math.min(MAX_BUDGET_MINUTES, Math.round(n))
 }
 
-/** 再遇见加成的词表：去空、去重、小写归一（仓库还会再 lower 一次），上限 200 防一次传全书 */
+/** 再遇见加成的词表：去空、去重、小写归一（仓库还会再 lower 一次），上限 400 覆盖双页摊开 */
 function sanitizeLemmas(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
   const seen = new Set<string>()
@@ -156,12 +158,20 @@ function sanitizeLemmas(raw: unknown): string[] {
   for (const item of raw) {
     if (typeof item !== 'string') continue
     const lemma = item.trim().toLowerCase()
-    if (!lemma || lemma.length > 80 || seen.has(lemma)) continue
+    if (!lemma || lemma.length > MAX_ENCOUNTER_ENTRY_LENGTH || seen.has(lemma)) continue
     seen.add(lemma)
     out.push(lemma)
     if (out.length >= MAX_LEMMAS) break
   }
   return out
+}
+
+/** 当前页按块分行的正文快照（供多词词组再遇见精确匹配），上限 24KB 防一次传整本 */
+function sanitizePageText(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  return trimmed.length > MAX_PAGE_TEXT ? trimmed.slice(0, MAX_PAGE_TEXT) : trimmed
 }
 
 const VALID_STATUSES: CardCatalogStatusFilter[] = [
@@ -397,7 +407,8 @@ export function registerReviewIpc(): void {
 
   ipcMain.handle(
     'review:encounter',
-    (_e, lemmas: unknown): EncounterResult => review.encounter(sanitizeLemmas(lemmas))
+    (_e, lemmas: unknown, pageText?: unknown): EncounterResult =>
+      review.encounter(sanitizeLemmas(lemmas), sanitizePageText(pageText))
   )
 
   ipcMain.handle(
