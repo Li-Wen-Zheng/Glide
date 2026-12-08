@@ -1,0 +1,35 @@
+# Dependencies & build outputs
+node_modules/
+out/
+dist/
+dist-web/
+release/
+site/dist/
+.vite/
+.tmp/
+*.log
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Local dictionary & pronunciation packs (built locally, not committed)
+scripts/.cache/
+resources/dict/*.db
+resources/dict/*.db-journal
+resources/dict-audio/*.db
+resources/dict-audio/*.db-journal
+resources/headtts/
+
+# Local archives & dev tool artifacts
+/*.zip
+.acl-report/
+.agent-teams/
+.dsh/
+.screenshots/
+.workbuddy/
+.trae-html-share-packages/

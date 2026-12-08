@@ -1,0 +1,121 @@
+/* ==========================================================================
+   设置页静态海报：书卡正脸（墨染 / 穿页的 Poster）
+
+   - 尺寸 100% 填充父容器（.motion-preview__poster），整块场景由父级缩放；
+     字号用父级注入的 --book-w 等比跟随，不读 viewport。
+   - 观感对齐书库真实书卡：圆角、右侧纸页厚度、内描边、书脊阴影。
+   - 纯静态：没有 keyframes、没有 transition，不参与开合时间线。
+   ========================================================================== */
+
+.book-cover-poster {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* 让书脊/纸页装饰都留在海报自己的层叠上下文里 */
+  isolation: isolate;
+  border-radius: 5px 9px 9px 5px;
+}
+
+/* 右侧露出的纸页厚度：让海报看起来是一本实体书，而不是一张图片 */
+.book-cover-poster__pages {
+  position: absolute;
+  z-index: -1;
+  top: 2.7%;
+  bottom: 2.7%;
+  right: -1.7%;
+  width: 1.7%;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  background: repeating-linear-gradient(180deg, #faf4e7 0 3px, #dbcdb6 3px 4px);
+  box-shadow: 3px 0 7px rgba(71, 51, 28, 0.14);
+}
+
+/* 封面玻璃：圆角 + 内描边；阴影和 BookFigure 的封面保持同一档，纸质海报不额外发虚 */
+.book-cover-poster__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--paper-sunken);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.24),
+    0 14px 28px -16px rgba(54, 37, 20, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.book-cover-poster__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  user-select: none;
+}
+
+/* 无封面：一张米色纸卡（首字母 + 两道压印横线） */
+.book-cover-poster__face--blank {
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(120% 90% at 28% 0%, rgba(255, 255, 255, 0.5), transparent 58%),
+    linear-gradient(158deg, #fbf4e6 0%, #f3e8d2 58%, #e9dbc0 100%);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.12),
+    0 14px 28px -16px rgba(54, 37, 20, 0.5),
+    inset 0 0 0 1px rgba(71, 51, 28, 0.14);
+}
+
+.book-cover-poster__initial {
+  font-family: var(--font-serif);
+  font-size: calc(var(--book-w, 170px) * 0.3);
+  line-height: 1;
+  color: rgba(71, 51, 28, 0.66);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.book-cover-poster__line {
+  position: absolute;
+  left: 16%;
+  height: 1px;
+  border-radius: 99px;
+  background: rgba(71, 51, 28, 0.14);
+}
+
+.book-cover-poster__line--wide {
+  right: 34%;
+  bottom: 13%;
+}
+
+.book-cover-poster__line--short {
+  right: 56%;
+  bottom: 10.5%;
+}
+
+/* 书脊压暗 + 内侧反光：和 BookFigure 的封面同一套观感 */
+.book-cover-poster__spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.4),
+    rgba(0, 0, 0, 0.14) 44%,
+    rgba(255, 255, 255, 0.08) 72%,
+    rgba(255, 255, 255, 0)
+  );
+}
+
+/* 纸卡的书脊只做很淡的纸痕，不要一块黑边 */
+.book-cover-poster__face--blank .book-cover-poster__spine {
+  background: linear-gradient(
+    90deg,
+    rgba(71, 51, 28, 0.18),
+    rgba(71, 51, 28, 0.05) 44%,
+    rgba(255, 255, 255, 0.18) 72%,
+    rgba(255, 255, 255, 0)
+  );
+}

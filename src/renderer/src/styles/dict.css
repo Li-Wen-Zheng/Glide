@@ -1,0 +1,1306 @@
+/* 本地词库查词面板（D69）。与 AI 面板同一套纸墨 token，窄一些：
+   它只回答「这个词是什么意思」，不承担解释。
+
+   D71 起是浮窗：贴着划词那个点弹出（left/top 由 floating-ui 内联给），
+   支持与复习卡片一致的 3D 悬浮跟手质感，也可通过顶栏拖拽移动、四边/四角缩放。 */
+
+.dict-panel-scene {
+  position: fixed;
+  z-index: 8;
+  width: 360px;
+  max-width: min(360px, calc(100vw - 24px));
+  /* 兜底：还没来得及量（首帧隐藏）或舞台上没有 .reader__stage 时也不会超出窗口 */
+  max-height: min(620px, calc(100vh - 24px));
+  display: flex;
+  flex-direction: column;
+  perspective: 1100px;
+  /* 结束帧写 transform: none：浮窗靠窗口坐标定位，祖先的 transform 别留着 */
+  animation: dict-panel-in 200ms var(--ease-out) both;
+}
+
+.dict-panel-scene.is-interacting {
+  user-select: none;
+}
+
+.dict-panel-scene.is-dragging-out {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---- 宽屏固定分栏（item 8）：停靠态是右侧 dock 里的静态卡片 ----
+   位置、尺寸、显隐全部交给 dock；浮动定位（floating-ui）、拖拽、四边缩放都不参与。 */
+.dict-panel-scene--pinned,
+.dict-panel-scene--detached {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  perspective: none;
+  visibility: visible;
+  animation: none;
+}
+
+/* 停靠时不再需要浮窗那层大投影：卡片贴住分栏，像侧边的一册参考书 */
+.dict-panel-scene--pinned .dict-panel {
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.06),
+    0 10px 24px -18px rgba(71, 51, 28, 0.3);
+}
+
+.dict-panel-scene--detached .dict-panel {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dict-panel-scene--pinned .dict-panel__header {
+  cursor: default;
+}
+
+.dict-panel-scene--pinned .dict-panel__header.is-drag-out-ready,
+.dict-panel-scene--detached .dict-panel__header {
+  cursor: grab;
+}
+
+.dict-panel-scene--detached .dict-panel__header:active {
+  cursor: grabbing;
+}
+
+.dict-panel__tool-btn {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dict-soft);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.dict-panel__tool-btn:hover {
+  color: var(--dict-accent);
+  background: var(--accent-soft);
+}
+
+.dict-panel__tool-btn.is-active {
+  color: var(--dict-accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--dict-accent) 28%, transparent);
+}
+
+/* 「固定到右侧」：和字号/关闭排在一起的小文字按钮 */
+.dict-panel__pin {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  border: 1px solid var(--dict-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dict-soft);
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease, border-color 140ms ease;
+}
+
+.dict-panel__pin:hover {
+  color: var(--dict-accent);
+  border-color: var(--accent-soft);
+  background: var(--accent-soft);
+}
+
+.dict-panel__pin.is-active {
+  color: var(--dict-accent);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dict-panel__pin {
+    transition: none;
+  }
+}
+
+.dict-panel {
+  --dict-bg: var(--paper-raised);
+  --dict-ink: var(--ink);
+  --dict-soft: var(--ink-soft);
+  --dict-faint: var(--ink-faint);
+  --dict-line: var(--line);
+  --dict-accent: var(--accent);
+  --dict-fs: 14px;
+
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--dict-bg);
+  color: var(--dict-ink);
+  border: 1px solid var(--dict-line);
+  border-radius: 18px;
+  box-shadow:
+    0 calc(1px + var(--card-lift, 0) * 1px) calc(2px + var(--card-lift, 0) * 3px)
+      rgba(71, 51, 28, calc(0.06 + var(--card-lift, 0) * 0.02)),
+    var(--card-sx, 0px) var(--card-sy, 6px) calc(16px + var(--card-lift, 0) * 20px)
+      calc(-10px + var(--card-lift, 0) * 3px)
+      rgba(71, 51, 28, calc(0.28 + var(--card-lift, 0) * 0.1));
+  transform-origin: center center;
+  overflow: hidden;
+  user-select: text;
+}
+
+:root[data-theme='dark'] .dict-panel {
+  box-shadow:
+    0 calc(1px + var(--card-lift, 0) * 1px) calc(2px + var(--card-lift, 0) * 3px)
+      rgba(0, 0, 0, calc(0.4 + var(--card-lift, 0) * 0.1)),
+    var(--card-sx, 0px) var(--card-sy, 6px) calc(16px + var(--card-lift, 0) * 24px)
+      calc(-10px + var(--card-lift, 0) * 4px)
+      rgba(0, 0, 0, calc(0.6 + var(--card-lift, 0) * 0.2));
+}
+
+/* 顶部发丝线与光标下的微弱压凹纸面光感，与复习卡片一致 */
+.dict-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(90deg, transparent, var(--gold-glow), transparent);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.dict-panel::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: var(--card-lift, 0);
+  background: radial-gradient(
+    520px circle at var(--card-mx, 50%) var(--card-my, 50%),
+    rgba(71, 51, 28, 0.065) 0%,
+    rgba(255, 253, 248, 0.18) 52%,
+    rgba(255, 253, 248, 0) 82%
+  );
+}
+
+:root[data-theme='dark'] .dict-panel::after {
+  background: radial-gradient(
+    520px circle at var(--card-mx, 50%) var(--card-my, 50%),
+    rgba(0, 0, 0, 0.18) 0%,
+    rgba(255, 255, 255, 0.045) 54%,
+    rgba(255, 255, 255, 0) 84%
+  );
+}
+
+.dict-panel.is-interacting {
+  user-select: none;
+}
+
+.dict-panel__header,
+.dict-panel__body,
+.dict-panel__foot {
+  position: relative;
+  z-index: 1;
+}
+
+.dict-panel__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--dict-line);
+  flex: 0 0 auto;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.24), rgba(255, 255, 255, 0));
+}
+
+:root[data-theme='dark'] .dict-panel__header {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0));
+}
+
+.dict-panel__header.is-dragging {
+  cursor: grabbing;
+}
+
+.dict-panel__glyph {
+  color: var(--dict-accent);
+  display: inline-flex;
+}
+
+.dict-panel__title {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.03em;
+}
+
+.dict-panel__source {
+  font-size: 11px;
+  color: var(--dict-faint);
+  border: 1px solid var(--dict-line);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+.dict-panel__right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.dict-panel__font {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--paper-sunken);
+  flex: 0 0 auto;
+}
+
+.dict-panel__font-btn {
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 19px;
+  padding: 0;
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--dict-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.dict-panel__font-btn:hover:not(:disabled) {
+  color: var(--dict-accent);
+  background: var(--accent-soft);
+}
+
+.dict-panel__font-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.dict-panel__font-value {
+  min-width: 17px;
+  text-align: center;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dict-faint);
+}
+
+.dict-panel__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dict-soft);
+  cursor: pointer;
+}
+
+.dict-panel__close:hover {
+  background: var(--paper-sunken);
+  color: var(--dict-ink);
+}
+
+.dict-panel__body {
+  padding: 14px 16px 12px;
+  overflow-y: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.dict-panel__lead {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dict-panel__headword {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: calc(var(--dict-fs) + 10px);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.2;
+  word-break: break-word;
+}
+
+.dict-panel__from {
+  font-size: calc(var(--dict-fs) - 3px);
+  color: var(--dict-faint);
+}
+
+/* 从同源词根返回原词：贴着词头右侧的小胶囊，只在临时改查词根时出现 */
+.dict-panel__back {
+  margin-left: auto;
+  max-width: 62%;
+  padding: 1px 8px;
+  border: 1px solid var(--dict-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dict-soft);
+  font: inherit;
+  font-size: calc(var(--dict-fs) - 3.5px);
+  line-height: 1.7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out);
+}
+
+.dict-panel__back:hover {
+  color: var(--dict-ink);
+  border-color: var(--dict-accent);
+}
+
+.dict-panel__phonetics {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  /* 避开等宽字体：Cascadia / Consolas 缺 IPA 与汉字，会回退到宋体导致字形发虚、音标间距拉宽 */
+  font-family: var(--font-ui);
+  font-size: calc(var(--dict-fs) - 0.5px);
+  line-height: 1.4;
+  color: var(--dict-ink);
+}
+
+.dict-panel__phonetic {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  letter-spacing: 0.01em;
+}
+
+.dict-panel__phonetic em {
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dict-soft);
+  background: var(--paper-sunken);
+  border: 1px solid var(--dict-line);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+
+/* 发音按钮（D83）：贴在音标行最右，单词与所在句发音并排，带同步快捷键角标 */
+.dict-panel__sound-group {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dict-panel__sound-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.dict-panel__sound {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--dict-soft);
+  background: var(--paper-sunken);
+  border: 1px solid var(--dict-line);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+.dict-panel__sound--with-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  height: 26px;
+  padding: 0 7px 0 8px;
+  border-radius: 999px;
+}
+
+.dict-panel__sound-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--dict-line);
+  background: var(--dict-bg);
+  color: var(--dict-soft);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.dict-panel__sound:hover {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.dict-panel__sound:active {
+  transform: scale(0.94);
+}
+
+.dict-panel__sound[data-audio-state='playing'] {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  animation: dict-sound-pulse 1.2s ease-in-out infinite;
+}
+
+.dict-panel__sound[data-audio-state='paused'] {
+  color: var(--dict-ink);
+}
+
+/* 合成中的细环：transform 旋转，不触发布局 */
+.dict-panel__sound-ring {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--gold-deep);
+  border-radius: 50%;
+  animation: dict-sound-spin 700ms linear infinite;
+}
+
+/* 朗读失败只占一行小字：词条、义项、出现位置全都不动 */
+.dict-panel__audio-error {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--danger);
+}
+
+/* 义项按词性分组（D71）：一组一个词性标签，组内义项连着排 */
+.dict-panel__senses {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dict-panel__group {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  column-gap: 8px;
+  align-items: start;
+}
+
+/* 换词性才分隔：同组内只是义项，不该被切开 */
+.dict-panel__group + .dict-panel__group {
+  padding-top: 9px;
+  border-top: 1px dashed var(--dict-line);
+}
+
+.dict-panel__group-senses {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dict-panel__sense {
+  line-height: 1.55;
+}
+
+.dict-panel__pos {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  /* 贴着这一组的第一行，不是垂直居中 */
+  margin-top: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  line-height: 1;
+  border-radius: 4px;
+  color: var(--dict-soft);
+  background: var(--paper-sunken);
+  border: 1px solid var(--dict-line);
+}
+
+.dict-panel__cn {
+  font-size: var(--dict-fs);
+  color: var(--dict-ink);
+  word-break: break-word;
+}
+
+/* ---- 我的释义（item 4）与同源词提示（item 5） ----
+   两块都只用现有纸墨 token：个人释义是 accent 细边 + 轻底色的一条，
+   同源词提示是一条虚边胶囊（点开查词根），不引新颜色、不加动画。 */
+
+.dict-panel__personal {
+  margin-top: 11px;
+  padding: 8px 11px 9px;
+  border: 1px solid color-mix(in srgb, var(--dict-accent) 24%, var(--dict-line));
+  border-left: 3px solid var(--dict-accent);
+  border-radius: 10px;
+  background: var(--accent-soft);
+}
+
+:root[data-theme='dark'] .dict-panel__personal {
+  background: color-mix(in srgb, var(--dict-accent) 11%, var(--dict-bg));
+  border-color: color-mix(in srgb, var(--dict-accent) 30%, var(--dict-line));
+}
+
+.dict-panel__personal-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin: 0 0 3px;
+}
+
+.dict-panel__personal-label {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  color: var(--dict-accent);
+}
+
+/* 出处：来源 + 《书名》，过长省略但不换行，避免把释义挤下去 */
+.dict-panel__personal-meta {
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--dict-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dict-panel__personal-text {
+  margin: 0;
+  font-size: calc(var(--dict-fs) + 0.5px);
+  line-height: 1.55;
+  color: var(--dict-ink);
+  word-break: break-word;
+}
+
+/* 原句默认折叠（<details>），展开后最多三行，长句不把义项挤出视野 */
+.dict-panel__personal-sentence {
+  margin-top: 5px;
+  font-size: calc(var(--dict-fs) - 2.5px);
+  line-height: 1.55;
+}
+
+.dict-panel__personal-sentence summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  list-style: none;
+  color: var(--dict-faint);
+  cursor: pointer;
+}
+
+.dict-panel__personal-sentence summary::-webkit-details-marker {
+  display: none;
+}
+
+.dict-panel__personal-sentence summary::before {
+  content: '▸';
+  font-size: 9px;
+  transition: transform 120ms var(--ease-out);
+}
+
+.dict-panel__personal-sentence[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.dict-panel__personal-sentence summary:hover {
+  color: var(--dict-soft);
+}
+
+.dict-panel__personal-sentence p {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  margin: 4px 0 0;
+  color: var(--dict-soft);
+}
+
+@supports (interpolate-size: allow-keywords) {
+  .dict-panel__personal-sentence {
+    interpolate-size: allow-keywords;
+  }
+
+  .dict-panel__personal-sentence::details-content {
+    block-size: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition:
+      block-size 220ms var(--ease-out),
+      opacity 180ms ease,
+      content-visibility 220ms allow-discrete;
+  }
+
+  .dict-panel__personal-sentence[open]::details-content {
+    block-size: auto;
+    opacity: 1;
+  }
+}
+
+.dict-panel__cognate {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: flex-start;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 3px 9px 3px 8px;
+  border: 1px dashed color-mix(in srgb, var(--dict-accent) 38%, var(--dict-line));
+  border-radius: 999px;
+  background: transparent;
+  color: var(--dict-soft);
+  font: inherit;
+  font-size: calc(var(--dict-fs) - 2.5px);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+.dict-panel__cognate svg {
+  flex: 0 0 auto;
+  color: var(--dict-accent);
+}
+
+.dict-panel__cognate-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dict-panel__cognate b {
+  font-weight: 650;
+  color: var(--dict-ink);
+}
+
+.dict-panel__cognate:hover {
+  color: var(--dict-ink);
+  border-color: var(--dict-accent);
+  background: var(--paper-sunken);
+}
+
+.dict-panel__empty {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dict-panel__hint {
+  margin: 0;
+  font-size: calc(var(--dict-fs) - 1.5px);
+  color: var(--dict-faint);
+}
+
+.dict-panel__actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.dict-panel__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--dict-line);
+  background: var(--dict-bg);
+  color: var(--dict-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 140ms var(--ease-out),
+    border-color 140ms var(--ease-out),
+    background-color 140ms var(--ease-out);
+}
+
+.dict-panel__action:hover {
+  color: var(--dict-ink);
+  border-color: var(--dict-accent);
+}
+
+.dict-panel__action--ai {
+  color: var(--dict-ink);
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--dict-line));
+}
+
+.dict-panel__action--ai:hover:not(:disabled),
+.dict-panel__action--ai.is-active {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: color-mix(in srgb, var(--gold) 22%, var(--dict-bg));
+}
+
+.dict-panel__action:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+/* ---- 查词窗内嵌 AI 回答区 ---- */
+.dict-panel__ai {
+  --ai-bg: var(--dict-bg);
+  --ai-ink: var(--dict-ink);
+  --ai-soft: var(--dict-soft);
+  --ai-faint: var(--dict-faint);
+  --ai-line: var(--dict-line);
+  --ai-sunken: var(--paper-sunken);
+  --ai-accent: var(--dict-accent);
+  --ai-accent-soft: var(--accent-soft);
+  --ai-fs: calc(var(--dict-fs) - 1px);
+
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--dict-line);
+}
+
+.dict-panel__ai-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.dict-panel__ai-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dict-ink);
+}
+
+.dict-panel__ai-title svg {
+  color: var(--gold-deep);
+}
+
+.dict-panel__ai-model {
+  font-size: 10px;
+  color: var(--dict-faint);
+  background: var(--paper-sunken);
+  border-radius: 4px;
+  padding: 1px 5px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dict-panel__ai-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dict-panel__ai-tool {
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dict-faint);
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.dict-panel__ai-tool:hover:not(:disabled) {
+  color: var(--dict-ink);
+  background: var(--paper-sunken);
+}
+
+.dict-panel__ai-tool:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.dict-panel__ai .ai-thinking {
+  padding: 8px 0;
+}
+
+.dict-panel__ai .ai-markdown {
+  line-height: 1.68;
+}
+
+.dict-panel__ai .ai-markdown h2 {
+  margin: 12px 0 6px;
+}
+
+.dict-panel__ai .ai-markdown blockquote {
+  margin: 5px 0 8px;
+  padding: 6px 9px;
+}
+
+.dict-panel__ai .ai-error {
+  padding: 4px 0;
+}
+
+:root[data-theme='dark'] .dict-panel__ai .ai-error__title {
+  color: #ef9b87;
+}
+
+.dict-panel__ai-meta {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: var(--dict-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 固定底栏：不进滚动区，长词条的「加入复习」「问 AI」不会被卷走 */
+.dict-panel__foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px 12px;
+  border-top: 1px dashed var(--dict-line);
+}
+
+.dict-panel__rank {
+  font-size: 11px;
+  color: var(--dict-faint);
+  margin-left: auto;
+}
+
+/* 四边与四角缩放热区：贴在外层边线上，避免覆盖顶栏可拖拽区域 */
+.dict-panel__resize {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+}
+
+.dict-panel__resize--n {
+  top: -3px;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.dict-panel__resize--s {
+  bottom: -3px;
+  left: 10px;
+  right: 10px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.dict-panel__resize--w {
+  left: -3px;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.dict-panel__resize--e {
+  right: -3px;
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.dict-panel__resize--nw {
+  top: -3px;
+  left: -3px;
+  width: 10px;
+  height: 10px;
+  cursor: nwse-resize;
+}
+
+.dict-panel__resize--ne {
+  top: -3px;
+  right: -3px;
+  width: 10px;
+  height: 10px;
+  cursor: nesw-resize;
+}
+
+.dict-panel__resize--sw {
+  bottom: -3px;
+  left: -3px;
+  width: 10px;
+  height: 10px;
+  cursor: nesw-resize;
+}
+
+.dict-panel__resize--se {
+  bottom: -3px;
+  right: -3px;
+  width: 12px;
+  height: 12px;
+  cursor: nwse-resize;
+}
+
+/* 右下角微弱缩放提示刻痕，悬停时稍亮 */
+.dict-panel__resize--se::after {
+  content: '';
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  width: 7px;
+  height: 7px;
+  border-right: 1.5px solid var(--dict-faint);
+  border-bottom: 1.5px solid var(--dict-faint);
+  border-bottom-right-radius: 5px;
+  opacity: 0.42;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.dict-panel__resize--se:hover::after {
+  opacity: 0.9;
+}
+
+/* ---- 「本书出现 N 次」（docs/15 §3 / docs/18 §3.8） ----
+   索引在阅读器里后台按章构建；这里只负责展示与跳转。
+   命中词用 <mark> 标出，颜色跟词库的 accent 同色系，不引新颜色。 */
+
+.dict-panel__occ {
+  margin-top: 14px;
+  padding-top: 11px;
+  border-top: 1px dashed var(--dict-line);
+}
+
+.dict-panel__occ-toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dict-soft);
+  font-size: calc(var(--dict-fs) - 1.5px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dict-panel__occ-toggle:hover:not(:disabled) {
+  background: var(--paper-sunken);
+  color: var(--dict-ink);
+}
+
+.dict-panel__occ-toggle:disabled {
+  cursor: default;
+}
+
+.dict-panel__occ-icon {
+  display: inline-flex;
+  color: var(--dict-accent);
+  flex-shrink: 0;
+}
+
+.dict-panel__occ-main {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.dict-panel__occ-label {
+  font-weight: 600;
+}
+
+.dict-panel__occ-after {
+  font-size: 11px;
+  color: var(--dict-faint);
+}
+
+.dict-panel__occ-tier {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  letter-spacing: 0.01em;
+}
+
+.dict-panel__occ-tier.is-hub {
+  color: var(--gold-deep, var(--accent-ink));
+  background: var(--gold-wash, rgba(166, 120, 42, 0.14));
+  border: 1px solid rgba(166, 120, 42, 0.28);
+}
+
+.dict-panel__occ-tier.is-transient {
+  color: var(--dict-faint);
+  background: var(--paper-sunken);
+  border: 1px solid var(--dict-line);
+}
+
+.dict-panel__occ-progress {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--dict-faint);
+}
+
+.dict-panel__occ-caret {
+  margin-left: 2px;
+  font-size: 10px;
+  color: var(--dict-faint);
+  transition: transform 120ms var(--ease-out);
+  flex-shrink: 0;
+}
+
+.dict-panel__occ-toggle.is-open .dict-panel__occ-caret {
+  transform: rotate(90deg);
+}
+
+.dict-panel__collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 240ms var(--ease-out),
+    opacity 180ms ease;
+}
+
+.dict-panel__collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.dict-panel__collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dict-panel__occ-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5px;
+  max-height: 238px;
+  overflow-y: auto;
+}
+
+.dict-panel__occ-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dict-ink);
+  font-size: calc(var(--dict-fs) - 1.5px);
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dict-panel__occ-item:hover {
+  background: var(--paper-sunken);
+}
+
+.dict-panel__occ-chapter {
+  font-size: calc(var(--dict-fs) - 3px);
+  color: var(--dict-faint);
+}
+
+.dict-panel__occ-text {
+  color: var(--dict-soft);
+}
+
+.dict-panel__occ-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  border-bottom: 1px solid var(--dict-accent);
+  background: color-mix(in srgb, var(--dict-accent) 22%, transparent);
+  color: var(--dict-ink);
+}
+
+.dict-panel__occ-return {
+  margin-top: 8px;
+  padding: 4px 11px;
+  border: 1px solid var(--dict-line);
+  border-radius: 999px;
+  background: var(--dict-bg);
+  color: var(--dict-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dict-panel__occ-return:hover {
+  color: var(--dict-ink);
+  border-color: var(--dict-accent);
+}
+
+/* 跳转后如果查词面板已经收起（例如用户点了别处），仍需一个「回到原处」的入口：
+   底部居中的小胶囊，Esc 与按钮走同一个动作。 */
+.dict-jump-back {
+  position: fixed;
+  left: 50%;
+  bottom: 84px;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 6px 13px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  box-shadow:
+    0 18px 42px -28px rgba(33, 24, 14, 0.55),
+    0 2px 8px rgba(33, 24, 14, 0.08);
+  animation: dict-jump-back-in 160ms var(--ease-out) both;
+  transform: translateX(-50%);
+}
+
+.dict-jump-back__label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 260px;
+}
+
+.dict-jump-back__btn {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dict-jump-back__btn:hover {
+  border-color: var(--accent);
+}
+
+@keyframes dict-sound-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dict-sound-pulse {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes dict-jump-back-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dict-panel-scene {
+    animation: none;
+  }
+  .dict-panel__occ-caret,
+  .dict-panel__collapse,
+  .dict-panel__personal-sentence::details-content {
+    transition: none;
+  }
+  .dict-panel__sound,
+  .dict-panel__sound[data-audio-state='playing'],
+  .dict-panel__sound-ring {
+    animation: none;
+    transition: none;
+  }
+  /* 我的释义的原句展开箭头是纯显隐，不做旋转过渡 */
+  .dict-panel__personal-sentence summary::before {
+    transition: none;
+  }
+  .dict-jump-back {
+    animation: none;
+  }
+}
+
+@keyframes dict-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 手机上浮窗几乎占满宽度：max-width 已经压到 100vw - 24，这里只放宽一点边距 */
+@media (max-width: 560px) {
+  .dict-panel-scene {
+    max-width: calc(100vw - 16px);
+  }
+}

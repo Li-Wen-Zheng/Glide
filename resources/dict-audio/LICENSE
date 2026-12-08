@@ -1,0 +1,7 @@
+本词包（dict_audio_v0.4.0.db）是 Glide 的离线发音资源，由 Chatterbox Turbo 合成。
+
+- 合成模型：Chatterbox Turbo（MIT）https://github.com/resemble-ai/chatterbox
+- 词表与音标：Open English WordNet 2025（CC BY 4.0）、ipa-dict（MIT）
+- 词频排序：wordfreq（CC BY-SA 4.0）
+
+合成音频为上述模型的输出，随本项目按 MIT 许可分发；不再单独授予其它权利。

@@ -1,0 +1,122 @@
+/* 轻提示：浮在阅读区底部居中，比页脚高一点，不挡住翻页按钮 */
+.toast {
+  --toast-accent: #f0c87c;
+  position: fixed;
+  left: 50%;
+  bottom: 64px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  max-width: min(560px, 82vw);
+  padding: 9px 15px 10px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #f7f2e7;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0)),
+    rgba(29, 27, 24, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 16px 38px -16px rgba(0, 0, 0, 0.55),
+    0 1px 2px rgba(0, 0, 0, 0.2);
+  backdrop-filter: blur(12px);
+  text-align: left;
+  word-break: break-word;
+  transform: translateX(-50%);
+  animation: toast-in 320ms var(--ease-spring);
+  overflow: hidden;
+}
+
+.toast--ok {
+  --toast-accent: #7fc59b;
+}
+
+.toast--bad {
+  --toast-accent: #ef9b87;
+}
+
+.toast--info {
+  --toast-accent: #e8c47c;
+}
+
+.toast__icon {
+  display: grid;
+  place-items: center;
+  width: 23px;
+  height: 23px;
+  border-radius: 50%;
+  color: var(--toast-accent);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  flex: 0 0 auto;
+}
+
+.toast__text {
+  position: relative;
+  z-index: 1;
+}
+
+.toast__timer {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 3px;
+  height: 1px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, var(--toast-accent), transparent);
+  transform-origin: left center;
+  opacity: 0.6;
+  animation: toast-timer 2.2s linear forwards;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes toast-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+.toast--leaving {
+  animation: toast-out 260ms var(--ease-in-out) both;
+}
+
+@keyframes toast-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, 7px) scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
+  }
+
+  .toast--leaving {
+    animation: none;
+    opacity: 0;
+  }
+
+  .toast__timer {
+    display: none;
+  }
+}

@@ -1,0 +1,194 @@
+/* ==========================================================================
+   开书 / 合书过场舞台
+
+   - 根壳（.book-stage / 主题纸色 / scrim / tint / 试看 / 减少动效）是所有样式共用的；
+   - paper：一本 BookFigure 飞起来、封面掀开、纸页铺满（M9，默认样式）
+
+   位移、缩放、翻转全部由 lib/book-motion*.ts 用 WAAPI 驱动，
+   这里只管"东西长什么样、叠在哪"。新样式的图层写在各自样式的文件里，
+   不要动本文件里 paper 的段。
+   ========================================================================== */
+
+.book-stage {
+  position: fixed;
+  inset: 0;
+  /* 开书时要盖住书库（z1）和预加载的阅读器（z0/z2），合书时要盖住淡出中的阅读页（z94） */
+  z-index: 95;
+  overflow: hidden;
+  contain: layout style paint;
+  cursor: default;
+  --stage-paper: var(--paper);
+}
+
+.book-stage--theme-sepia {
+  --stage-paper: #f3e7d1;
+}
+
+.book-stage--theme-dark {
+  --stage-paper: #14161b;
+}
+
+/* 合书阶段只是给人看的，别挡住书库的点击 */
+.book-stage--passive {
+  pointer-events: none;
+}
+
+/* ---------------- 背景：书架压淡成纸色 ---------------- */
+.book-stage__scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(86% 74% at 50% 42%, rgba(255, 255, 255, 0) 38%, rgba(71, 51, 28, 0.07) 100%),
+    var(--stage-paper);
+  opacity: 0;
+  will-change: opacity;
+}
+
+.book-stage--theme-dark .book-stage__scrim {
+  background:
+    radial-gradient(86% 74% at 50% 42%, rgba(255, 255, 255, 0.04) 0%, rgba(0, 0, 0, 0) 46%),
+    var(--stage-paper);
+}
+
+/* ---------------- 书卡容器与随行投影 ---------------- */
+/* 宽高就是书卡矩形；纸页样式在这里飞 */
+.book-stage__shadow,
+.book-stage__landing,
+.book-stage__book {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: var(--bw, 170px);
+  height: var(--bh, 255px);
+  /* --book-shift-* 是取整余量（≤0.5px）：用布局位移补，而不是塞进 transform，
+     否则合成层会被小数位移重采样，整本书变糊。见 lib/book-stage.ts */
+  margin-left: calc(var(--bw, 170px) / -2 + var(--book-shift-x, 0px));
+  margin-top: calc(var(--bh, 255px) / -2 + var(--book-shift-y, 0px));
+  transform-origin: 50% 50%;
+  will-change: transform, opacity;
+}
+
+.book-stage__shadow {
+  z-index: 1;
+  border-radius: 14px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(54, 37, 20, 0.34) 0%,
+    rgba(54, 37, 20, 0.17) 48%,
+    rgba(54, 37, 20, 0) 76%
+  );
+}
+
+.book-stage--theme-dark .book-stage__shadow {
+  background: radial-gradient(
+    ellipse at 50% 52%,
+    rgba(0, 0, 0, 0.56) 0%,
+    rgba(0, 0, 0, 0.28) 50%,
+    rgba(0, 0, 0, 0) 78%
+  );
+}
+
+.book-stage__landing {
+  z-index: 1;
+  border-radius: 7px 11px 11px 7px;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow:
+    0 0 0 1.5px rgba(185, 130, 43, 0.42),
+    0 0 26px 4px rgba(217, 164, 65, 0.22);
+}
+
+.book-stage--theme-dark .book-stage__landing {
+  box-shadow:
+    0 0 0 1.5px rgba(224, 172, 92, 0.46),
+    0 0 28px 4px rgba(224, 172, 92, 0.22);
+}
+
+.book-stage__book {
+  z-index: 2;
+  /* 给起跳/翻页一个透视，别让书像一张贴纸 */
+  perspective: 1600px;
+  perspective-origin: 50% 42%;
+}
+
+.book-stage__lift {
+  width: 100%;
+  height: 100%;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.book-stage__motes {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.book-stage__mote {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  margin-top: -2px;
+  border-radius: 50%;
+  opacity: 0;
+  background: radial-gradient(circle, rgba(217, 164, 65, 0.92) 0%, rgba(217, 164, 65, 0) 72%);
+  will-change: transform, opacity;
+}
+
+.book-stage--theme-dark .book-stage__mote {
+  background: radial-gradient(circle, rgba(246, 224, 178, 0.92) 0%, rgba(246, 224, 178, 0) 72%);
+}
+
+/* 过场里所有动作都由 WAAPI 精确驱动，关掉 CSS transition 免得两套动画打架 */
+.book-stage .book-figure,
+.book-stage .book-figure__cover,
+.book-stage .book-figure__cast,
+.book-stage .book-figure__edges {
+  transition: none;
+}
+
+/* ---------------- 纸色对齐层 ---------------- */
+/* 铺满全屏之后、揭幕之前，把整屏压成阅读主题的纸色：
+   夜间主题从浅纸切到深色阅读页时不会再闪一下白。 */
+.book-stage__tint {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  background: var(--stage-paper);
+  opacity: 0;
+  pointer-events: none;
+  will-change: opacity;
+}
+
+/* ---------------- 设置页试看：同一个舞台，绝对定位塞进卡片 ---------------- */
+.book-stage--preview {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* ---------------- 减少动效 ---------------- */
+/* 不飞、不掀、不缩放：纸色直接铺上去，等阅读器就绪后淡出 */
+.book-stage--reduced .book-stage__book,
+.book-stage--reduced .book-stage__shadow,
+.book-stage--reduced .book-stage__landing,
+.book-stage--reduced .book-stage__motes {
+  display: none;
+}
+
+.book-stage--reduced .book-stage__scrim {
+  opacity: 1;
+}
+
+.book-stage--reduced .book-stage__tint {
+  opacity: 1;
+}

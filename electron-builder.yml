@@ -1,0 +1,53 @@
+appId: com.glide.app
+productName: Glide
+copyright: Copyright © 2026 Glide
+
+directories:
+  buildResources: build
+  output: release
+
+# 只打包构建产物和清单，源码与文档不进安装包
+files:
+  - out/**
+  - package.json
+
+# 词库与离线发音词包不进 asar：用 readOnly 打开，asar 内读不了；
+# 放 resources/dict 与 resources/dict-audio，主进程按 process.resourcesPath 找（见 services/dict.ts / dictAudio.ts）
+# 只打当前版本，旧版 db 留在仓库外供回滚；升级词库时改这两处版本号
+extraResources:
+  - from: resources/dict
+    to: dict
+    filter:
+      - "dict_v0.4.1.db"
+      - "ATTRIBUTIONS.md"
+  - from: resources/dict-audio
+    to: dict-audio
+    filter:
+      - "dict_audio_v0.4.0.db"
+      - "LICENSE"
+      - "ATTRIBUTIONS.md"
+      - "manifest.json"
+  # 预置书：首次启动时由 services/seedBooks.ts 导入书库（只导一次，删掉不会回来）
+  - from: resources/books
+    to: books
+    filter:
+      - "*.epub"
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: ${productName}-${version}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Glide
+  deleteAppDataOnUninstall: false

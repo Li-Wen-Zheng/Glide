@@ -1,0 +1,1902 @@
+/**
+ * 复习页 + 复习卡片（docs/15 §5–§8，视觉口径 docs/12）。
+ *
+ * 规则（见 SPEC §1）：
+ * - 只用 global.css 的纸/墨/线/强调 token，三档 data-theme 自动可读，section 里不写死灰阶；
+ * - 组件样式都挂在自己的 BEM 块上；要覆盖 global.css / ui.css 的全局类必须双类
+ *   （组件 CSS 打包后排在 ui.css 之前）；
+ * - 新动效 120ms 级，且必须在 prefers-reduced-motion 下变成静态。
+ */
+
+/* ---------------- 页面骨架 ---------------- */
+
+.review {
+  height: 100%;
+  display: flex;
+  background: var(--paper);
+  color: var(--ink);
+  overflow: hidden;
+  /* 顶部让开原生窗口按钮那一条（同书库）；浏览器 上 --titlebar-h 是 0 */
+  padding: calc(var(--titlebar-h) + 18px) 28px 12px;
+}
+
+.review--preloading {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.review--preloading .review__topbar,
+.review--preloading .review-card-scene,
+.review--preloading .review__keys,
+.review--preloading .review__empty {
+  animation: none !important;
+  opacity: 0;
+}
+
+.review--entering .review__topbar {
+  animation: review-enter-topbar 240ms var(--ease-out) both;
+}
+
+.review--entering .review__keys {
+  animation: review-enter-keys 240ms var(--ease-out) 60ms both;
+}
+
+.review--entering .review__empty {
+  animation: review-enter-card 280ms var(--ease-out) 20ms both;
+}
+
+/* 退场时由下层 z=94 纸幕接管底色，本层只把内部元素温柔淡出，避免整页缩放露边与双重闪现 */
+.review--leaving {
+  background: transparent;
+  pointer-events: none;
+}
+
+.review--leaving .review__topbar {
+  animation: review-leave-topbar 95ms var(--ease-out) both;
+}
+
+.review--leaving .review__notices,
+.review--leaving .review__keys {
+  animation: review-leave-keys 85ms var(--ease-out) both;
+}
+
+.review--leaving .review__empty,
+.review--leaving .review__loading,
+.review--leaving .review-catalog,
+.review--leaving .review-gp {
+  animation: review-leave-content 105ms var(--ease-out) both;
+}
+
+.review--leaving:not(.review--leaving-card) .review-card-scene {
+  animation: review-leave-content 105ms var(--ease-out) both;
+}
+
+.review--leaving.review--leaving-card .review-card-scene {
+  animation: review-leave-card-handoff 65ms linear both;
+}
+
+.review__frame {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  /* 复习卡居中收在 760px 内；「全部卡片」展开至 980px，表格与筛选更舒展 */
+  max-width: 760px;
+  margin: 0 auto;
+  min-height: 0;
+}
+
+.review__frame--catalog {
+  max-width: 980px;
+}
+
+.review__topbar {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+/* 顶部 2px 细进度条：琥珀→赭石，和书库的进度语言同一套 */
+.review__progress {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.review__progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--gold), var(--accent));
+  transition: width 240ms var(--ease-out);
+}
+
+.review__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 30px;
+}
+
+.review__count {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+/* 顶栏小按钮：走 token，三档主题下都是"墨色描边/文字" */
+.review__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease,
+    opacity 140ms ease;
+}
+
+.review__action:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--paper-sunken);
+}
+
+.review__action:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.review__action--accent {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.review__action--accent:hover:not(:disabled) {
+  border-color: var(--gold-deep);
+  background: var(--gold-soft);
+}
+
+.review__action--accent:disabled {
+  border-color: var(--line);
+}
+
+/* 出词顺序菜单：悬在顶栏按钮下方，三档主题走纸墨 token */
+.review__order-wrap {
+  position: relative;
+}
+
+.review__order-btn.is-open {
+  color: var(--ink);
+  background: var(--paper-sunken);
+  border-color: var(--line);
+}
+
+.review__order-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  width: 232px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  animation: review-card-rise 130ms var(--ease-out) both;
+}
+
+.review__order-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 10px;
+  font: inherit;
+  text-align: left;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.review__order-item:hover {
+  background: var(--paper-sunken);
+}
+
+.review__order-item.is-on {
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+}
+
+.review__order-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.review__order-item-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.review__order-item-desc {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.review__order-item.is-on .review__order-item-desc {
+  color: color-mix(in srgb, var(--gold-deep) 80%, var(--ink-soft));
+}
+
+/* 双 tab：主队列（默认）/ 精读队列 */
+.review__tabs {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper-sunken);
+  touch-action: pan-y;
+  user-select: none;
+  --thumb-radius: 7px;
+}
+
+.review__tabs.is-scrubbing,
+.review__tabs.is-scrubbing .review__tab {
+  cursor: grabbing;
+}
+
+.review__tab {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.review__tab:not(.is-on):hover {
+  color: var(--ink);
+  background: rgba(255, 253, 248, 0.42);
+}
+
+.review__tabs.is-scrubbing .review__tab:not(.is-on):hover {
+  background: transparent;
+}
+
+.review__tab:active {
+  transform: scale(0.95);
+}
+
+.review__tabs.is-scrubbing .review__tab:active {
+  transform: none;
+}
+
+.review__tab.is-on {
+  color: var(--ink);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .review__tab:not(.is-on):hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.review__tab-count {
+  min-width: 16px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  color: var(--ink-faint);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background: var(--paper-sunken);
+  border-radius: 999px;
+}
+
+.review__tab.is-on .review__tab-count {
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+}
+
+/* ---------------- 提醒 ---------------- */
+
+.review__notices {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* 复用 ui.css 的 .notice 盒子，这里只调这条提示的排布，不覆盖全局颜色 */
+.review__notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+
+.review__note-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+
+.review__note {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.review__note-link {
+  flex: 0 0 auto;
+  padding: 2px 7px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--gold-deep);
+  background: transparent;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.review__note-link:hover {
+  background: var(--gold-soft);
+  border-color: var(--gold);
+}
+
+/* ---------------- 舞台 ---------------- */
+
+.review__stage {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/**
+ * margin: auto 0 而不是 justify-content: center：
+ * 内容比窗口高时 auto 边距会退化成 0，从顶部开始滚，不会把卡面上半截裁掉。
+ */
+.review__stage-body {
+  width: 100%;
+  margin: auto 0;
+  padding: 18px 14px 16px;
+}
+
+.review__loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 0;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+/* ---------------- 卡片 ---------------- */
+
+/**
+ * 卡面外层舞台：提供 3D 透视和入场/离场位移动画，
+ * 与卡面本身的悬停浮起 & 跟手下凹互不打架，同时作为稳定的矩形测量基准。
+ */
+.review-card-scene {
+  width: 100%;
+  max-width: 660px;
+  margin: 0 auto;
+  perspective: 1100px;
+  animation: review-card-in 200ms var(--ease-out) both;
+}
+
+.review-card-scene--enter {
+  animation: review-enter-card 280ms var(--ease-out) both;
+}
+
+/* 评分成功后的离场：往上轻推淡出；评分失败会撤掉这个类，卡片回弹 */
+.review-card-scene.is-leaving {
+  animation: review-card-out 160ms var(--ease-out) both;
+  pointer-events: none;
+}
+
+/**
+ * 卡面：一张抬起来的纸（docs/12 M16）。
+ * 之前是三行裸文字铺在整页纸上，看上去像"一段阅读内容"而不是"一张要作答的卡"；
+ * 加一层纸面 + 细边 + 顶部一条极淡的金色发丝线，三档主题都走 token，没有新增颜色。
+ */
+.review-card {
+  position: relative;
+  width: 100%;
+  padding: 18px 26px 22px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  --card-glow: var(--gold);
+  --card-ring: inset 0 1px 0 color-mix(in srgb, var(--gold) 26%, transparent);
+  box-shadow:
+    var(--card-ring),
+    0 calc(1px + var(--card-lift, 0) * 1px) calc(2px + var(--card-lift, 0) * 3px)
+      rgba(71, 51, 28, calc(0.06 + var(--card-lift, 0) * 0.02)),
+    var(--card-sx, 0px) var(--card-sy, 6px) calc(16px + var(--card-lift, 0) * 20px)
+      calc(-10px + var(--card-lift, 0) * 3px)
+      rgba(71, 51, 28, calc(0.28 + var(--card-lift, 0) * 0.1));
+  transform-origin: center center;
+  transition: border-color 200ms var(--ease-out);
+  user-select: text;
+}
+
+.review-card:hover {
+  border-color: color-mix(in srgb, var(--card-glow) 82%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--card-glow) 46%, rgba(255, 255, 255, 0.48)),
+    inset 0 0 28px -10px color-mix(in srgb, var(--card-glow) 20%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--card-glow) 42%, transparent),
+    0 0 28px -2px color-mix(in srgb, var(--card-glow) 48%, transparent),
+    0 10px 44px -4px color-mix(in srgb, var(--card-glow) 32%, transparent);
+}
+
+:root[data-theme='dark'] .review-card {
+  box-shadow:
+    var(--card-ring),
+    0 calc(1px + var(--card-lift, 0) * 1px) calc(2px + var(--card-lift, 0) * 3px)
+      rgba(0, 0, 0, calc(0.4 + var(--card-lift, 0) * 0.1)),
+    var(--card-sx, 0px) var(--card-sy, 6px) calc(16px + var(--card-lift, 0) * 24px)
+      calc(-10px + var(--card-lift, 0) * 4px)
+      rgba(0, 0, 0, calc(0.6 + var(--card-lift, 0) * 0.2));
+}
+
+:root[data-theme='dark'] .review-card:hover {
+  border-color: color-mix(in srgb, var(--card-glow) 88%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--card-glow) 55%, rgba(255, 255, 255, 0.25)),
+    inset 0 0 32px -10px color-mix(in srgb, var(--card-glow) 26%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--card-glow) 50%, transparent),
+    0 0 32px -1px color-mix(in srgb, var(--card-glow) 56%, transparent),
+    0 12px 52px -4px color-mix(in srgb, var(--card-glow) 38%, transparent);
+}
+
+/* 核对阶段语义色：选「不认识 / 没懂」改红韵，选「认识 / 懂了」改绿韵；悬停发光同步变强 */
+.review-card[data-phase='revealed'][data-choice='dont-know'] {
+  --card-glow: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 56%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--danger) 32%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--danger) 16%, transparent);
+}
+
+.review-card[data-phase='revealed'][data-choice='dont-know']:hover {
+  border-color: color-mix(in srgb, var(--danger) 88%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--danger) 50%, rgba(255, 255, 255, 0.4)),
+    inset 0 0 30px -10px color-mix(in srgb, var(--danger) 24%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--danger) 46%, transparent),
+    0 0 30px -2px color-mix(in srgb, var(--danger) 52%, transparent),
+    0 10px 46px -4px color-mix(in srgb, var(--danger) 34%, transparent);
+}
+
+.review-card[data-phase='revealed'][data-choice='know'] {
+  --card-glow: var(--jade);
+  border-color: color-mix(in srgb, var(--jade) 56%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--jade) 32%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--jade) 16%, transparent);
+}
+
+.review-card[data-phase='revealed'][data-choice='know']:hover {
+  border-color: color-mix(in srgb, var(--jade) 88%, var(--line));
+  --card-ring:
+    inset 0 1px 0 color-mix(in srgb, var(--jade) 50%, rgba(255, 255, 255, 0.4)),
+    inset 0 0 30px -10px color-mix(in srgb, var(--jade) 24%, transparent),
+    0 0 0 1.5px color-mix(in srgb, var(--jade) 46%, transparent),
+    0 0 30px -2px color-mix(in srgb, var(--jade) 50%, transparent),
+    0 10px 46px -4px color-mix(in srgb, var(--jade) 34%, transparent);
+}
+
+/* 随光标流动的边缘亮环（仅描亮 1.5px 边框轮廓，不遮挡卡内文字与选中态） */
+.review-card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 2;
+  padding: 1.5px;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    360px circle at var(--card-mx, 50%) var(--card-my, 50%),
+    color-mix(in srgb, var(--card-glow) 96%, #fffaf0) 0%,
+    color-mix(in srgb, var(--card-glow) 56%, transparent) 38%,
+    color-mix(in srgb, var(--card-glow) 18%, transparent) 68%,
+    transparent 100%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  transition: opacity 200ms var(--ease-out);
+}
+
+.review-card:hover::before {
+  opacity: max(var(--card-lift, 0), 0.78);
+}
+
+/* 光标下的温润发光晕（替换原暗色压凹阴影）：悬停时更明亮地贴随指针 */
+.review-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+  background:
+    radial-gradient(
+      440px circle at var(--card-mx, 50%) var(--card-my, 50%),
+      color-mix(in srgb, var(--card-glow) 18%, rgba(255, 250, 236, 0.28)) 0%,
+      color-mix(in srgb, var(--card-glow) 8%, transparent) 40%,
+      transparent 74%
+    ),
+    radial-gradient(
+      120% 85% at 50% 0%,
+      color-mix(in srgb, var(--card-glow) 9%, transparent) 0%,
+      transparent 65%
+    );
+}
+
+.review-card:hover::after {
+  opacity: max(var(--card-lift, 0), 0.75);
+}
+
+.review-card__meta,
+.review-card__body {
+  position: relative;
+  z-index: 1;
+}
+
+:root[data-theme='dark'] .review-card::after {
+  background:
+    radial-gradient(
+      460px circle at var(--card-mx, 50%) var(--card-my, 50%),
+      color-mix(in srgb, var(--card-glow) 22%, rgba(255, 248, 224, 0.06)) 0%,
+      color-mix(in srgb, var(--card-glow) 9%, transparent) 42%,
+      transparent 76%
+    ),
+    radial-gradient(
+      120% 85% at 50% 0%,
+      color-mix(in srgb, var(--card-glow) 11%, transparent) 0%,
+      transparent 65%
+    );
+}
+
+/* 卡片顶部元信息行：类型 + 阶段 + 修改入口 */
+.review-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.review-card__meta-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-card__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.review-card__badge--sentence {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+}
+
+.review-card__badge--quiet {
+  font-weight: 500;
+  color: var(--ink-faint);
+  background: var(--paper-sunken);
+}
+
+.review-card__badge--score {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+}
+
+.review-card__badge--score.is-progress {
+  font-weight: 600;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 36%, var(--line));
+}
+
+.review-card__edit-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-faint);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+.review-card__edit-btn:hover {
+  color: var(--ink);
+  background: var(--paper-sunken);
+  border-color: var(--line);
+}
+
+/* 原句 + 两个发音控制按钮（单词读音 / 句子读音） */
+.review-card__context-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: review-card-rise 220ms var(--ease-out) both;
+}
+
+.review-card__sounds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 原句 19px / 行高 1.8（§5.4） */
+.review-card__context {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 19px;
+  line-height: 1.8;
+  color: var(--ink);
+  letter-spacing: 0.005em;
+  overflow-wrap: break-word;
+}
+
+/* 目标词：加粗 + 2px amber 下划线；夜间琥珀提亮一档，走 token 自动换 */
+.review-card__hit {
+  font-weight: 700;
+  color: var(--ink);
+  border-bottom: 2px solid var(--gold);
+}
+
+/* 夜间纸是深墨，琥珀要提亮一档才在字下有存在感（§5.4 注） */
+:root[data-theme='dark'] .review-card__hit {
+  border-bottom-color: var(--gold-deep);
+}
+
+.review-card__head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  animation: review-card-rise 220ms var(--ease-out) 50ms both;
+}
+
+.review-card__head:first-child {
+  margin-top: 0;
+}
+
+/* 单独出现的词：衬线 27px（docs/15 §5.4 的「22px + 14px 音标 + 喇叭」升级版） */
+.review-card__word {
+  font-family: var(--font-serif);
+  font-size: 27px;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+/* 音标：本地词库查得到才出现，查不到不占位 */
+.review-card__phonetic {
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+/* 词行的喇叭紧跟着单词 / 音标，像词典那样；句子块的喇叭留在右上角 */
+.review-card__head .review-card__sound {
+  margin-left: 2px;
+}
+
+/* ---------------- 发音按钮 ---------------- */
+
+/**
+ * 28–30px 的圆钮：idle 喇叭 / loading 旋转细环 / playing 暂停 + 变色。
+ * 只动 transform 与颜色，不碰布局；点完会自动 blur（复习页是键盘页）。
+ */
+.review-card__sound {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  cursor: pointer;
+  transition:
+    color 140ms ease,
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.review-card__sound:hover {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.review-card__sound:active {
+  transform: scale(0.94);
+}
+
+/* 带清楚文字标签的发音胶囊（单词读音 / 句子读音），以及仅图标 + 快捷键胶囊 */
+.review-card__sound--labeled,
+.review-card__sound--with-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+}
+
+.review-card__sound--with-key {
+  padding: 0 8px 0 9px;
+}
+
+.review-card__sound-label {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.review-card__sound-key {
+  display: inline-grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-faint);
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.review-card__sound--labeled:hover .review-card__sound-key,
+.review-card__sound--labeled[data-audio-state='playing'] .review-card__sound-key {
+  color: var(--gold-deep);
+  border-color: color-mix(in srgb, var(--gold) 50%, var(--line));
+}
+
+.review-card__sound[data-audio-state='playing'] {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+}
+
+.review-card__sound[data-audio-state='paused'] {
+  color: var(--ink);
+}
+
+/* 合成中的细环：transform 旋转，不触发布局 */
+.review-card__sound-ring {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--gold-deep);
+  border-radius: 50%;
+  animation: review-sound-spin 700ms linear infinite;
+}
+
+/* 揭示出来的行：160ms opacity + translateY(6px)（§5.4，M16 从 120/4 调慢一档） */
+.review-card__line {
+  animation: review-reveal 160ms var(--ease-out) both;
+}
+
+.review-card__line--gloss {
+  margin-top: 22px;
+}
+
+.review-card__line--translation {
+  margin-top: 16px;
+}
+
+/* 句子卡没有第 1 行，翻译行上方补一条分隔线代替 */
+.review-card__line--ruled {
+  margin-top: 22px;
+}
+
+.review-card__rule {
+  display: block;
+  height: 1px;
+  margin-bottom: 10px;
+  background: var(--line);
+}
+
+.review-card__line-label {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+
+/* 第 1 行释义 17px（§5.4） */
+.review-card__gloss {
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+
+.review-card__gloss--empty {
+  color: var(--ink-faint);
+  font-size: 15px;
+}
+
+.review-card__aside {
+  margin-left: 5px;
+  font-size: 11.5px;
+  color: var(--ink-faint);
+}
+
+/* 第 3 行翻译 15px / 次级墨色（§5.4 的 --ink 70%） */
+.review-card__translation {
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  overflow-wrap: break-word;
+}
+
+.review-card__translation--empty {
+  color: var(--ink-faint);
+}
+
+.review-card__translation--loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink-soft);
+}
+
+.review-card__translation-spin {
+  width: 12px;
+  height: 12px;
+  flex: 0 0 auto;
+  border: 1.5px solid var(--line-strong);
+  border-top-color: var(--gold-deep);
+  border-radius: 50%;
+  animation: review-sound-spin 700ms linear infinite;
+}
+
+.review-card__translation-empty-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.review-card__retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid color-mix(in srgb, var(--gold) 38%, var(--line));
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.review-card__retry-btn:hover {
+  border-color: var(--gold-deep);
+  background: color-mix(in srgb, var(--gold-soft) 80%, var(--gold) 20%);
+}
+
+.review-card__retry-btn:active {
+  transform: scale(0.96);
+}
+
+/* 出处 + 语境数 + 回书中原位：小胶囊（§8.4 情景记忆；M16 / #9） */
+.review-card__source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.review-card__jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 3px 10px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid color-mix(in srgb, var(--gold) 32%, var(--line));
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease,
+    transform 120ms var(--ease-out);
+}
+
+.review-card__jump-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--gold-soft) 72%, var(--gold) 28%);
+  border-color: var(--gold);
+}
+
+.review-card__jump-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.review-card__jump-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.review-card__chip {
+  padding: 3px 9px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+}
+
+.review-card__chip--quiet {
+  color: var(--ink-faint);
+  background: transparent;
+  border-style: dashed;
+}
+
+.review-card__decision {
+  margin-top: 18px;
+}
+
+/* 提示行：居中对齐，不随解锁跳位 */
+.review-card__lock {
+  margin-top: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-faint);
+  text-align: center;
+  opacity: 0.92;
+  transition: color 220ms ease, opacity 220ms ease;
+}
+
+.review-card__lock.is-unlocked {
+  opacity: 0.85;
+}
+
+.review-card__verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 8px;
+}
+
+.review-card__verdict-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.review-card__verdict-pill.is-know {
+  color: var(--jade);
+  background: var(--jade-soft);
+  border-color: color-mix(in srgb, var(--jade) 24%, transparent);
+}
+
+.review-card__verdict-pill.is-dont-know {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
+}
+
+/* ---------------- 评分 / 决策键 ---------------- */
+
+.review-card__grades {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 22px;
+}
+
+.review-card__grades--sentence,
+.review-card__grades--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.review-card__lock + .review-card__grades {
+  margin-top: 10px;
+}
+
+/* 等宽按钮，带键帽角标（1 / 2 / 空格）与副文案 */
+.review-card__grade {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 52px;
+  padding: 9px 12px 8px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper-raised);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: var(--shadow-xs);
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease-out),
+    border-color 160ms ease,
+    background 160ms ease,
+    box-shadow 200ms ease,
+    opacity 160ms ease;
+}
+
+.review-card__grade:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  box-shadow:
+    var(--shadow-sm),
+    0 6px 16px -10px rgba(169, 118, 31, 0.35);
+}
+
+.review-card__grade[data-raw='1']:hover:not(:disabled),
+.review-card__grade--dont-know:hover:not(:disabled),
+.review-card__grade--wrong:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  box-shadow:
+    var(--shadow-sm),
+    0 6px 16px -10px rgba(166, 60, 46, 0.34);
+}
+
+.review-card__grade[data-raw='3']:hover:not(:disabled),
+.review-card__grade--know:hover:not(:disabled),
+.review-card__grade--next-know:hover:not(:disabled),
+.review-card__grade--recover:hover:not(:disabled) {
+  border-color: var(--jade);
+  background: var(--jade-soft);
+  box-shadow:
+    var(--shadow-sm),
+    0 6px 16px -10px rgba(63, 122, 95, 0.34);
+}
+
+.review-card__grade--know,
+.review-card__grade--next-know {
+  border-color: color-mix(in srgb, var(--jade) 32%, var(--line-strong));
+}
+
+.review-card__grade:active:not(:disabled) {
+  transform: translateY(0) scale(0.975);
+  box-shadow: var(--shadow-xs);
+}
+
+/* 评过 / 锁定期：禁用只降透明度，不改变布局 */
+.review-card__grade:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* 键帽：小圆角方块，支持 1 / 2 / 空格 */
+.review-card__grade-key {
+  position: absolute;
+  top: 6px;
+  left: 7px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+
+.review-card__grade:hover:not(:disabled) .review-card__grade-key {
+  color: var(--gold-deep);
+  border-color: var(--gold);
+  background: var(--paper-raised);
+}
+
+.review-card__grade--dont-know:hover:not(:disabled) .review-card__grade-key,
+.review-card__grade--wrong:hover:not(:disabled) .review-card__grade-key {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.review-card__grade--know:hover:not(:disabled) .review-card__grade-key,
+.review-card__grade--next-know:hover:not(:disabled) .review-card__grade-key,
+.review-card__grade--recover:hover:not(:disabled) .review-card__grade-key {
+  color: var(--jade);
+  border-color: var(--jade);
+}
+
+.review-card__grade-label {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+/* 三键上直接写下一间隔（「认识 · 12 天」） */
+.review-card__grade-days {
+  font-size: 10.5px;
+  line-height: 1.2;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- 空队列 / 完成态 / 降级 ---------------- */
+
+.review__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 10px;
+  text-align: center;
+}
+
+.review__empty-icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 4px;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+.review__empty-title {
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.review__empty-copy {
+  max-width: 440px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.review__empty-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.review__empty-stats b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.review__empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+/* 主操作：墨底纸字（浅色主题=深墨按钮，夜间=浅墨按钮，两档都保证对比度） */
+.review__cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--paper);
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: var(--shadow-sm);
+  cursor: pointer;
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 200ms ease,
+    opacity 160ms ease;
+}
+
+.review__cta:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow);
+}
+
+.review__cta:active {
+  transform: translateY(0) scale(0.985);
+}
+
+.review__cta--quiet {
+  color: var(--ink);
+  background: var(--paper-raised);
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-xs);
+}
+
+/* ---------------- 底部键位 ---------------- */
+
+.review__keys {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 16px;
+  padding-top: 10px;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.review__keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------------- 动效 / 降级 ---------------- */
+
+@keyframes review-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes review-enter-topbar {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes review-enter-card {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes review-enter-keys {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes review-leave-topbar {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@keyframes review-leave-keys {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes review-leave-content {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@keyframes review-leave-card-handoff {
+  0% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes review-card-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+
+@keyframes review-card-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes review-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes review-sound-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 系统要求减少动效：揭示直接给最终态，按钮/进度也不做过渡 */
+@media (prefers-reduced-motion: reduce) {
+  .review--entering .review__topbar,
+  .review--entering .review__keys,
+  .review--entering .review__empty,
+  .review--leaving,
+  .review--leaving .review__topbar,
+  .review--leaving .review__notices,
+  .review--leaving .review__keys,
+  .review--leaving .review__empty,
+  .review--leaving .review__loading,
+  .review--leaving .review-catalog,
+  .review--leaving .review-gp,
+  .review--leaving .review-card-scene,
+  .review-card-scene,
+  .review-card-scene--enter,
+  .review-card-scene.is-leaving,
+  .review-card,
+  .review-card.is-leaving,
+  .review-card__context-wrap,
+  .review-card__head,
+  .review-card__line,
+  .review-card__sound-ring,
+  .review-card__translation-spin,
+  .review__order-menu {
+    animation: none;
+  }
+
+  .review-card {
+    transform: none !important;
+  }
+
+  .review-card::before,
+  .review-card::after {
+    transition: none;
+  }
+
+  .review-card::after {
+    display: none;
+  }
+
+  .review__frame,
+  .review__progress-fill,
+  .review__action,
+  .review__tab,
+  .review-card__lock,
+  .review-card__grade,
+  .review-card__sound,
+  .review-card__retry-btn,
+  .review__cta {
+    transition: none;
+  }
+
+  .review-card__grade:hover:not(:disabled),
+  .review__cta:hover,
+  .review__cta:active,
+  .review-card__sound:active,
+  .review-card__retry-btn:active,
+  .review-card__grade:active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* ---------------- 复习说明弹窗 ---------------- */
+
+.modal.review-guide-modal {
+  width: 640px;
+}
+
+.review-guide {
+  gap: 13px;
+  user-select: text;
+}
+
+.review-guide__lead {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+  padding: 10px 12px;
+  background: var(--gold-soft);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.review-guide__section {
+  gap: 9px;
+}
+
+.review-guide__block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.review-guide__subhead {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.review-guide__text {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.review-guide__text code,
+.review-guide__list code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.review-guide__list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.review-guide__list strong,
+.review-guide__text strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.review-guide__list--compact {
+  gap: 4px;
+}
+
+.review-guide__table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper-raised);
+}
+
+.review-guide__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.review-guide__table th,
+.review-guide__table td {
+  padding: 6px 9px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+}
+
+.review-guide__table th {
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--paper-sunken);
+}
+
+.review-guide__table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.review-guide__table td strong {
+  color: var(--ink);
+}
+
+.review-guide__hint {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+}
+
+.modal__actions.review-guide__footer {
+  padding: 12px 17px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+}
+
+/* ---------------- 分组巩固练习模式（速刷 / 听音 / 拼写 / 复习） ---------------- */
+
+.practice__pill {
+  display: inline-flex;
+  align-items: center;
+  max-width: 220px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.practice__pill--mode {
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border-color: color-mix(in srgb, var(--gold) 36%, var(--line));
+}
+
+.practice__pill--quiet {
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+
+.practice__pill--sync {
+  color: var(--jade);
+  background: var(--jade-soft);
+  border-color: color-mix(in srgb, var(--jade) 28%, transparent);
+}
+
+.practice-listen__front {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: review-card-rise 200ms var(--ease-out) both;
+}
+
+.practice-listen__prompt {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.practice-listen__masked-ctx {
+  margin: 0;
+}
+
+.practice__cloze-blank {
+  display: inline-block;
+  margin: 0 3px;
+  padding: 0 8px;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px dashed color-mix(in srgb, var(--gold) 55%, var(--line));
+  border-radius: 7px;
+}
+
+.practice-spell__cue {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.practice-spell__context {
+  margin-top: 14px;
+}
+
+.practice-spell__form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.practice-spell__input {
+  width: 100%;
+  padding: 11px 14px;
+  font: inherit;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1.5px solid var(--line-strong);
+  border-radius: 11px;
+  outline: none;
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.practice-spell__input:focus {
+  border-color: var(--gold);
+  box-shadow: 0 0 0 3px var(--gold-soft);
+}
+
+.practice-spell__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.practice-spell__tools,
+.practice-spell__submits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.practice-spell__result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+  padding: 10px 12px;
+  background: var(--paper-sunken);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.practice-spell__diff {
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+.practice-spell__answer {
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.practice-spell__answer strong {
+  font-family: var(--font-serif);
+  font-size: 15px;
+}
+
+/* 可优化项 #13：今日阅读与复习完成态小复盘卡片（克制 3 指标） */
+.review__recap {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(108px, 1fr));
+  gap: 10px;
+  width: min(100%, 440px);
+  margin-top: 6px;
+  padding: 12px 14px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-xs);
+}
+
+.review__recap-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-right: 1px dashed var(--line);
+}
+
+.review__recap-item:last-child {
+  border-right: 0;
+}
+
+.review__recap-label {
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.review__recap-value {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .review__recap {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .review__recap-item {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 4px 2px;
+    border-right: 0;
+    border-bottom: 1px dashed var(--line);
+  }
+
+  .review__recap-item:last-child {
+    border-bottom: 0;
+  }
+}

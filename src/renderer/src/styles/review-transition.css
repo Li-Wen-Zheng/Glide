@@ -1,0 +1,176 @@
+/* ==========================================================================
+   书库 → 复习页入场过场
+
+   全部色值走 global.css 的纸 / 墨 / 琥珀 / 线令牌，light / sepia / dark 三档主题自动对齐。
+   只做 clip-path / transform / opacity 合成，不触发布局。
+   ========================================================================== */
+
+.review-trans {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  overflow: hidden;
+  pointer-events: auto;
+  contain: layout style paint;
+}
+
+.review-trans--passive {
+  pointer-events: none;
+}
+
+/* 退场时取消容器独立堆叠上下文，让背景纸幕留在 z=94 接住 Review(z=95)，飞回卡片与光晕留在 z=96 */
+.review-trans--leave {
+  z-index: auto;
+  contain: none;
+}
+
+.review-trans--leave .review-trans__scrim,
+.review-trans--leave .review-trans__veil {
+  z-index: 94;
+}
+
+.review-trans--leave .review-trans__veil {
+  background: var(--paper);
+  opacity: 1;
+}
+
+.review-trans--leave .review-trans__halo,
+.review-trans--leave .review-trans__deck {
+  z-index: 96;
+}
+
+.review-trans--reduced.review-trans--leave {
+  z-index: 95;
+  contain: layout style paint;
+}
+
+.review-trans--reduced.review-trans--leave .review-trans__veil {
+  opacity: 0.9;
+}
+
+.review-trans__scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(32, 36, 46, 0.08);
+  opacity: 0;
+}
+
+:root[data-theme='dark'] .review-trans__scrim {
+  background: rgba(0, 0, 0, 0.36);
+}
+
+/* 与 .app-bg 同一张暖纸底色，确保淡出交给 Review 时纸面零色差 */
+.review-trans__veil {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(640px 420px at var(--rt-ox, 82%) var(--rt-oy, 10%), var(--gold-soft), transparent 68%),
+    radial-gradient(1100px 640px at 88% -14%, rgba(217, 164, 65, 0.2), transparent 62%),
+    var(--paper);
+  opacity: 0;
+  will-change: clip-path, opacity;
+}
+
+:root[data-theme='dark'] .review-trans__veil {
+  background:
+    radial-gradient(580px 380px at var(--rt-ox, 82%) var(--rt-oy, 10%), rgba(217, 164, 65, 0.16), transparent 68%),
+    radial-gradient(1100px 640px at 88% -14%, rgba(217, 164, 65, 0.11), transparent 62%),
+    var(--paper);
+}
+
+/* 按钮点击处的一圈琥珀光晕 */
+.review-trans__halo {
+  position: absolute;
+  left: var(--rt-ox, 82%);
+  top: var(--rt-oy, 10%);
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle,
+    var(--gold-glow) 0%,
+    color-mix(in srgb, var(--gold) 18%, transparent) 48%,
+    transparent 74%
+  );
+  will-change: transform, opacity;
+}
+
+/* 飞向画面中央的学习卡叠影，与复习卡同宽同圆角 */
+.review-trans__deck {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(660px, calc(100vw - 84px));
+  height: 290px;
+  margin-left: calc(min(660px, calc(100vw - 84px)) / -2);
+  margin-top: -152px;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.review-trans__card {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--paper-raised);
+  box-shadow: var(--shadow);
+}
+
+.review-trans__card--back {
+  background: var(--paper-sunken);
+  box-shadow: var(--shadow-sm);
+}
+
+.review-trans__card--front {
+  display: grid;
+  place-items: center;
+}
+
+/* 与 .review-card::before 同一条顶部金色发丝线 */
+.review-trans__card--front::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  border-radius: 18px 18px 0 0;
+  background: linear-gradient(90deg, transparent, var(--gold-glow), transparent);
+}
+
+.review-trans__sparkle {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line));
+}
+
+.review-trans--reduced .review-trans__veil {
+  clip-path: none;
+  opacity: 1;
+}
+
+.review-trans--reduced .review-trans__scrim,
+.review-trans--reduced .review-trans__halo,
+.review-trans--reduced .review-trans__deck {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .review-trans__veil {
+    clip-path: none;
+    opacity: 1;
+  }
+
+  .review-trans__scrim,
+  .review-trans__halo,
+  .review-trans__deck {
+    display: none;
+  }
+}

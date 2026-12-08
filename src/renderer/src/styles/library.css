@@ -1,0 +1,2680 @@
+.library {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  /* 顶部让开原生窗口按钮那一条（见 global.css 的 --titlebar-h）：
+     桌面版纸色一直铺到窗口顶端，页头不能钻到 − □ × 底下；浏览器 上它是 0 */
+  padding: calc(var(--titlebar-h) + 20px) 26px 10px;
+  gap: 14px;
+  overflow: hidden;
+  transform-origin: center 42%;
+}
+
+/* 配合开屏穿幕退场：书库从后方轻柔迎面舒展到正位（提前升层，避免退场首帧光栅化抖动） */
+.app--splashing .library {
+  transform: scale(0.945);
+  opacity: 0.78;
+  will-change: transform, opacity;
+}
+
+.app--splash-revealing .library {
+  transform: scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition:
+    transform 520ms cubic-bezier(0.22, 1, 0.36, 1) 70ms,
+    opacity 360ms ease 70ms;
+}
+
+.app--splashing .library__hero,
+.app--splashing .library__toolbar,
+.app--splashing .book-group-card,
+.app--splashing .book-card,
+.app--splashing .library__add-card {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app--splashing .library,
+  .app--splash-revealing .library {
+    transform: none;
+    opacity: 1;
+    transition: none;
+  }
+}
+
+/* ---------------- 页头 ----------------
+   不再是一张玻璃卡片：只留字标和一行安静的统计，
+   像一本书的扉页，而不是仪表盘。 */
+.library__hero {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: 20px;
+  padding: 4px 2px 2px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  animation: hero-in 420ms var(--ease-out) backwards;
+}
+
+@keyframes hero-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.library__masthead {
+  min-width: 0;
+}
+
+.library__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1;
+}
+
+.library__title .wordmark {
+  font-size: 26px;
+}
+
+/* ---------------- 字标入场 ----------------
+   只在书库页头播一次：这里的选择器限定到 .library__title，
+   开屏里的 .splash .wordmark 完全不受影响。
+   - .app--splashing / .app--splash-revealing：开屏还在或正在穿幕，不播；
+   - .library--returning：从阅读器合书回来，书卡位置要对准飞回的那一帧，不重播。
+
+   animation-fill-mode: backwards 让带延迟的短线在开播前先停在 0% 帧，
+   否则会先完整闪一帧再开始画。 */
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__en,
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__zh {
+  animation: wordmark-segment-in 480ms var(--ease-out) backwards;
+}
+
+.app:not(.app--splashing):not(.app--splash-revealing)
+  .library:not(.library--returning)
+  .library__title
+  .wordmark__rule {
+  /* 短线从字标左端画出来，不从中心往两边撑 */
+  transform-origin: left center;
+  animation: wordmark-rule-in 480ms var(--ease-out) 80ms backwards;
+}
+
+/* hover 只让短线延展一点，文字不位移（位移会带出整行重排的抖动感） */
+.library__title .wordmark__rule {
+  transform-origin: left center;
+  transition: transform 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .library__title .wordmark:hover .wordmark__rule {
+    transform: scaleX(1.35);
+  }
+}
+
+/* 开屏 / 穿幕期间字标先不出现：这两档里入场动画被排除在外，若让字标以静态
+   状态跟着书库一起淡入，穿幕结束那一刻会先看到完整的字标、再"消失重播"一次，
+   像闪了一下。这里只在开屏两态藏起字标，等 .app 上的类移除后动画从 0% 淡入。 */
+.app--splashing .library__title .wordmark,
+.app--splash-revealing .library__title .wordmark {
+  opacity: 0;
+}
+
+.library__meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11px;
+  letter-spacing: 0.01em;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.library__meta b {
+  margin: 0 2px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.library__meta-sep {
+  margin: 0 8px;
+  color: var(--line-strong);
+}
+
+/* 从阅读器返回：书卡/页头不再入场，关书动画量到的 rect 才是最终位置 */
+.library--returning .library__hero,
+.library--returning .library__toolbar,
+.library--returning .book-group-card,
+.library--returning .book-card,
+.library--returning .book-card__progress-bar,
+.library--returning .library__add-card {
+  animation: none;
+}
+
+/* 初始入场完成或进入分组/筛选操作后，禁止再重播初始 card-in / bar-in；
+   否则分组过渡类（entering-in / exiting-in）一摘掉，浏览器会把动画切回 card-in 导致整体书卡顿跳重播。 */
+.library--no-card-intro .book-group-card,
+.library--no-card-intro .book-card,
+.library--no-card-intro .book-card__progress-bar,
+.library--no-card-intro .library__add-card {
+  animation: none;
+}
+
+.library__header-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.library__import {
+  margin-left: 3px;
+  padding-inline: 15px;
+}
+
+.library__review-icon {
+  color: var(--gold-deep);
+  transition: transform 220ms var(--ease-spring);
+}
+
+.library__review-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--gold) 52%, var(--line-strong));
+  background: linear-gradient(180deg, var(--paper-raised) 0%, var(--gold-soft) 100%);
+}
+
+.library__review-btn:hover:not(:disabled) .library__review-icon {
+  transform: scale(1.14) rotate(10deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library__review-icon,
+  .library__review-btn:hover:not(:disabled) .library__review-icon {
+    transition: none;
+    transform: none;
+  }
+}
+
+/* ---------------- 工具栏 ---------------- */
+.library__toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 0 3px;
+  animation: rise-in 500ms var(--ease-out) 120ms backwards;
+}
+
+.library__toolbar-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library__filters {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(32, 36, 46, 0.045);
+  border: 1px solid var(--line);
+  touch-action: pan-y;
+  user-select: none;
+  --thumb-radius: 7px;
+}
+
+.library__filters.is-scrubbing,
+.library__filters.is-scrubbing .library__pill {
+  cursor: grabbing;
+}
+
+.library__pill,
+.library__sort-btn {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color 180ms ease,
+    background 180ms var(--ease-out),
+    border-color 180ms ease,
+    box-shadow 180ms ease,
+    transform 160ms var(--ease-out);
+}
+
+.library__pill:not(.is-active):hover {
+  color: var(--ink);
+  background: rgba(255, 253, 248, 0.48);
+}
+
+.library__filters.is-scrubbing .library__pill:not(.is-active):hover {
+  background: transparent;
+}
+
+.library__sort-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 253, 248, 0.55);
+}
+
+.library__pill:active,
+.library__sort-btn:active {
+  transform: scale(0.95);
+}
+
+.library__filters.is-scrubbing .library__pill:active {
+  transform: none;
+}
+
+.library__pill.is-active {
+  color: var(--ink);
+  font-weight: 600;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.library__sort-btn {
+  height: 31px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border-color: var(--line);
+  background: rgba(255, 253, 248, 0.72);
+}
+
+.library__sort-btn.is-active {
+  color: var(--gold-deep);
+  border-color: rgba(169, 118, 31, 0.3);
+  background: var(--gold-soft);
+}
+
+.library__toolbar-title {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.library__section-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.library__section-title::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 12px;
+  margin-right: 8px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--gold), var(--accent));
+  vertical-align: -1px;
+}
+
+.library__count {
+  font-size: 11px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.library__search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 232px;
+  height: 31px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 253, 248, 0.72);
+  color: var(--ink-faint);
+  transition:
+    width 260ms var(--ease-out),
+    border-color 180ms ease,
+    box-shadow 220ms ease,
+    background 180ms ease;
+}
+
+.library__search:focus-within {
+  width: 272px;
+  border-color: var(--gold-deep);
+  background: var(--paper-raised);
+  color: var(--gold-deep);
+  box-shadow:
+    0 0 0 3px rgba(217, 164, 65, 0.14),
+    var(--shadow-xs);
+}
+
+.library__search-icon {
+  flex: 0 0 auto;
+  transition: transform 260ms var(--ease-spring);
+}
+
+.library__search:focus-within .library__search-icon {
+  transform: scale(1.08) rotate(-6deg);
+}
+
+.library__search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  user-select: text;
+}
+
+.library__search input::placeholder {
+  color: var(--ink-faint);
+}
+
+.library__search-clear {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(32, 36, 46, 0.07);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 160ms ease, transform 160ms ease;
+}
+
+.library__search-clear:hover {
+  background: rgba(32, 36, 46, 0.12);
+  transform: scale(1.08);
+}
+
+/* ---------------- 导入反馈 ---------------- */
+.library__message {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 8px 11px;
+  animation: message-in 320ms var(--ease-out) both;
+}
+
+.library__message svg {
+  flex: 0 0 auto;
+}
+
+.library__message-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.library__message-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: currentColor;
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 160ms ease, background 160ms ease, transform 160ms var(--ease-out);
+}
+
+.library__message-close:hover {
+  opacity: 1;
+  background: rgba(32, 36, 46, 0.08);
+  transform: scale(1.06);
+}
+
+.library__message--ok {
+  color: var(--jade);
+  border-color: rgba(63, 122, 95, 0.2);
+  background: var(--jade-soft);
+}
+
+.library__message--bad {
+  color: var(--danger);
+  border-color: rgba(166, 60, 46, 0.18);
+  background: var(--danger-soft);
+}
+
+.library__message--info svg {
+  color: var(--gold-deep);
+}
+
+@keyframes message-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---------------- 书架 ---------------- */
+.library__grid {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  list-style: none;
+  margin: 0;
+  /* 顶部留 12px（> 悬停上浮 8px）：保证第一排书卡上浮、选中描边与阴影都不会被滚动容器裁切；
+     右侧留 12px：给实体书脊侧纸页（right: -6px + 悬停 2px）留出空间 */
+  padding: 12px 12px 24px 6px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 30px 24px;
+  align-content: start;
+  scrollbar-gutter: stable;
+  /* 独立合成滚动层 + 样式/布局隔离，避免透明背景上与 .app-bg 重叠导致整表每帧重绘 */
+  transform: translateZ(0);
+  will-change: scroll-position;
+  contain: layout style;
+  text-rendering: auto;
+}
+
+.library__grid--reordering {
+  touch-action: none;
+}
+
+.library__count.is-reordering {
+  color: var(--gold-deep);
+  font-weight: 500;
+}
+
+:root[data-theme='dark'] .library__count.is-reordering {
+  color: var(--gold);
+}
+
+.book-card {
+  position: relative;
+  min-width: 0;
+  /* 只隔离 layout/style，不启用 paint containment（content-visibility: auto 会强制开启 contain: paint，
+     把悬停上浮 -8px、右侧书页叠层与阴影裁掉） */
+  contain: layout style;
+  /* backwards 而不是 both：入场结束后不留 transform，否则每张卡都留着一个合成层 */
+  animation: card-in 620ms var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * 38ms + 60ms);
+}
+
+.book-card:hover,
+.book-group-card:hover {
+  z-index: 2;
+}
+
+@keyframes card-in {
+  from {
+    /* 只动位移，不动透明度：窗口被遮住/动画被节流时，书卡也必须是看得见的 */
+    transform: translateY(16px) scale(0.985);
+  }
+  to {
+    transform: translateY(0) scale(1);
+  }
+}
+
+.book-card__open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline-offset: 4px;
+}
+
+.book-card__frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  border-radius: 5px 9px 9px 5px;
+  /* 悬停只做 2D 位移：任何 3D 旋转 / 非整数缩放都会让 Chromium 把整棵书卡离屏
+     光栅化再逐帧重采样，悬停全程封面就糊了；静止态不留 transform，避免无谓分层/行合并。 */
+  isolation: isolate;
+  transition: transform 380ms var(--ease-out);
+}
+
+/* 悬停深阴影预置在独立伪元素上，仅用 opacity 做纯合成器过渡，绝不逐帧重算 box-shadow 模糊 */
+.book-card__frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 26px 40px -18px rgba(71, 51, 28, 0.46);
+  opacity: 0;
+  transition: opacity 380ms var(--ease-out);
+}
+
+.book-card:hover .book-card__frame {
+  /* 整数 2D 上浮 8px：不倾斜、不缩放 */
+  transform: translateY(-8px);
+}
+
+.book-card:hover .book-card__frame::before {
+  opacity: 1;
+}
+
+.book-card__open:active .book-card__frame {
+  transform: translateY(-2px);
+  transition-duration: 90ms;
+}
+
+.book-card__open:focus-visible .book-card__frame {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+/* 右侧露出的纸页：让封面看起来是一本实体书，而不是一张图片 */
+.book-card__pages {
+  position: absolute;
+  z-index: -1;
+  top: 7px;
+  bottom: 7px;
+  right: -6px;
+  width: 7px;
+  border-radius: 0 5px 5px 0;
+  background: repeating-linear-gradient(180deg, #faf4e7 0 3px, #dbcdb6 3px 4px);
+  box-shadow: 3px 0 7px rgba(71, 51, 28, 0.14);
+  transition: transform 340ms var(--ease-out);
+}
+
+.book-card:hover .book-card__pages {
+  transform: translateX(2px);
+}
+
+.book-cover {
+  position: relative;
+  display: block;
+  z-index: 1;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: 5px 9px 9px 5px;
+  background: var(--paper-sunken);
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.16),
+    0 12px 26px -14px rgba(71, 51, 28, 0.5),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.06);
+  opacity: 0;
+  transition: opacity 220ms ease;
+}
+
+.book-cover.is-loaded {
+  opacity: 1;
+}
+
+.book-cover--empty {
+  display: grid;
+  place-items: center;
+  opacity: 1;
+  transform: none;
+  background:
+    radial-gradient(120% 90% at 28% 0%, rgba(255, 255, 255, 0.14), transparent 54%),
+    linear-gradient(150deg, #343c4c, #1d222c 62%, #151a22);
+  border: 1px solid rgba(32, 36, 46, 0.2);
+}
+
+.book-cover__initial {
+  font-family: var(--font-serif);
+  font-size: 54px;
+  line-height: 1;
+  color: #f5eddd;
+  opacity: 0.86;
+  text-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.book-cover__lines {
+  position: absolute;
+  left: 16%;
+  right: 16%;
+  bottom: 12%;
+  height: 1px;
+  background: rgba(245, 237, 221, 0.25);
+  box-shadow: 0 -7px 0 rgba(245, 237, 221, 0.14);
+}
+
+.book-card__cover-skeleton {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px 9px 9px 5px;
+  background-color: var(--paper-sunken);
+}
+
+.book-cover.is-loaded + .book-card__cover-skeleton {
+  display: none;
+}
+
+/* 斜向扫光带：改由内部独立图层用 translate3d 横扫，不触发 mix-blend-mode 与 background-position 重绘，
+   也不用往 <li> 写自定义属性导致整卡子树样式重算。 */
+.book-card__glare {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: 5px 9px 9px 5px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms ease;
+}
+
+.book-card__glare-band {
+  position: absolute;
+  inset: -12% -40%;
+  pointer-events: none;
+  background: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0.15) 50%,
+    rgba(255, 255, 255, 0) 58%
+  );
+  transform: translate3d(0, 0, 0);
+}
+
+.book-card:hover .book-card__glare {
+  opacity: 1;
+}
+
+.book-card:hover .book-card__glare-band {
+  will-change: transform;
+}
+
+.book-card__badge {
+  position: absolute;
+  z-index: 3;
+  top: 8px;
+  left: 8px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: #f8f1e3;
+  background: rgba(22, 19, 15, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  /* 合书时先藏后现（见文件末尾 .is-closing）：落位那一下不能硬跳出来 */
+  transition: opacity 180ms ease;
+}
+
+.book-card__badge--done {
+  color: #4b3610;
+  background: rgba(246, 215, 152, 0.92);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.book-card__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 3px;
+  transition: transform 380ms var(--ease-out);
+}
+
+.book-card:hover .book-card__meta {
+  transform: translateY(-2px);
+}
+
+.book-card__title {
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.42;
+  color: var(--ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  transition: color 180ms ease;
+}
+
+.book-card:hover .book-card__title {
+  color: var(--accent-deep);
+}
+
+.book-card__author {
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-card__progress {
+  display: block;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 2px;
+  background: rgba(32, 36, 46, 0.08);
+  overflow: hidden;
+}
+
+.book-card__progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--gold), var(--accent));
+  transform-origin: left center;
+  animation: bar-in 900ms var(--ease-out) 380ms backwards;
+}
+
+.book-card__progress-bar.is-done {
+  background: linear-gradient(90deg, #c8a05a, #ad7b2c);
+}
+
+@keyframes bar-in {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+.book-card__detail-btn {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 38px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  color: #f8f1e3;
+  background: rgba(23, 19, 15, 0.68);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.78) translateY(-3px);
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--ease-spring),
+    background 160ms ease;
+}
+
+.book-card:hover .book-card__detail-btn,
+.book-card__detail-btn:focus-visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.book-card__detail-btn:hover {
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, 0.3);
+  transform: scale(1.06) !important;
+}
+
+.book-card.is-selected .book-card__frame {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.book-card__select-check {
+  position: absolute;
+  z-index: 4;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(23, 19, 15, 0.56);
+  border: 1.5px solid rgba(255, 255, 255, 0.72);
+  color: #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    transform 180ms var(--ease-spring);
+}
+
+.book-card__select-check.is-checked {
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, 0.92);
+  transform: scale(1.06);
+}
+
+/* ---- 书架分组面包屑、批量操作栏与分组卡 ---- */
+
+.library__breadcrumb {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.library__back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(255, 253, 248, 0.72);
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.library__back-btn:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: rgba(255, 253, 248, 0.95);
+}
+
+.library__breadcrumb-sep {
+  color: var(--ink-faint);
+  font-size: 12px;
+  user-select: none;
+}
+
+.library__section-title--group::before {
+  display: none;
+}
+
+.library__group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+}
+
+.library__group-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition:
+    color 150ms ease,
+    background 150ms ease,
+    border-color 150ms ease;
+}
+
+.library__group-action-btn:hover {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.library__group-action-btn--danger:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.library__select-bar {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 7px 12px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--line));
+  background: color-mix(in srgb, var(--gold-soft) 58%, var(--paper-raised));
+  animation: rise-in 240ms var(--ease-out) both;
+}
+
+.library__select-info {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.library__select-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.library__select-link {
+  border: 0;
+  background: transparent;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  border-radius: 6px;
+  transition:
+    color 150ms ease,
+    background 150ms ease;
+}
+
+.library__select-link:hover {
+  color: var(--ink);
+  background: rgba(32, 36, 46, 0.06);
+}
+
+.library__select-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.library__empty-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.book-group-card {
+  position: relative;
+  min-width: 0;
+  contain: layout style;
+  animation: card-in 620ms var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 12) * 38ms + 60ms);
+}
+
+.book-group-card__open {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline-offset: 4px;
+}
+
+.book-group-card__frame {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border-radius: 7px 11px 11px 7px;
+  isolation: isolate;
+  transition: transform 380ms var(--ease-out);
+}
+
+.book-group-card__frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: 0 26px 40px -18px rgba(71, 51, 28, 0.44);
+  opacity: 0;
+  transition: opacity 380ms var(--ease-out);
+}
+
+.book-group-card:hover .book-group-card__frame {
+  transform: translateY(-8px);
+}
+
+.book-group-card:hover .book-group-card__frame::before {
+  opacity: 1;
+}
+
+.book-group-card__open:active .book-group-card__frame {
+  transform: translateY(-2px);
+  transition-duration: 90ms;
+}
+
+.book-group-card__open:focus-visible .book-group-card__frame {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 3px;
+}
+
+/* 背后微错落的书函 / 叠册层 */
+.book-group-card__stack {
+  position: absolute;
+  z-index: 0;
+  top: 5px;
+  left: 5px;
+  right: -5px;
+  bottom: -5px;
+  border-radius: 7px 11px 11px 7px;
+  background: linear-gradient(155deg, rgba(226, 213, 189, 0.92), rgba(203, 188, 162, 0.92));
+  border: 1px solid rgba(71, 51, 28, 0.14);
+  box-shadow: 2px 3px 8px rgba(71, 51, 28, 0.14);
+  transition: transform 340ms var(--ease-out);
+}
+
+.book-group-card:hover .book-group-card__stack {
+  transform: translate(2px, 2px);
+}
+
+.book-group-card__surface {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 9px;
+  border-radius: inherit;
+  background:
+    linear-gradient(160deg, rgba(255, 253, 248, 0.96), rgba(240, 232, 216, 0.94));
+  border: 1px solid rgba(71, 51, 28, 0.14);
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.14),
+    0 12px 24px -14px rgba(71, 51, 28, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  overflow: hidden;
+}
+
+.book-group-card__mosaic {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+}
+
+.book-group-card__cell {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 4px 6px 6px 4px;
+  overflow: hidden;
+  background: var(--paper-sunken);
+  box-shadow:
+    0 1px 3px rgba(71, 51, 28, 0.2),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.07);
+}
+
+.book-group-card__thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 200ms ease;
+}
+
+.book-group-card__thumb.is-loaded {
+  opacity: 1;
+}
+
+.book-group-card__cell--monogram {
+  display: grid;
+  place-items: center;
+  background: linear-gradient(150deg, #343c4c, #1d222c 68%);
+  color: #f5eddd;
+  font-family: var(--font-serif);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.book-group-card__cell--ghost {
+  background: rgba(128, 110, 84, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(71, 51, 28, 0.07);
+}
+
+.book-group-card__empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  height: 100%;
+  color: var(--ink-faint);
+  font-size: 12px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 6px;
+}
+
+.book-group-card__count-badge {
+  position: absolute;
+  z-index: 3;
+  bottom: 9px;
+  right: 9px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #f8f1e3;
+  background: rgba(22, 19, 15, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.22);
+  font-variant-numeric: tabular-nums;
+}
+
+.book-group-card:hover .book-card__meta {
+  transform: translateY(-2px);
+}
+
+.book-group-card:hover .book-card__title {
+  color: var(--accent-deep);
+}
+
+.book-group-card__surface::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.book-group-card.is-just-exited .book-group-card__frame {
+  animation: group-card-settle 420ms var(--ease-out) both;
+}
+
+.book-group-card.is-just-exited .book-group-card__surface::after {
+  border: 1.5px solid rgba(217, 164, 65, 0.65);
+  box-shadow: inset 0 0 0 1px rgba(217, 164, 65, 0.16);
+  animation: group-exit-pulse 520ms var(--ease-out) both;
+}
+
+@keyframes group-card-settle {
+  0% {
+    transform: scale(1.028);
+  }
+  45% {
+    transform: scale(0.988);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes group-exit-pulse {
+  0% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ---- 进入 / 退出分组动效 ---- */
+
+.library__toolbar-title {
+  transition:
+    opacity 130ms ease,
+    transform 130ms var(--ease-out);
+}
+
+.library__toolbar-title.is-group-leaving {
+  opacity: 0;
+  transform: translateX(-8px);
+  pointer-events: none;
+}
+
+.library__toolbar-title.is-group-entering .library__breadcrumb {
+  animation: group-title-enter 280ms var(--ease-out) backwards;
+}
+
+.library__toolbar-title.is-group-entering .library__count {
+  animation: group-title-enter 280ms var(--ease-out) 35ms backwards;
+}
+
+.library__toolbar-title.is-group-entering .library__group-actions {
+  animation: group-title-enter 280ms var(--ease-out) 65ms backwards;
+}
+
+.library__toolbar-title.is-group-exiting .library__section-title {
+  animation: group-title-exit 260ms var(--ease-out) backwards;
+}
+
+.library__toolbar-title.is-group-exiting .library__count {
+  animation: group-title-exit 260ms var(--ease-out) 30ms backwards;
+}
+
+@keyframes group-title-enter {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes group-title-exit {
+  from {
+    opacity: 0;
+    transform: translateX(-12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.library__grid--group-entering-out,
+.library__grid--group-exiting-out,
+.library__empty--group-entering-out,
+.library__empty--group-exiting-out {
+  pointer-events: none;
+}
+
+.library .library__grid--group-entering-out > * {
+  animation: group-grid-leave-in 135ms var(--ease-out) 0ms forwards;
+}
+
+.library .library__grid--group-entering-out > .book-group-card.is-entering-target {
+  animation: group-target-open 135ms var(--ease-out) 0ms forwards;
+}
+
+.library .library__grid--group-entering-in > * {
+  animation: group-card-enter 320ms var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 10) * 20ms);
+}
+
+.library .library__grid--group-exiting-out > * {
+  animation: group-grid-leave-out 135ms var(--ease-out) 0ms forwards;
+}
+
+.library .library__grid--group-exiting-in > * {
+  animation: group-card-exit-back 300ms var(--ease-out) backwards;
+  animation-delay: calc(min(var(--i, 0), 10) * 16ms);
+}
+
+.library .library__grid--group-exiting-in.library__grid--no-stagger > * {
+  animation-delay: 0ms;
+}
+
+.library .library__grid--group-entering-in .book-card__progress-bar,
+.library .library__grid--group-exiting-in .book-card__progress-bar {
+  animation: none;
+}
+
+.library__empty--group-entering-out {
+  animation: group-grid-leave-in 135ms var(--ease-out) 0ms forwards;
+}
+
+.library__empty--group-entering-in {
+  animation: group-card-enter 300ms var(--ease-out) both;
+}
+
+.library__empty--group-exiting-out {
+  animation: group-grid-leave-out 135ms var(--ease-out) 0ms forwards;
+}
+
+.library__empty--group-exiting-in {
+  animation: group-card-exit-back 300ms var(--ease-out) both;
+}
+
+@keyframes group-grid-leave-in {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+}
+
+@keyframes group-target-open {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px) scale(1.045);
+  }
+}
+
+@keyframes group-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.965);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes group-grid-leave-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+}
+
+@keyframes group-card-exit-back {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(1.025);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.book-group-card__menu-btn {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  color: #f8f1e3;
+  background: rgba(23, 19, 15, 0.68);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.78) translateY(-3px);
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--ease-spring),
+    background 160ms ease;
+}
+
+.book-group-card:hover .book-group-card__menu-btn,
+.book-group-card__menu-btn:focus-visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.book-group-card__menu-btn:hover {
+  background: var(--accent);
+  border-color: rgba(255, 255, 255, 0.32);
+  transform: scale(1.06) !important;
+}
+
+:root[data-theme='sepia'] .book-group-card__stack {
+  background: linear-gradient(155deg, rgba(217, 198, 165, 0.94), rgba(196, 175, 141, 0.94));
+}
+
+:root[data-theme='sepia'] .book-group-card__surface {
+  background: linear-gradient(160deg, rgba(246, 234, 210, 0.96), rgba(232, 216, 187, 0.94));
+}
+
+:root[data-theme='dark'] .library__back-btn {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: var(--line);
+  color: var(--ink-soft);
+}
+
+:root[data-theme='dark'] .library__back-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .library__select-bar {
+  background: rgba(217, 164, 65, 0.1);
+  border-color: rgba(217, 164, 65, 0.28);
+}
+
+:root[data-theme='dark'] .library__select-link:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .book-group-card__frame::before {
+  box-shadow: 0 28px 46px -18px rgba(0, 0, 0, 0.78);
+}
+
+:root[data-theme='dark'] .book-group-card__stack {
+  background: linear-gradient(155deg, #272b35, #1b1e26);
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: 2px 3px 10px rgba(0, 0, 0, 0.45);
+}
+
+:root[data-theme='dark'] .book-group-card__surface {
+  background: linear-gradient(160deg, rgba(38, 43, 52, 0.96), rgba(26, 29, 36, 0.96));
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.35),
+    0 14px 26px -14px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .book-group-card__cell {
+  background: #171a20;
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.48),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme='dark'] .book-group-card__cell--ghost {
+  background: rgba(255, 255, 255, 0.035);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme='dark'] .book-group-card:hover .book-card__title {
+  color: #e0a06f;
+}
+
+.book-card__remove {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 50%;
+  color: #f8f1e3;
+  background: rgba(23, 19, 15, 0.68);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+  opacity: 0;
+  transform: scale(0.78) translateY(-3px);
+  transition:
+    opacity 180ms ease,
+    transform 220ms var(--ease-spring),
+    background 160ms ease;
+}
+
+.book-card:hover .book-card__remove,
+.book-card__remove:focus-visible {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+}
+
+.book-card__remove:hover {
+  background: rgba(166, 60, 46, 0.9);
+  border-color: rgba(255, 255, 255, 0.3);
+  transform: scale(1.06) !important;
+}
+
+/* 书架末尾的“空位”：比放一个孤零零的按钮更像书架 */
+.library__add-card {
+  min-width: 0;
+  animation: card-in 620ms var(--ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * 42ms + 120ms);
+}
+
+.library__add-button {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline-offset: 4px;
+}
+
+.library__add-frame {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 5px 9px 9px 5px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.42), rgba(255, 255, 255, 0)),
+    rgba(255, 253, 248, 0.34);
+  transition:
+    border-color 220ms ease,
+    background 220ms ease,
+    transform 260ms var(--ease-out),
+    box-shadow 260ms ease;
+}
+
+.library__add-plus {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid rgba(169, 118, 31, 0.16);
+  box-shadow: 0 8px 18px -12px rgba(169, 118, 31, 0.6);
+  transition: transform 300ms var(--ease-spring), background 200ms ease;
+}
+
+.library__add-label {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--ink-soft);
+  letter-spacing: 0.04em;
+}
+
+.library__add-hint {
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.library__add-meta {
+  padding: 0 3px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+
+.library__add-button:hover .library__add-frame {
+  border-color: var(--gold-deep);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0)),
+    rgba(251, 239, 213, 0.5);
+  transform: translateY(-6px);
+  box-shadow: 0 20px 34px -26px rgba(71, 51, 28, 0.5);
+}
+
+.library__add-button:hover .library__add-plus {
+  transform: rotate(90deg) scale(1.06);
+  background: #fdf2dc;
+}
+
+.library__add-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* ---------------- 空书架 ---------------- */
+.library__empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--ink-soft);
+  animation: fade-in 600ms var(--ease-out) 120ms both;
+}
+
+.library__empty--search {
+  gap: 8px;
+  animation: pop-in 260ms var(--ease-out) both;
+}
+
+.library__empty-art {
+  position: relative;
+  width: 226px;
+  height: 154px;
+  margin-bottom: 8px;
+}
+
+.library__empty-sun {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 52px;
+  height: 52px;
+  margin-left: -26px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 32%, #fbe7b8, #e8b34a 58%, #cf942f);
+  box-shadow:
+    0 0 46px rgba(217, 164, 65, 0.42),
+    0 0 0 10px rgba(217, 164, 65, 0.06);
+  animation: float-soft 5.5s ease-in-out infinite;
+}
+
+.library__empty-orbit {
+  position: absolute;
+  inset: 38px 6px 4px;
+  border: 1px dashed rgba(169, 79, 43, 0.2);
+  border-radius: 50%;
+  transform: rotate(-7deg);
+}
+
+.library__empty-book {
+  position: absolute;
+  bottom: 20px;
+  width: 27px;
+  border-radius: 4px 3px 2px 2px;
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent 24%),
+    linear-gradient(180deg, #a94f2b, #7f3519);
+  box-shadow:
+    inset -3px 0 0 rgba(0, 0, 0, 0.12),
+    0 10px 16px -8px rgba(71, 51, 28, 0.5);
+  transform-origin: bottom center;
+  animation: float-soft 6s ease-in-out infinite;
+}
+
+.library__empty-book::before {
+  content: '';
+  position: absolute;
+  left: 7px;
+  right: 7px;
+  top: 12px;
+  height: 1px;
+  background: rgba(247, 240, 225, 0.4);
+  box-shadow:
+    0 6px 0 rgba(247, 240, 225, 0.26),
+    0 12px 0 rgba(247, 240, 225, 0.18);
+}
+
+.library__empty-book--1 {
+  left: 64px;
+  height: 70px;
+  transform: rotate(-9deg);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14), transparent 24%),
+    linear-gradient(180deg, #3c5f5c, #27433f);
+  animation-delay: 0.4s;
+}
+
+.library__empty-book--2 {
+  left: 98px;
+  height: 92px;
+  width: 30px;
+  transform: rotate(1deg);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.16), transparent 24%),
+    linear-gradient(180deg, #c98f2f, #a9761f);
+  animation-delay: 0.1s;
+}
+
+.library__empty-book--3 {
+  left: 134px;
+  height: 62px;
+  transform: rotate(11deg);
+  background:
+    linear-gradient(90deg, rgba(255, 255, 255, 0.14), transparent 24%),
+    linear-gradient(180deg, #7e5a72, #5c3f54);
+  animation-delay: 0.7s;
+}
+
+.library__empty-ground {
+  position: absolute;
+  left: 50%;
+  bottom: 8px;
+  width: 168px;
+  height: 14px;
+  margin-left: -84px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(71, 51, 28, 0.2), transparent 70%);
+  filter: blur(2px);
+}
+
+.library__empty-title {
+  font-family: var(--font-serif);
+  font-size: 21px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: 0.03em;
+}
+
+.library__empty-copy {
+  font-size: 12.5px;
+  line-height: 1.9;
+  color: var(--ink-soft);
+}
+
+.library__empty-action {
+  margin-top: 8px;
+  padding: 10px 18px;
+}
+
+.library__empty-hint {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+/* ---------------- 页脚 ---------------- */
+.library__footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 3px 2px;
+  border-top: 1px solid rgba(32, 36, 46, 0.07);
+  font-size: 10.5px;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.library__footer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* ---------------- 拖拽导入 ---------------- */
+.library__drop {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(60% 60% at 50% 50%, rgba(24, 19, 14, 0.5), rgba(18, 14, 10, 0.72)),
+    rgba(24, 19, 14, 0.4);
+  backdrop-filter: blur(7px);
+  animation: fade-in 200ms ease both;
+  pointer-events: none;
+}
+
+.library__drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: min(380px, 80vw);
+  padding: 34px 30px 30px;
+  border: 2px dashed rgba(217, 164, 65, 0.6);
+  border-radius: 24px;
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.14), transparent 55%),
+    rgba(31, 25, 18, 0.72);
+  box-shadow:
+    inset 0 0 50px rgba(217, 164, 65, 0.08),
+    0 30px 80px -30px rgba(0, 0, 0, 0.6);
+  animation: drop-in 380ms var(--ease-spring) both;
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.library__drop-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 4px;
+  border-radius: 50%;
+  color: #f6d79b;
+  background: rgba(217, 164, 65, 0.12);
+  border: 1px solid rgba(217, 164, 65, 0.32);
+  box-shadow: 0 0 40px rgba(217, 164, 65, 0.18);
+  animation: float-soft 2.6s ease-in-out infinite;
+}
+
+.library__drop-title {
+  font-family: var(--font-serif);
+  font-size: 18px;
+  color: #f8f1e3;
+  letter-spacing: 0.04em;
+}
+
+.library__drop-hint {
+  font-size: 11px;
+  color: rgba(248, 241, 227, 0.52);
+}
+
+/* ============================ 三档主题 ============================
+   书库从根节点的 data-theme 读主题（不是阅读器里那套 .reader[data-theme]，
+   那套只管书页与书内浮层）。大部分 surface 用 global.css 的 token 自动跟；
+   这里只补写死后仍偏白的几块：搜索框、导入卡、空状态装饰、页脚线、拖拽层。
+   书封、书页边缘刻意保留暖纸实体感，三档主题下都不改成冷色。 */
+
+/* ---- 米黄：暖纸深一档 ---- */
+:root[data-theme='sepia'] .library__search {
+  /* 旧书纸上的搜索框要略亮一点，但不能亮成一张白卡片 */
+  background: rgba(255, 250, 238, 0.55);
+}
+
+:root[data-theme='sepia'] .library__search:focus-within {
+  background: var(--paper-raised);
+  box-shadow:
+    0 0 0 3px rgba(200, 146, 47, 0.18),
+    var(--shadow-xs);
+}
+
+:root[data-theme='sepia'] .library__search-clear {
+  background: rgba(69, 54, 40, 0.09);
+}
+
+:root[data-theme='sepia'] .library__search-clear:hover {
+  background: rgba(69, 54, 40, 0.15);
+}
+
+:root[data-theme='sepia'] .book-card__progress {
+  background: rgba(69, 54, 40, 0.13);
+}
+
+:root[data-theme='sepia'] .book-cover {
+  box-shadow:
+    0 1px 2px rgba(76, 52, 24, 0.18),
+    0 12px 26px -14px rgba(76, 52, 24, 0.55),
+    inset 0 0 0 1px rgba(69, 54, 40, 0.08);
+}
+
+:root[data-theme='sepia'] .book-card__frame::before {
+  box-shadow: 0 26px 40px -18px rgba(76, 52, 24, 0.5);
+}
+
+:root[data-theme='sepia'] .library__footer {
+  border-top-color: rgba(69, 54, 40, 0.1);
+}
+
+/* ---- 夜间：书架环境整体压深 ---- */
+:root[data-theme='dark'] .library__filters {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+:root[data-theme='dark'] .library__pill:not(.is-active):hover,
+:root[data-theme='dark'] .library__sort-btn:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+:root[data-theme='dark'] .library__filters.is-scrubbing .library__pill:not(.is-active):hover {
+  background: transparent;
+}
+
+:root[data-theme='dark'] .library__pill.is-active {
+  color: var(--ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .library__sort-btn {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.13);
+}
+
+:root[data-theme='dark'] .library__sort-btn.is-active {
+  color: var(--gold);
+  border-color: rgba(217, 164, 65, 0.35);
+  background: rgba(217, 164, 65, 0.14);
+}
+
+:root[data-theme='dark'] .library__message-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+:root[data-theme='dark'] .library__search {
+  background: rgba(255, 255, 255, 0.055);
+  border-color: rgba(255, 255, 255, 0.13);
+  color: var(--ink-faint);
+}
+
+:root[data-theme='dark'] .library__search:focus-within {
+  border-color: var(--gold);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--gold);
+  box-shadow: 0 0 0 3px rgba(217, 164, 65, 0.16);
+}
+
+:root[data-theme='dark'] .library__search input {
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] .library__search input::placeholder {
+  color: var(--ink-faint);
+}
+
+:root[data-theme='dark'] .library__search-clear {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink-soft);
+}
+
+:root[data-theme='dark'] .library__search-clear:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* 书卡标题/作者吃 token 自动变色；进度槽是写死的墨色，单独补 */
+:root[data-theme='dark'] .book-card__progress {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* 书封阴影：暖褐投影落在深底上等于没有，改成纯黑才托得住书 */
+:root[data-theme='dark'] .book-cover {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.5),
+    0 14px 30px -14px rgba(0, 0, 0, 0.8),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='dark'] .book-card__frame::before {
+  box-shadow: 0 30px 46px -18px rgba(0, 0, 0, 0.75);
+}
+
+:root[data-theme='dark'] .book-card__pages {
+  /* 书页边缘保持暖纸，只把投影压深，和暗书架拉开层次 */
+  box-shadow: 3px 0 7px rgba(0, 0, 0, 0.45);
+}
+
+/* 夜间封面本身是深色：收低高光不透明度，别把封面洗白，同时避开 mix-blend-mode 离屏混合 */
+:root[data-theme='dark'] .book-card__glare-band {
+  background: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0.08) 50%,
+    rgba(255, 255, 255, 0) 58%
+  );
+}
+
+:root[data-theme='dark'] .book-card:hover .book-card__glare {
+  opacity: 0.65;
+}
+
+/* 导入卡：虚线框与卡面都要暗，不能留一块半透明白 */
+:root[data-theme='dark'] .library__add-frame {
+  border-color: rgba(217, 210, 196, 0.22);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0)),
+    rgba(255, 255, 255, 0.02);
+}
+
+:root[data-theme='dark'] .library__add-plus {
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border-color: rgba(217, 164, 65, 0.24);
+  box-shadow: 0 8px 18px -12px rgba(0, 0, 0, 0.8);
+}
+
+:root[data-theme='dark'] .library__add-button:hover .library__add-frame {
+  border-color: var(--gold);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0)),
+    rgba(217, 164, 65, 0.07);
+  box-shadow: 0 20px 34px -26px rgba(0, 0, 0, 0.9);
+}
+
+:root[data-theme='dark'] .library__add-button:hover .library__add-plus {
+  background: var(--gold-soft);
+}
+
+/* 空状态：标题/正文吃 token，插画里的太阳与地面单独压暗 */
+:root[data-theme='dark'] .library__empty-sun {
+  background: radial-gradient(circle at 36% 32%, #e5c078, #c8922f 58%, #a9761f);
+  box-shadow:
+    0 0 46px rgba(217, 164, 65, 0.24),
+    0 0 0 10px rgba(217, 164, 65, 0.04);
+}
+
+:root[data-theme='dark'] .library__empty-orbit {
+  border-color: rgba(224, 160, 111, 0.16);
+}
+
+:root[data-theme='dark'] .library__empty-ground {
+  background: radial-gradient(ellipse, rgba(0, 0, 0, 0.55), transparent 70%);
+}
+
+/* 页脚细线：写死的浅墨色在夜间看不见，换成浅色发丝线 */
+:root[data-theme='dark'] .library__footer {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+/* 书库页头的按钮：普通 .btn 的浅色渐变在夜间会变成一块白纸。
+   阅读器里的按钮由 reader.css 按书页纸色接管，这里只管书库页头 / 空状态。 */
+:root[data-theme='dark'] .library__hero .btn,
+:root[data-theme='dark'] .library__empty .btn {
+  color: var(--ink);
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .library__hero .btn:hover:not(:disabled),
+:root[data-theme='dark'] .library__empty .btn:hover:not(:disabled) {
+  border-color: #454c5a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .library__hero .library__review-btn:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--gold) 52%, #454c5a);
+  background: linear-gradient(180deg, #2b2f3a 0%, #2d281f 100%);
+}
+
+:root[data-theme='dark'] .library__hero .btn--ghost,
+:root[data-theme='dark'] .library__empty .btn--ghost {
+  color: var(--ink-soft);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .library__hero .btn--ghost:hover:not(:disabled) {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.07);
+}
+
+/* 主按钮在夜间改成琥珀金：和设置弹窗的深色主按钮保持同一颗 */
+:root[data-theme='dark'] .library__hero .btn--primary,
+:root[data-theme='dark'] .library__empty .btn--primary {
+  color: #241a0d;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(135deg, #e0b56d, #bd8738);
+  border-color: #bd8738;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 8px 18px -10px rgba(189, 135, 56, 0.7);
+}
+
+:root[data-theme='dark'] .library__hero .btn--primary:hover:not(:disabled),
+:root[data-theme='dark'] .library__empty .btn--primary:hover:not(:disabled) {
+  border-color: var(--gold);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(135deg, #e8c17f, #c89244);
+}
+
+/* 拖拽层本来就是一整块深幕布，三档主题都保持深底浅字；夜间再压一层，
+   免得在暗书架上浮出一块明显更亮的卡片 */
+:root[data-theme='dark'] .library__drop {
+  background:
+    radial-gradient(60% 60% at 50% 50%, rgba(5, 6, 8, 0.6), rgba(2, 3, 4, 0.82)),
+    rgba(6, 7, 9, 0.5);
+}
+
+:root[data-theme='dark'] .library__drop-card {
+  border-color: rgba(217, 164, 65, 0.5);
+  background:
+    radial-gradient(120% 100% at 50% 0%, rgba(255, 255, 255, 0.06), transparent 55%),
+    rgba(14, 12, 9, 0.82);
+}
+
+:root[data-theme='dark'] .library__drop-title {
+  color: #f3ead9;
+}
+
+:root[data-theme='dark'] .library__drop-hint {
+  color: rgba(243, 234, 217, 0.55);
+}
+
+/* ---------------- 窄窗口 ---------------- */
+@media (max-width: 1120px) {
+  .library__meta {
+    font-size: 10.5px;
+  }
+
+  .library__meta-sep {
+    margin: 0 6px;
+  }
+
+  .library__header-actions {
+    margin-left: auto;
+  }
+}
+
+@media (max-width: 960px) {
+  .library {
+    padding: calc(var(--titlebar-h) + 16px) 18px 8px;
+  }
+
+  .library__hero {
+    padding: 2px 0 0;
+  }
+
+  .library__meta {
+    margin-top: 7px;
+    font-size: 10px;
+  }
+
+  .library__header-actions .btn {
+    font-size: 12px;
+    padding-inline: 10px;
+  }
+
+  .library__search {
+    width: 190px;
+  }
+
+  .library__search:focus-within {
+    width: 220px;
+  }
+}
+
+@media (max-height: 700px) {
+  .library {
+    gap: 10px;
+    padding-top: calc(var(--titlebar-h) + 14px);
+  }
+
+  .library__hero {
+    padding-block: 2px;
+  }
+
+  .library__grid {
+    gap: 22px 20px;
+  }
+}
+
+/* ---------------- 手机（竖屏 iPhone 一类） ----------------
+ * 页头是单行 flex：品牌 + 4 个统计 + 4 个按钮，窄屏放不下。
+ * 实测 390 宽时内容要 413px、容器只有 339px，品牌列被压成 0 宽（文字照画，
+ * 于是叠到导航上），而 hero 的 overflow:hidden 又把最右边的「导入」裁掉。
+ * 这里改成两行：品牌独占一行，四个操作按钮平分第二行。
+ */
+@media (max-width: 560px) {
+  .library__hero {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 4px 0 0;
+  }
+
+  .library__masthead {
+    /* 独占第一行，且不允许被压缩 */
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .library__title .wordmark {
+    font-size: 22px;
+  }
+
+  .library__meta {
+    font-size: 10px;
+  }
+
+  .library__header-actions {
+    order: 2;
+    width: 100%;
+    margin-left: 0;
+    gap: 6px;
+  }
+
+  .library__header-actions .btn {
+    /* 平分一行：设置 / 导入图书 在 390 宽下刚好放得下 */
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+
+  .library__import {
+    margin-left: 0;
+  }
+}
+
+/* 合书过场期间：书卡上的进度徽章先藏起来，落位换回真卡片后再淡入。
+   替身身上没有这个徽章，留着它的话，替身盖住书卡的那一帧徽章会先消失再出现——
+   和封面的重影一样，都是「合书最后闪一下」的一部分。 */
+.book-card.is-closing .book-card__badge {
+  opacity: 0;
+}
+
+/* 开书过场期间：这张卡片的封面交给过场的替身，原位先隐身，避免和替身叠成两层。
+   纸页（paper）样式合书时书卡从空中飞回，同样在飞行期间隐藏真卡帧，落位同步显现。 */
+.book-card.is-opening .book-card__frame,
+.book-card.is-closing--hidden .book-card__frame {
+  visibility: hidden;
+}
+
+/* 合书落位那一帧换回真卡片：封面别再淡入一次，否则书飞回去会先看到一个空槽 */
+.library--returning .book-cover {
+  transition: none;
+}
+
+/* ---------------- 长按拖拽排序动效 ---------------- */
+body.is-shelf-dragging,
+body.is-shelf-dragging * {
+  cursor: grabbing !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* 拖拽进行中 / 主动滚动中，暂停书卡的悬停上浮、阴影抬升、扫光与操作按钮，避免穿插或高速滑过光标时触发整卡重绘 */
+.library__grid--reordering .book-card:hover .book-card__frame,
+.library__grid--reordering .book-card__open:active .book-card__frame,
+.library__grid--reordering .book-card:hover .book-card__meta,
+.library__grid--reordering .book-card:hover .book-card__pages,
+.library__grid--reordering .book-group-card:hover .book-group-card__frame,
+.library__grid--reordering .book-group-card:hover .book-group-card__stack,
+.library__grid--reordering .book-group-card:hover .book-card__meta,
+.library__grid.is-scrolling .book-card:hover .book-card__frame,
+.library__grid.is-scrolling .book-card:hover .book-card__meta,
+.library__grid.is-scrolling .book-card:hover .book-card__pages,
+.library__grid.is-scrolling .book-group-card:hover .book-group-card__frame,
+.library__grid.is-scrolling .book-group-card:hover .book-group-card__stack,
+.library__grid.is-scrolling .book-group-card:hover .book-card__meta {
+  transform: none;
+}
+
+.library__grid--reordering .book-card:hover .book-card__frame::before,
+.library__grid.is-scrolling .book-card:hover .book-card__frame::before,
+.library__grid--reordering .book-group-card:hover .book-group-card__frame::before,
+.library__grid.is-scrolling .book-group-card:hover .book-group-card__frame::before,
+.library__grid--reordering .book-card:hover .book-card__glare,
+.library__grid--reordering .book-card:hover .book-card__detail-btn,
+.library__grid--reordering .book-card:hover .book-card__remove,
+.library__grid--reordering .book-group-card:hover .book-group-card__menu-btn,
+.library__grid.is-scrolling .book-card:hover .book-card__glare,
+.library__grid.is-scrolling .book-card:hover .book-card__detail-btn,
+.library__grid.is-scrolling .book-card:hover .book-card__remove,
+.library__grid.is-scrolling .book-group-card:hover .book-group-card__menu-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.library__grid--reordering .book-card:hover .book-card__title,
+.library__grid.is-scrolling .book-card:hover .book-card__title,
+.library__grid--reordering .book-group-card:hover .book-card__title,
+.library__grid.is-scrolling .book-group-card:hover .book-card__title {
+  color: var(--ink);
+}
+
+.book-card__frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  border-radius: 5px 9px 9px 5px;
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* 长按蓄力：略微下沉蓄势并浮起一圈温润金边 */
+.book-card.is-holding .book-card__frame {
+  transform: translateY(-1px) scale(0.972);
+  transition: transform 180ms var(--ease-out);
+}
+
+.book-card.is-holding .book-card__frame::after {
+  opacity: 1;
+  border: 1.5px solid rgba(217, 164, 65, 0.55);
+  box-shadow: 0 0 0 3px rgba(217, 164, 65, 0.14);
+  transition: opacity 180ms ease;
+}
+
+/* 原位置槽位：书的封面、纸页与角标降低透明度，保留轻柔虚线框等待落位 */
+.book-card.is-drag-source .book-cover,
+.book-card.is-drag-source .book-card__pages,
+.book-card.is-drag-source .book-card__badge {
+  opacity: 0.24;
+  transition: opacity 180ms ease;
+}
+
+.book-card.is-drag-source .book-card__meta {
+  opacity: 0.36;
+  transition: opacity 180ms ease;
+}
+
+.book-card.is-drag-source .book-card__frame::after {
+  opacity: 1;
+  border: 1.5px dashed rgba(169, 118, 31, 0.55);
+  background: rgba(217, 164, 65, 0.05);
+  transition: opacity 180ms ease;
+}
+
+.book-card.is-drag-source .book-card__detail-btn,
+.book-card.is-drag-dropping .book-card__detail-btn,
+.book-card.is-drag-source .book-card__remove,
+.book-card.is-drag-dropping .book-card__remove {
+  opacity: 0 !important;
+  pointer-events: none;
+}
+
+/* 松手飞回落位期间：原位先保持更淡的底槽，避免和不透明替身叠影 */
+.book-card.is-drag-dropping .book-cover,
+.book-card.is-drag-dropping .book-card__pages,
+.book-card.is-drag-dropping .book-card__badge {
+  opacity: 0.12;
+  transition: opacity 140ms ease;
+}
+
+.book-card.is-drag-dropping .book-card__meta {
+  opacity: 0.72;
+  transition: opacity 180ms ease;
+}
+
+.book-card.is-drag-dropping .book-card__frame::after {
+  opacity: 0;
+  border: 1.5px dashed rgba(169, 118, 31, 0.35);
+  transition: opacity 180ms ease;
+}
+
+/* 落位完成瞬间：轻弹压实 + 一圈金边光晕散开 */
+.book-card.is-just-dropped .book-card__frame {
+  animation: shelf-card-settle 420ms var(--ease-out) both;
+}
+
+.book-card.is-just-dropped .book-card__frame::after {
+  border: 1.5px solid rgba(217, 164, 65, 0.65);
+  animation: shelf-slot-pulse 440ms var(--ease-out) both;
+}
+
+@keyframes shelf-card-settle {
+  0% {
+    transform: scale(1.03);
+  }
+  45% {
+    transform: scale(0.986);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes shelf-slot-pulse {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.3);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.045);
+    box-shadow: 0 0 0 8px rgba(217, 164, 65, 0);
+  }
+}
+
+/* 悬浮在空中的书籍替身 */
+.library-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  pointer-events: none;
+  border-radius: 5px 9px 9px 5px;
+  transform-origin: center center;
+  will-change: transform;
+  isolation: isolate;
+  --drag-mx: 50%;
+}
+
+.library-drag-ghost__pages {
+  position: absolute;
+  z-index: -1;
+  top: 7px;
+  bottom: 7px;
+  right: -6px;
+  width: 7px;
+  border-radius: 0 5px 5px 0;
+  background: repeating-linear-gradient(180deg, #faf4e7 0 3px, #dbcdb6 3px 4px);
+  box-shadow: 4px 2px 10px rgba(71, 51, 28, 0.22);
+  transform: translateX(2px);
+  transition:
+    transform 210ms var(--ease-out),
+    box-shadow 210ms ease;
+}
+
+.library-drag-ghost.is-landing .library-drag-ghost__pages {
+  transform: translateX(0);
+  box-shadow: 3px 0 7px rgba(71, 51, 28, 0.14);
+}
+
+.library-drag-ghost .book-cover {
+  box-shadow:
+    0 4px 10px rgba(71, 51, 28, 0.16),
+    0 24px 44px -10px rgba(71, 51, 28, 0.36),
+    0 40px 72px -18px rgba(54, 37, 20, 0.32),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  transition: box-shadow 210ms var(--ease-out);
+}
+
+.library-drag-ghost.is-landing .book-cover {
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.16),
+    0 12px 26px -14px rgba(71, 51, 28, 0.5),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.06);
+}
+
+.library-drag-ghost__glare {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  border-radius: 5px 9px 9px 5px;
+  pointer-events: none;
+  background-image: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0) 42%,
+    rgba(255, 255, 255, 0.22) 50%,
+    rgba(255, 255, 255, 0) 58%
+  );
+  background-size: 220% 100%;
+  background-position: calc(91.67% - var(--drag-mx) * 0.8333) 50%;
+  background-repeat: no-repeat;
+  mix-blend-mode: soft-light;
+  opacity: 0.9;
+  transition: opacity 180ms ease;
+}
+
+.library-drag-ghost.is-landing .library-drag-ghost__glare {
+  opacity: 0;
+}
+
+.library-drag-ghost__rim {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  border-radius: 5px 9px 9px 5px;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px rgba(217, 164, 65, 0.42);
+  transition: opacity 180ms ease;
+}
+
+.library-drag-ghost.is-landing .library-drag-ghost__rim {
+  opacity: 0;
+}
+
+:root[data-theme='dark'] .book-card.is-drag-source .book-card__frame::after {
+  border-color: rgba(217, 164, 65, 0.52);
+  background: rgba(217, 164, 65, 0.07);
+}
+
+:root[data-theme='dark'] .library-drag-ghost__pages {
+  box-shadow: 4px 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .library-drag-ghost .book-cover {
+  box-shadow:
+    0 4px 10px rgba(0, 0, 0, 0.48),
+    0 24px 48px -10px rgba(0, 0, 0, 0.72),
+    0 42px 78px -18px rgba(0, 0, 0, 0.78),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme='dark'] .library-drag-ghost.is-landing .book-cover {
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.5),
+    0 14px 30px -14px rgba(0, 0, 0, 0.8),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+:root[data-theme='dark'] .library-drag-ghost__glare {
+  mix-blend-mode: screen;
+  opacity: 0.55;
+}
+
+/* 关闭「书库卡片浮动效果」：停用上浮、页边位移、阴影抬升与扫光，保留焦点环与删除交互 */
+.library--no-float .book-card:hover .book-card__frame,
+.library--no-float .book-card__open:active .book-card__frame,
+.library--no-float .book-card:hover .book-card__pages,
+.library--no-float .book-card:hover .book-card__meta,
+.library--no-float .book-group-card:hover .book-group-card__frame,
+.library--no-float .book-group-card__open:active .book-group-card__frame,
+.library--no-float .book-group-card:hover .book-group-card__stack,
+.library--no-float .book-group-card:hover .book-card__meta,
+.library--no-float .library__add-button:hover .library__add-frame {
+  transform: none;
+}
+
+.library--no-float .book-card__glare,
+.library--no-float .book-card__frame::before,
+.library--no-float .book-group-card__frame::before {
+  display: none;
+}
+
+.library--no-float .library__add-button:hover .library__add-frame,
+:root[data-theme='dark'] .library--no-float .library__add-button:hover .library__add-frame {
+  box-shadow: none;
+}
+
+/* 降级：不位移、不扫光，只保留阴影加深与颜色变化（与 12 文档的降级承诺对齐）。
+   阴影/颜色本身仍会变，只是不再有 transform 位移和扫光带。 */
+@media (prefers-reduced-motion: reduce) {
+  .book-card__frame,
+  .book-card:hover .book-card__frame,
+  .book-card__open:active .book-card__frame,
+  .book-card.is-holding .book-card__frame,
+  .book-group-card__frame,
+  .book-group-card:hover .book-group-card__frame,
+  .book-group-card__open:active .book-group-card__frame,
+  .book-group-card:hover .book-group-card__stack {
+    transform: none;
+    transition: none;
+  }
+
+  .book-card.is-just-dropped .book-card__frame,
+  .book-card.is-just-dropped .book-card__frame::after,
+  .book-group-card.is-just-exited .book-group-card__frame,
+  .book-group-card.is-just-exited .book-group-card__surface::after,
+  .library__toolbar-title.is-group-entering .library__breadcrumb,
+  .library__toolbar-title.is-group-entering .library__count,
+  .library__toolbar-title.is-group-entering .library__group-actions,
+  .library__toolbar-title.is-group-exiting .library__section-title,
+  .library__toolbar-title.is-group-exiting .library__count,
+  .library .library__grid--group-entering-out > *,
+  .library .library__grid--group-entering-in > *,
+  .library .library__grid--group-exiting-out > *,
+  .library .library__grid--group-exiting-in > *,
+  .library__empty--group-entering-out,
+  .library__empty--group-entering-in,
+  .library__empty--group-exiting-out,
+  .library__empty--group-exiting-in {
+    animation: none !important;
+    transform: none;
+  }
+
+  .library__toolbar-title,
+  .library__toolbar-title.is-group-leaving {
+    transition: none;
+    transform: none;
+    opacity: 1;
+  }
+
+  .book-card__glare,
+  .library-drag-ghost__glare {
+    display: none;
+  }
+
+  .book-card__detail-btn,
+  .book-card__remove,
+  .book-card__meta,
+  .book-card__pages,
+  .book-group-card__menu-btn,
+  .library__pill,
+  .library__sort-btn,
+  .library__message-close {
+    transition: none;
+  }
+
+  .book-card__meta,
+  .book-card:hover .book-card__meta,
+  .book-card:hover .book-card__pages,
+  .book-group-card:hover .book-card__meta {
+    transform: none;
+  }
+}
+
+/* 减少动效：字标显式静态——不播入场、不做过冲、hover 也不延展短线。
+   这里用 !important 压过 global.css 末尾那条全局的 animation-duration 兜底。 */
+@media (prefers-reduced-motion: reduce) {
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__en,
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__zh,
+  .app:not(.app--splashing):not(.app--splash-revealing)
+    .library:not(.library--returning)
+    .library__title
+    .wordmark__rule {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+
+  .library__title .wordmark__rule,
+  .library__title .wordmark:hover .wordmark__rule {
+    transition: none !important;
+    transform: none;
+  }
+}

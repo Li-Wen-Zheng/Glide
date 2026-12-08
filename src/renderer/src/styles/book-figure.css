@@ -1,0 +1,354 @@
+/* ==========================================================================
+   一本书的实体外观（纸页开合 / 合书共用）
+
+   父级只负责定位和缩放，这里只管"封面 + 内页"本身：
+   - 关着时封面包住整本，右侧露出书页厚度；
+   - 掀开时封面绕书脊向左翻到 168°，露出内页与封二。
+   ========================================================================== */
+
+.book-figure {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  perspective: 2000px;
+  /* 合着时书心在画面中间；掀开后书脊落回画面中间，摊开的两半才是居中的 */
+  transform: translateX(0);
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.book-figure--open {
+  transform: translateX(50%);
+}
+
+/* ---------------- 内页 ---------------- */
+.book-figure__page {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 3px 8px 8px 3px;
+  contain: layout style paint;
+  background:
+    linear-gradient(92deg, rgba(120, 92, 55, 0.16) 0%, rgba(120, 92, 55, 0) 9%),
+    linear-gradient(102deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 36%),
+    linear-gradient(180deg, #fffdf7 0%, #faf3e6 62%, #f2e8d6 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(71, 51, 28, 0.06),
+    0 10px 20px -14px rgba(54, 37, 20, 0.34);
+  color: var(--ink);
+}
+
+/* 书页内容单独一层：过场把整页放大成屏幕时只淡掉这一层，纸本身继续长大 */
+.book-figure__face {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  padding: calc(var(--book-w) * 0.072) calc(var(--book-w) * 0.068);
+}
+
+.book-figure__eyebrow {
+  display: block;
+  font-size: calc(var(--book-w) * 0.027);
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: var(--accent);
+  opacity: 0.86;
+}
+
+.book-figure__title {
+  margin: calc(var(--book-w) * 0.075) 0 0;
+  font-family: var(--font-serif);
+  font-size: calc(var(--book-w) * 0.054);
+  font-weight: 650;
+  line-height: 1.42;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.book-figure__author {
+  margin-top: calc(var(--book-w) * 0.022);
+  font-size: calc(var(--book-w) * 0.031);
+  line-height: 1.4;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.book-figure__rule {
+  display: block;
+  width: calc(var(--book-w) * 0.15);
+  height: 2px;
+  margin: calc(var(--book-w) * 0.052) 0 calc(var(--book-w) * 0.042);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--gold), rgba(217, 164, 65, 0));
+}
+
+.book-figure__line {
+  display: block;
+  height: 1px;
+  margin-bottom: calc(var(--book-w) * 0.022);
+  border-radius: 99px;
+  background: rgba(71, 51, 28, 0.14);
+}
+
+.book-figure__line--short {
+  width: 86%;
+}
+
+.book-figure__line--tiny {
+  width: 62%;
+}
+
+.book-figure__folio {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--book-w) * 0.05);
+  text-align: center;
+  font-size: calc(var(--book-w) * 0.026);
+  color: var(--ink-faint);
+}
+
+/* 封面掀开后投在内页上的阴影：让"书打开了"这件事有厚度 */
+.book-figure__cast {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 26%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(54, 37, 20, 0.3) 0%,
+    rgba(54, 37, 20, 0.1) 46%,
+    rgba(54, 37, 20, 0) 100%
+  );
+  opacity: 0;
+  transition: opacity 360ms ease;
+}
+
+.book-figure--open .book-figure__cast {
+  opacity: 1;
+}
+
+/* ---------------- 封面：绕书脊翻转 ---------------- */
+.book-figure__cover {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  transform-origin: left center;
+  transform: rotateY(0deg);
+  transform-style: preserve-3d;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.book-figure--open .book-figure__cover {
+  transform: rotateY(-168deg);
+}
+
+.book-figure__front,
+.book-figure__back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: 4px 9px 9px 4px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.book-figure__front {
+  background: #262b36;
+  box-shadow:
+    0 2px 4px rgba(0, 0, 0, 0.24),
+    0 14px 28px -16px rgba(54, 37, 20, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.book-figure__front img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.book-figure__initial {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  font-family: var(--font-serif);
+  font-size: calc(var(--book-w) * 0.3);
+  line-height: 1;
+  color: #f4ecdc;
+  text-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  background:
+    radial-gradient(120% 90% at 30% 0%, rgba(255, 255, 255, 0.12), transparent 55%),
+    linear-gradient(150deg, #343c4c, #1b202a 65%, #141922);
+}
+
+.book-figure__glint {
+  position: absolute;
+  inset: -12% -45%;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    rgba(255, 255, 255, 0) 30%,
+    rgba(255, 255, 255, 0.36) 49%,
+    rgba(255, 244, 214, 0.22) 55%,
+    rgba(255, 255, 255, 0) 72%
+  );
+  opacity: 0;
+}
+
+.book-figure__shine {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(104deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 38%),
+    linear-gradient(78deg, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0) 20%);
+  opacity: 0.85;
+}
+
+.book-figure__spine {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.4),
+    rgba(0, 0, 0, 0.14) 44%,
+    rgba(255, 255, 255, 0.08) 72%,
+    rgba(255, 255, 255, 0)
+  );
+}
+
+/* 封二（封面背面）：掀开后看到的那一面 */
+.book-figure__back {
+  transform: rotateY(180deg);
+  background:
+    linear-gradient(100deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 42%),
+    linear-gradient(170deg, #f8f1e3 0%, #efe3cd 64%, #e7d8bf 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(71, 51, 28, 0.12),
+    inset 16px 0 30px -22px rgba(54, 37, 20, 0.6),
+    0 8px 20px -14px rgba(54, 37, 20, 0.45);
+}
+
+.book-figure__plate {
+  position: absolute;
+  inset: 11% 12%;
+  border: 1px solid rgba(71, 51, 28, 0.16);
+  border-radius: 2px;
+}
+
+/* 翻飞的书页（仅过场动画启用）：绕书脊依次翻动，让开合更有纸张层叠感 */
+.book-figure__leaf {
+  position: absolute;
+  top: 0.8%;
+  bottom: 0.8%;
+  left: 0;
+  right: 0.5%;
+  border-radius: 3px 8px 8px 3px;
+  transform-origin: left center;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    linear-gradient(92deg, rgba(71, 51, 28, 0.16) 0%, rgba(71, 51, 28, 0.04) 10%, rgba(255, 255, 255, 0) 24%),
+    linear-gradient(105deg, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 46%),
+    linear-gradient(175deg, #fffdf7 0%, #f8f0df 64%, #efe3cc 100%);
+  /* 不用外扩模糊阴影与 mask-image，避免三层 3D 翻页在缩放时反复离屏重绘 */
+  box-shadow:
+    inset 0 0 0 1px rgba(71, 51, 28, 0.09),
+    inset -4px 0 10px -6px rgba(54, 37, 20, 0.22);
+  will-change: transform, opacity;
+}
+
+.book-figure__leaf--3 {
+  z-index: 8;
+}
+
+.book-figure__leaf--2 {
+  z-index: 7;
+}
+
+.book-figure__leaf--1 {
+  z-index: 6;
+}
+
+.book-figure__leaf-lines {
+  position: absolute;
+  inset: 16% 14% 18%;
+  opacity: 0.36;
+  background: repeating-linear-gradient(
+    180deg,
+    rgba(71, 51, 28, 0.15) 0 1px,
+    transparent 1px 11px
+  );
+}
+
+/* 右侧露出的书页厚度：合上时在，掀开后收掉 */
+.book-figure__edges {
+  position: absolute;
+  z-index: 1;
+  top: 3%;
+  bottom: 3%;
+  right: -1.7%;
+  width: 1.7%;
+  min-width: 2px;
+  border-radius: 0 4px 4px 0;
+  transform-origin: left center;
+  background: repeating-linear-gradient(180deg, #f8f1e3 0 3px, #d9cab2 3px 4px);
+  box-shadow: 3px 0 6px rgba(60, 40, 20, 0.12);
+  transition: opacity 220ms ease;
+}
+
+.book-figure--open .book-figure__edges {
+  opacity: 0;
+}
+
+/* --------------------------------------------------------------------------
+   开书过场专用画法：过场里整本书会被 WAAPI 放大到约 5 倍再淡出。
+   逐层渐变与多层 box-shadow 在这个缩放级别几乎不可见，却会让 GPU 在点击
+   当帧一次性光栅化十几张 3~12MP 的巨型图层（冷启动首帧实测 233ms）。
+   降级成单层渐变 + 无阴影后，同一帧降到 ~150ms（冷启动 3 轮 150.1/150.0/150.0），
+   肉眼在 640ms 的过场里分辨不出差别（已用 150/300/450/560ms 截图对比）。
+   只在 data-phase="open" 生效：合书、阅读器里的静态封面都保持完整画法。
+   -------------------------------------------------------------------------- */
+.book-stage[data-phase='open'] .book-figure__page {
+  background: linear-gradient(180deg, #fffdf7 0%, #faf3e6 62%, #f2e8d6 100%);
+  box-shadow: none;
+}
+
+.book-stage[data-phase='open'] .book-figure__front {
+  box-shadow: none;
+}
+
+.book-stage[data-phase='open'] .book-figure__back {
+  background: linear-gradient(170deg, #f8f1e3 0%, #efe3cd 64%, #e7d8bf 100%);
+  box-shadow: none;
+}
+
+.book-stage[data-phase='open'] .book-figure__leaf {
+  background: linear-gradient(175deg, #fffdf7 0%, #f8f0df 64%, #efe3cc 100%);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-figure__cover,
+  .book-figure__cast,
+  .book-figure__edges {
+    transition-duration: 60ms;
+  }
+
+  .book-figure {
+    transition-duration: 60ms;
+  }
+}

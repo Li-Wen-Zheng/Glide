@@ -1,0 +1,1511 @@
+/* ==========================================================================
+   设置弹窗：左侧分类 + 右侧内容
+
+   原来是一列长滚动（模型 → 划词 → 词典 → 日志）。分类之后左栏只负责
+   "去哪"，右栏独立滚动；数据目录钉在底部。宽度只在新弹窗上加，不影响
+   其他 modal（目前也只有设置一个）。
+   ========================================================================== */
+
+/* 用两个类压过 ui.css 的 .modal（打包后 ui.css 在组件样式之后） */
+.modal.modal--settings {
+  width: 900px;
+  height: min(680px, calc(100vh - 56px));
+  height: min(680px, calc(100dvh - 56px));
+  max-width: calc(100vw - 48px);
+  --settings-rail-bg: var(--paper-sunken);
+  --settings-item-active: var(--paper-raised);
+  --settings-card-bg: var(--paper-raised);
+  --settings-card-border: var(--line);
+  --settings-card-selected: rgba(217, 164, 65, 0.16);
+  --settings-chip-bg: var(--paper-sunken);
+}
+
+.settings-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* ---------------- 左栏：分类 ---------------- */
+.settings-nav {
+  position: relative;
+  isolation: isolate;
+  width: 184px;
+  flex: 0 0 184px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  overflow-y: auto;
+  background: var(--settings-rail-bg);
+  border-right: 1px solid var(--line);
+  touch-action: pan-y;
+  user-select: none;
+  --thumb-radius: 10px;
+  --thumb-bg: var(--settings-item-active);
+  --thumb-border: rgba(32, 36, 46, 0.08);
+  --thumb-shadow: var(--shadow-xs), 0 4px 12px -6px rgba(71, 51, 28, 0.16);
+  --thumb-accent-w: 3px;
+}
+
+.settings-nav.is-scrubbing,
+.settings-nav.is-scrubbing .settings-nav__item {
+  cursor: grabbing;
+}
+
+.settings-nav__item {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-soft);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.settings-nav__item .sliding-item__inner {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.settings-nav__item svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--accent);
+  opacity: 0.85;
+  transition:
+    color 180ms ease,
+    opacity 180ms ease,
+    transform 220ms var(--ease-spring);
+}
+
+.settings-nav__item:not(.is-active):hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.settings-nav.is-scrubbing .settings-nav__item:not(.is-active):hover {
+  background: transparent;
+}
+
+.settings-nav__item:active {
+  transform: scale(0.975);
+}
+
+.settings-nav.is-scrubbing .settings-nav__item:active {
+  transform: none;
+}
+
+.settings-nav__item.is-active {
+  color: var(--ink);
+  background: transparent;
+  box-shadow: none;
+}
+
+.settings-nav__item.is-active svg {
+  color: var(--gold-deep);
+  opacity: 1;
+  transform: scale(1.08);
+}
+
+.settings-nav__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.settings-nav__label {
+  font-size: 12.5px;
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.settings-nav__hint {
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--ink-faint);
+}
+
+.settings-nav__dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin: 5px 0 0 auto;
+  border-radius: 50%;
+  background: var(--gold);
+  box-shadow: 0 0 0 2px var(--settings-item-active);
+}
+
+/* ---------------- 二级：当前分类的分组 ----------------
+ * 左栏只管"去哪"，这一列是当前分类里的分组（`.settings-section`），
+ * 点一下滚过去、滚动时高亮。分组本身还是原来的 section，没有重新组织内容。 */
+.settings-subnav {
+  position: relative;
+  isolation: isolate;
+  flex: 0 0 132px;
+  width: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 8px;
+  overflow-y: auto;
+  border-right: 1px solid var(--line);
+  touch-action: pan-y;
+  user-select: none;
+  --thumb-radius: 7px;
+  --thumb-bg: rgba(255, 253, 248, 0.86);
+  --thumb-border: var(--line);
+  --thumb-shadow: 0 1px 3px rgba(71, 51, 28, 0.08);
+  --thumb-accent-w: 2.5px;
+}
+
+.settings-subnav.is-scrubbing,
+.settings-subnav.is-scrubbing .settings-subnav__item {
+  cursor: grabbing;
+}
+
+.settings-subnav__item {
+  position: relative;
+  z-index: 1;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-faint);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    transform 140ms var(--ease-out);
+}
+
+.settings-subnav__item:not(.is-active):hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.settings-subnav.is-scrubbing .settings-subnav__item:not(.is-active):hover {
+  background: transparent;
+}
+
+.settings-subnav__item:active {
+  transform: scale(0.97);
+}
+
+.settings-subnav.is-scrubbing .settings-subnav__item:active {
+  transform: none;
+}
+
+.settings-subnav__item.is-active {
+  color: var(--accent);
+  font-weight: 600;
+  background: transparent;
+}
+
+/* ---------------- 右栏：滚动内容 + 钉底信息 ---------------- */
+.settings-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+}
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px 18px;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  animation: settings-panel-in 180ms var(--ease-out) both;
+}
+
+@keyframes settings-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.settings-meta {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 9px 18px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-meta code {
+  font-family: var(--font-mono);
+  background: var(--paper-sunken);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+/* ---------------- 分组标题 + 说明 ---------------- */
+.settings-section__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-section__action {
+  flex: 0 0 auto;
+  border: 0;
+  padding: 2px 5px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.settings-section__action:hover {
+  background: var(--accent-wash);
+}
+
+.settings-hint {
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+
+.settings-hint--center {
+  padding: 14px 0;
+  text-align: center;
+}
+
+/* ---------------- 快捷键录入（按页面与用途分组） ---------------- */
+.shortcut-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shortcut-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--settings-card-border);
+  border-radius: 10px;
+  background: var(--settings-card-bg);
+}
+
+.shortcut-group__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--line);
+}
+
+.shortcut-group__title {
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.shortcut-group__hint {
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.shortcut-group__fixed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 2px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--line);
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.shortcut-group__fixed span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.shortcut-row {
+  /* 复用 .field--row 的"左标签右控件"，但这里是按钮不是复选框 */
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 0;
+  cursor: default;
+}
+
+.shortcut-row + .shortcut-row {
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.shortcut-key {
+  flex: 0 0 auto;
+  min-width: 94px;
+  padding: 6px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.shortcut-key:hover {
+  border-color: var(--accent);
+}
+
+/* 录入态：框亮起来，轻柔呼吸等下一个键 */
+.shortcut-key.is-recording {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  animation: shortcut-pulse 1400ms ease-in-out infinite;
+}
+
+@keyframes shortcut-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(169, 79, 43, 0.22);
+  }
+  50% {
+    box-shadow: 0 0 0 4px rgba(169, 79, 43, 0.08);
+  }
+}
+
+.shortcut-key.is-empty {
+  color: var(--ink-soft);
+}
+
+.shortcut-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shortcut-key {
+    transition: none;
+  }
+
+  .shortcut-key.is-recording {
+    animation: none;
+  }
+}
+
+/* ---------------- 主题三档 ----------------
+ * 全局主题按钮（白纸 / 米黄 / 夜间），带一枚纸色圆点。
+ * 它不带 .btn 类，所以这里把 .settings-modifiers .btn 的观感整套复刻一遍：
+ * 纸面渐变、描边、投影、hover 上浮都一致，放在同一行才不会像另一套控件。
+ * 选中态用 .is-active（与排版面板里的 .theme-option 同名约定）。
+ * 三档色块写死纸色本身，不跟当前主题走——色块就是让你认纸色的。 */
+.settings-theme-option {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  background: linear-gradient(180deg, var(--paper-raised) 0%, var(--paper) 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 7px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: var(--shadow-inset), var(--shadow-xs);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 200ms var(--ease-out),
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-theme-option:hover {
+  transform: translateY(-1px);
+  border-color: var(--gold-deep);
+  box-shadow:
+    var(--shadow-inset),
+    0 4px 12px -6px rgba(71, 51, 28, 0.32);
+}
+
+.settings-theme-option:active {
+  transform: translateY(0) scale(0.985);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-theme-option.is-active {
+  color: var(--accent-deep);
+  background: var(--accent-soft);
+  border-color: rgba(169, 79, 43, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(169, 79, 43, 0.06);
+}
+
+.settings-theme-option__swatch {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(32, 36, 46, 0.16);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
+
+.settings-theme-option__swatch--light,
+.settings-theme-option__swatch[data-theme-swatch='light'] {
+  background: #fbf7ef;
+}
+
+.settings-theme-option__swatch--sepia,
+.settings-theme-option__swatch[data-theme-swatch='sepia'] {
+  background: #f3e7d1;
+}
+
+.settings-theme-option__swatch--dark,
+.settings-theme-option__swatch[data-theme-swatch='dark'] {
+  background: #14161b;
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+/* 划词交互里的开关组（含 [data-setting='hoverInk']）与主题按钮共用
+   .settings-modifiers 容器，但没有专属样式：开/关仍用 .btn，主题仍用
+   .settings-theme-option，两组互不串味。 */
+
+.settings-modifiers.is-muted,
+.settings-hover-sub.is-muted {
+  opacity: 0.56;
+  transition: opacity 160ms ease;
+}
+
+.settings-hover-option.btn {
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.settings-hover-sample {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  line-height: 1.15;
+  color: var(--ink);
+}
+
+.settings-hover-sample--ink {
+  background: linear-gradient(180deg, rgba(242, 198, 92, 0.28), rgba(217, 164, 65, 0.44));
+  box-shadow: inset 0 -1px 0 rgba(184, 128, 30, 0.26);
+}
+
+.settings-hover-sample--bold {
+  font-weight: 700;
+}
+
+.settings-hover-sample--bold-amber {
+  color: #9b520c;
+}
+
+.settings-hover-sample--bold-contrast {
+  color: #163a66;
+}
+
+.settings-hover-sample--bold-vermilion {
+  color: #b83522;
+}
+
+.settings-hover-sample--spotlight {
+  padding-inline: 7px;
+  border-radius: 999px;
+  background: radial-gradient(
+    closest-side at 50% 52%,
+    rgba(240, 186, 68, 0.44) 0%,
+    rgba(244, 206, 120, 0.20) 54%,
+    transparent 100%
+  );
+}
+
+.settings-hover-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--paper-sunken);
+}
+
+.settings-hover-sub__label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.settings-hover-color.btn {
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.settings-hover-color__dot {
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(32, 36, 46, 0.16);
+}
+
+.settings-hover-color__dot--amber {
+  background: #b56515;
+}
+
+.settings-hover-color__dot--contrast {
+  background: #163a66;
+}
+
+.settings-hover-color__dot--vermilion {
+  background: #b83522;
+}
+
+/* ---------------- 笔记样式（新建笔记默认值） ----------------
+ * 四个样式按钮就是普通 .btn（选中态 / 夜间态由 ui.css 的 .btn / .modal .btn
+ * 规则负责），这里只加一枚"以文字自身演示样式"的小样；
+ * 六色色点是自绘圆形按钮：底色 = 该档固定色，当前档外圈 + 对勾。 */
+.settings-note-style.btn {
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.settings-note-style__sample {
+  display: inline-block;
+  padding: 0 1px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.02em;
+}
+
+.settings-note-style__sample--underline {
+  text-decoration: underline;
+  text-decoration-color: var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.settings-note-style__sample--wavy {
+  text-decoration: underline wavy var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+.settings-note-style__sample--dashed {
+  text-decoration: underline dashed var(--gold-deep);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 2px;
+}
+
+/* 背景色小样固定暖黄底 + 深字：底色不随主题变，夜间也不能让浅色文字浮上去 */
+.settings-note-style__sample--background {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(232, 179, 74, 0.45);
+  color: #3a2a12;
+}
+
+.settings-note-colors {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.settings-note-color {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--note-swatch);
+  color: var(--note-check, #fff);
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(32, 36, 46, 0.18);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.settings-note-color:hover {
+  transform: translateY(-1px) scale(1.06);
+}
+
+/* 当前档：先垫一层卡片底色再画暖金外环，深色底上也分得清 */
+.settings-note-color.is-active {
+  box-shadow:
+    0 0 0 2px var(--settings-card-bg, var(--paper)),
+    0 0 0 3.5px var(--gold-deep),
+    inset 0 0 0 1px rgba(32, 36, 46, 0.18);
+}
+
+.settings-note-color:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* 六档固定色：与书页 ::highlight / 笔记面板色点共用同一组色值 */
+.settings-note-color--amber {
+  --note-swatch: #e8b34a;
+  --note-check: #4a3410;
+}
+
+.settings-note-color--green {
+  --note-swatch: #7a9e74;
+  --note-check: #1f2a1d;
+}
+
+.settings-note-color--blue {
+  --note-swatch: #6086b0;
+}
+
+.settings-note-color--pink {
+  --note-swatch: #be748e;
+}
+
+.settings-note-color--purple {
+  --note-swatch: #8a6bb5;
+}
+
+.settings-note-color--gray {
+  --note-swatch: #8a8378;
+}
+
+/* ---------------- 开合动画列表 ---------------- */
+.motion-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.motion-card {
+  position: relative;
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 14px;
+  align-items: stretch;
+  padding: 10px;
+  border: 1px solid var(--settings-card-border);
+  border-radius: 12px;
+  background: var(--settings-card-bg);
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.motion-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.motion-card.is-selected {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 0 0 1px var(--gold),
+    0 12px 26px -20px var(--gold-glow);
+}
+
+.motion-card:focus-within {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
+.motion-card__radio {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.motion-card__body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  /* 右上角给选中勾留位置，时长不会被它压住 */
+  padding: 4px 26px 4px 0;
+}
+
+.motion-card__title-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.motion-card__name {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+
+.motion-card__badge {
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  font-size: 9.5px;
+  font-weight: 650;
+}
+
+.motion-card__duration {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+.motion-card__tagline {
+  font-size: 12px;
+  color: var(--ink);
+}
+
+.motion-card__desc {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.motion-card__hint {
+  margin-top: 2px;
+  font-size: 10px;
+  color: var(--ink-faint);
+}
+
+.motion-card__check {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: var(--gold);
+  color: #241a0d;
+  opacity: 0;
+  transform: scale(0.82);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+}
+
+.motion-card.is-selected .motion-card__check {
+  opacity: 1;
+  transform: scale(1);
+}
+
+/* ---------------- 试看：960×600 的微型舞台 ---------------- */
+.motion-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 960 / 600;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid rgba(71, 51, 28, 0.08);
+  background: var(--preview-paper, #fbf7ef);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.45),
+    inset 0 -18px 28px -24px rgba(54, 37, 20, 0.4);
+  --preview-paper: #fbf7ef;
+  --preview-ink: #20242e;
+  --preview-soft: #6b655c;
+  --preview-line: rgba(71, 51, 28, 0.14);
+  --preview-accent: #a94f2b;
+}
+
+.motion-preview--theme-sepia {
+  --preview-paper: #f3e7d1;
+  --preview-ink: #20242e;
+  --preview-soft: #6b655c;
+  --preview-line: rgba(71, 51, 28, 0.16);
+}
+
+.motion-preview--theme-dark {
+  --preview-paper: #14161b;
+  --preview-ink: #e3dccf;
+  --preview-soft: #aaa295;
+  --preview-line: rgba(255, 255, 255, 0.12);
+  --preview-accent: #e0a06f;
+  border-color: #2b2f37;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+.motion-preview__scene {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  will-change: transform;
+}
+
+.motion-preview__shelf {
+  position: absolute;
+  left: 54px;
+  right: 54px;
+  top: 540px;
+  height: 1px;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--preview-line) 18%,
+    var(--preview-line) 82%,
+    transparent
+  );
+}
+
+.motion-preview__shelf::after {
+  content: '';
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  top: 2px;
+  height: 22px;
+  background: radial-gradient(50% 100% at 50% 0%, rgba(54, 37, 20, 0.16), transparent 70%);
+}
+
+.motion-preview__poster {
+  position: absolute;
+  z-index: 1;
+  border-radius: 4px 9px 9px 4px;
+  box-shadow: 0 18px 34px -20px rgba(54, 37, 20, 0.55);
+}
+
+.motion-preview__poster.is-hidden {
+  opacity: 0;
+  transition: opacity 100ms linear;
+}
+
+.motion-preview__poster .book-figure {
+  width: 100%;
+  height: 100%;
+}
+
+.motion-preview__page {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  opacity: 0;
+  pointer-events: none;
+  background: var(--preview-paper);
+  transition: opacity 110ms linear;
+}
+
+.motion-preview__page.is-visible {
+  opacity: 1;
+}
+
+.motion-preview__page-inner {
+  position: absolute;
+  inset: 0;
+  padding: 64px 92px;
+  color: var(--preview-ink);
+}
+
+.motion-preview__eyebrow {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.24em;
+  color: var(--preview-accent);
+  opacity: 0.8;
+}
+
+.motion-preview__page-title {
+  margin-top: 28px;
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 650;
+}
+
+.motion-preview__page-rule {
+  display: block;
+  width: 54px;
+  height: 2px;
+  margin: 18px 0 24px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--gold), transparent);
+}
+
+.motion-preview__line {
+  display: block;
+  width: 72%;
+  height: 1px;
+  margin-bottom: 12px;
+  border-radius: 99px;
+  background: var(--preview-line);
+}
+
+.motion-preview__line--wide {
+  width: 86%;
+}
+
+.motion-preview__line--short {
+  width: 58%;
+}
+
+.motion-preview__page-folio {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 34px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--preview-soft);
+}
+
+.motion-preview__cue {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid var(--line);
+  background: rgba(255, 253, 248, 0.84);
+  color: var(--ink-soft);
+  font-size: 9.5px;
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease;
+  pointer-events: none;
+}
+
+.motion-card:hover .motion-preview__cue,
+.motion-card:focus-within .motion-preview__cue {
+  opacity: 1;
+  transform: none;
+}
+
+.motion-preview--reduced .motion-preview__cue {
+  display: none;
+}
+
+/* ---------------- 备份预览 ---------------- */
+.backup-preview {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--settings-card-border);
+  border-radius: 10px;
+  background: var(--settings-card-bg);
+}
+
+.backup-preview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.backup-preview__title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.backup-preview__meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 18px;
+  margin: 0 0 8px;
+}
+
+.backup-preview__meta > div {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.backup-preview__meta dt {
+  flex: 0 0 auto;
+  color: var(--ink-soft);
+}
+
+.backup-preview__meta dd {
+  margin: 0;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.backup-preview__wide {
+  grid-column: 1 / -1;
+}
+
+.backup-preview__path {
+  font-size: 11px;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+.backup-preview .settings-unsaved {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #e8c9a8;
+  border-radius: 8px;
+}
+
+/* ---------------- 未保存确认条 ---------------- */
+.settings-unsaved {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 18px;
+  border-top: 1px solid #e8c9a8;
+  background: linear-gradient(180deg, #fdf3e4, #f8e7d2);
+  color: #7a4a23;
+}
+
+.settings-unsaved__text {
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.settings-unsaved__actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+/* ---------------- 窄屏：左栏变顶部横条 ---------------- */
+@media (max-width: 760px) {
+  .modal.modal--settings {
+    width: calc(100vw - 48px);
+    height: calc(100vh - 56px - var(--safe-top) - var(--safe-bottom));
+    height: calc(100dvh - 56px - var(--safe-top) - var(--safe-bottom));
+    max-width: calc(100vw - 48px);
+  }
+
+  .settings-shell {
+    flex-direction: column;
+  }
+
+  /* 窄窗口放不下三列：二级菜单收起，分组仍然都在下面滚得到 */
+  .settings-subnav {
+    display: none;
+  }
+
+  .settings-nav {
+    width: auto;
+    flex: 0 0 auto;
+    flex-direction: row;
+    gap: 5px;
+    padding: 8px 10px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .settings-nav__item {
+    width: auto;
+    flex: 0 0 auto;
+    align-items: center;
+    padding: 7px 9px;
+  }
+
+  .settings-nav__item .sliding-item__inner {
+    width: auto;
+    align-items: center;
+  }
+
+  .settings-nav__item svg {
+    margin-top: 0;
+  }
+
+  .settings-nav__hint {
+    display: none;
+  }
+
+  .settings-scroll {
+    padding: 13px;
+  }
+
+  .settings-meta {
+    padding: 8px 13px;
+  }
+
+  .settings-unsaved {
+    padding: 9px 13px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+@media (max-width: 560px) {
+  .motion-card {
+    grid-template-columns: 1fr;
+  }
+
+  .motion-card__body {
+    padding: 2px 4px 4px;
+  }
+}
+
+/* ---------------- 夜间 ----------------
+   主题挂在根节点上（三档全局主题），不再是「阅读器里的设置」；
+   从书库打开设置时 root[data-theme='dark'] 一样命中，弹窗不会突然亮一张白纸。 */
+:root[data-theme='dark'] .modal--settings {
+  --settings-rail-bg: #171a20;
+  --settings-item-active: #242730;
+  --settings-card-bg: #23262e;
+  --settings-card-border: #2b2f37;
+  --settings-card-selected: rgba(217, 164, 65, 0.14);
+  --settings-chip-bg: #2b2f37;
+}
+
+/* 主题三档的夜间态：与 .modal .btn 同一套深墨底 + 琥珀选中；
+   三枚纸色圆点保持原色——色块就是让人认纸色的，不能跟着暗掉 */
+:root[data-theme='dark'] .settings-theme-option {
+  color: #d9d2c4;
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .settings-theme-option:hover {
+  border-color: var(--gold);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .settings-theme-option.is-active {
+  color: #e0a06f;
+  background: #3a2a22;
+  border-color: rgba(224, 160, 111, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(224, 160, 111, 0.2);
+}
+
+:root[data-theme='dark'] .settings-theme-option__swatch {
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.12);
+}
+
+/* 笔记样式：四档小样的下划线/波浪线颜色跟 --gold-deep 自动提亮；
+   六色色点是固定色，深色底上换亮一档的内描边、当前档外环改用深卡片底隔开 */
+:root[data-theme='dark'] .settings-note-color {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+:root[data-theme='dark'] .settings-note-color.is-active {
+  box-shadow:
+    0 0 0 2px var(--settings-card-bg, #23262e),
+    0 0 0 3.5px var(--gold-deep),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+:root[data-theme='dark'] .settings-nav {
+  border-color: #2b2f37;
+  --thumb-bg: var(--settings-item-active);
+  --thumb-border: rgba(255, 255, 255, 0.08);
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), 0 4px 12px -4px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .settings-nav__item {
+  color: #aaa295;
+}
+
+:root[data-theme='dark'] .settings-nav__item:not(.is-active):hover {
+  color: #e3dccf;
+  background: #23262e;
+}
+
+:root[data-theme='dark'] .settings-nav__item.is-active {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .settings-nav__item.is-active svg {
+  color: #e0b56d;
+}
+
+:root[data-theme='dark'] .settings-nav__hint {
+  color: #7f786c;
+}
+
+:root[data-theme='dark'] .settings-nav__dot {
+  box-shadow: 0 0 0 2px var(--settings-item-active);
+}
+
+:root[data-theme='dark'] .settings-subnav {
+  border-color: #2b2f37;
+  --thumb-bg: rgba(255, 255, 255, 0.085);
+  --thumb-border: rgba(255, 255, 255, 0.1);
+  --thumb-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+:root[data-theme='dark'] .settings-subnav__item {
+  color: #8c857a;
+}
+
+:root[data-theme='dark'] .settings-subnav__item:not(.is-active):hover {
+  color: #e3dccf;
+  background: #23262e;
+}
+
+:root[data-theme='dark'] .settings-subnav__item.is-active {
+  color: #e0b56f;
+}
+
+:root[data-theme='dark'] .settings-hint {
+  color: #8c857a;
+}
+
+:root[data-theme='dark'] .settings-section__action {
+  color: #e0a06f;
+}
+
+:root[data-theme='dark'] .settings-section__action:hover {
+  background: #3a2a22;
+}
+
+:root[data-theme='dark'] .motion-card__name {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .motion-card__tagline {
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .motion-card__desc,
+:root[data-theme='dark'] .motion-card__hint {
+  color: #8c857a;
+}
+
+:root[data-theme='dark'] .motion-card__badge {
+  background: #3a2a22;
+  color: #e0a06f;
+}
+
+:root[data-theme='dark'] .motion-card__duration {
+  color: #7f786c;
+}
+
+:root[data-theme='dark'] .motion-card:hover {
+  border-color: #3b414e;
+}
+
+:root[data-theme='dark'] .motion-card.is-selected {
+  border-color: #e0b56d;
+  box-shadow:
+    inset 0 0 0 1px #e0b56d,
+    0 12px 26px -20px rgba(224, 181, 109, 0.3);
+}
+
+:root[data-theme='dark'] .motion-preview__cue {
+  background: rgba(35, 38, 46, 0.9);
+  border-color: #3b414e;
+  color: #b0a99c;
+}
+
+:root[data-theme='dark'] .settings-meta {
+  border-color: #2b2f37;
+  color: #7f786c;
+}
+
+:root[data-theme='dark'] .settings-meta code {
+  background: #242730;
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .settings-unsaved {
+  border-color: #4a3629;
+  background: linear-gradient(180deg, #2c2620, #26211c);
+  color: #e0c9b3;
+}
+
+/* 备份预览里嵌了一小条未保存提示，它的暖白描边要跟着夜间压深 */
+:root[data-theme='dark'] .backup-preview .settings-unsaved {
+  border-color: #4a3629;
+}
+
+:root[data-theme='dark'] .settings-scroll::-webkit-scrollbar-thumb {
+  background: #3b414e;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-theme='dark'] .settings-hover-sample {
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .settings-hover-sample--ink {
+  background: linear-gradient(180deg, rgba(232, 179, 74, 0.22), rgba(217, 164, 65, 0.34));
+  box-shadow: inset 0 -1px 0 rgba(255, 224, 148, 0.28);
+}
+
+:root[data-theme='dark'] .settings-hover-sample--bold-amber {
+  color: #f6c95e;
+}
+
+:root[data-theme='dark'] .settings-hover-sample--bold-contrast {
+  color: #fff6e0;
+}
+
+:root[data-theme='dark'] .settings-hover-sample--bold-vermilion {
+  color: #ff8672;
+}
+
+:root[data-theme='dark'] .settings-hover-sample--spotlight {
+  background: radial-gradient(
+    closest-side at 50% 52%,
+    rgba(255, 214, 130, 0.32) 0%,
+    rgba(232, 179, 74, 0.14) 54%,
+    transparent 100%
+  );
+}
+
+:root[data-theme='dark'] .settings-hover-sub {
+  border-color: #2e333e;
+  background: #1a1d24;
+}
+
+:root[data-theme='dark'] .settings-hover-sub__label {
+  color: #9b9386;
+}
+
+:root[data-theme='dark'] .settings-hover-color__dot {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
+}
+
+:root[data-theme='dark'] .settings-hover-color__dot--amber {
+  background: #f6c95e;
+}
+
+:root[data-theme='dark'] .settings-hover-color__dot--contrast {
+  background: #fff6e0;
+}
+
+:root[data-theme='dark'] .settings-hover-color__dot--vermilion {
+  background: #ff8672;
+}
+
+/* ---------------- 减少动效 ---------------- */
+@media (prefers-reduced-motion: reduce) {
+  .settings-panel,
+  .motion-card,
+  .motion-card__check,
+  .motion-preview__poster,
+  .motion-preview__page,
+  .motion-preview__cue,
+  .settings-nav__item,
+  .settings-nav__item svg,
+  .settings-subnav__item,
+  .settings-note-color {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .settings-nav__item.is-active svg {
+    transform: none;
+  }
+
+  /* 色点悬停不再上浮放大，只保留颜色/外环反馈 */
+  .settings-note-color:hover {
+    transform: none;
+  }
+}
+
+/* 设置页折叠块（词包许可等长文本） */
+.settings-details {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.settings-details > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-license {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+  border-radius: var(--radius-xs);
+}

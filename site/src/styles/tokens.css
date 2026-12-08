@@ -1,0 +1,141 @@
+/* 与 Glide 应用同源的设计变量（src/renderer/src/styles/global.css），
+   站点只在其上追加排版与版心尺度，不另起一套配色。
+   三档主题：light（白纸）/ sepia（米黄）/ dark（夜间）。 */
+:root {
+  color-scheme: light;
+
+  /* ---- 墨色 ---- */
+  --ink: #20242e;
+  --ink-soft: #6b655c;
+  --ink-faint: #9a9184;
+  --ink-inverse: #f7f1e4;
+
+  /* ---- 纸张 ---- */
+  --app-bg: #f7f1e6;
+  --paper: #fbf7ef;
+  --paper-raised: #fffdf8;
+  --paper-sunken: #f2eadb;
+  --paper-glass: rgba(255, 252, 245, 0.82);
+
+  /* ---- 线条 ---- */
+  --line: #e6dac6;
+  --line-strong: #d5c3a7;
+
+  /* ---- 强调色 ---- */
+  --accent: #a94f2b;
+  --accent-deep: #853a1c;
+  --accent-soft: #f8e7da;
+  --gold: #d9a441;
+  --gold-deep: #a9761f;
+  --gold-soft: #fbefd5;
+  --gold-glow: rgba(217, 164, 65, 0.35);
+  --jade: #3f7a5f;
+  --jade-soft: #e4efe8;
+  --danger: #a63c2e;
+  --rose-soft: #f7e3df;
+
+  /* ---- 阴影（带一点暖褐色，不要纯黑） ---- */
+  --shadow-1: 0 1px 2px rgba(71, 51, 28, 0.06), 0 2px 8px rgba(71, 51, 28, 0.05);
+  --shadow-2: 0 2px 6px rgba(71, 51, 28, 0.07), 0 12px 32px rgba(71, 51, 28, 0.09);
+  --shadow-3: 0 4px 12px rgba(71, 51, 28, 0.09), 0 28px 70px rgba(71, 51, 28, 0.16);
+  --shadow-book: 0 30px 80px rgba(71, 51, 28, 0.28), 0 6px 18px rgba(71, 51, 28, 0.16);
+
+  /* ---- 阅读器纸面（演示书页用） ---- */
+  --reader-paper: #fbf7ef;
+  --reader-ink: #2c2a26;
+  --reader-soft: #6b655c;
+  --reader-line: #e6dac6;
+
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  /* ---- 字体 ---- */
+  --font-display: 'Newsreader Variable', 'Noto Serif SC', 'Songti SC', serif;
+  --font-body: 'Source Serif 4 Variable', 'Noto Serif SC', 'Songti SC', serif;
+  --font-ui: 'Inter Variable', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', monospace;
+  --font-note: 'LXGW WenKai', 'Noto Serif SC', serif;
+
+  /* ---- 版心 ---- */
+  --page: min(1240px, 100vw - 2 * var(--gutter));
+  --gutter: clamp(20px, 4vw, 64px);
+  --rail: 68px;
+
+  /* ---- 字阶 ---- */
+  --step--2: clamp(0.72rem, 0.7rem + 0.1vw, 0.78rem);
+  --step--1: clamp(0.84rem, 0.8rem + 0.18vw, 0.94rem);
+  --step-0: clamp(1rem, 0.96rem + 0.22vw, 1.12rem);
+  --step-1: clamp(1.16rem, 1.08rem + 0.36vw, 1.36rem);
+  --step-2: clamp(1.42rem, 1.26rem + 0.8vw, 1.9rem);
+  --step-3: clamp(1.8rem, 1.45rem + 1.7vw, 2.7rem);
+  --step-4: clamp(1.8rem, 1.6rem + 2.2vw, 3.35rem);
+  --step-5: clamp(2.6rem, 1.8rem + 3.8vw, 5rem);
+
+  --progress: 0;
+}
+
+[data-theme='sepia'] {
+  color-scheme: light;
+  --ink: #453628;
+  --ink-soft: #7a6650;
+  --ink-faint: #9c8768;
+  --ink-inverse: #fbf2e1;
+  --app-bg: #f3e7d1;
+  --paper: #f8eedb;
+  --paper-raised: #fdf6e8;
+  --paper-sunken: #eddcbf;
+  --paper-glass: rgba(243, 231, 209, 0.84);
+  --line: #e0cfb2;
+  --line-strong: #cbb48f;
+  --accent: #a34a25;
+  --accent-deep: #7d3517;
+  --accent-soft: #f6e2d2;
+  --gold: #cc9634;
+  --gold-deep: #96671a;
+  --gold-soft: #f7e8c9;
+  --gold-glow: rgba(204, 150, 52, 0.32);
+  --jade: #3c7359;
+  --jade-soft: #e2ede5;
+  --danger: #9c3629;
+  --rose-soft: #f4ded8;
+  --reader-paper: #f8eedb;
+  --reader-ink: #453628;
+  --reader-soft: #7a6650;
+  --reader-line: #e0cfb2;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #e8e1d3;
+  --ink-soft: #b1a695;
+  --ink-faint: #857b6c;
+  --ink-inverse: #191b20;
+  --app-bg: #14161b;
+  --paper: #191c21;
+  --paper-raised: #20242b;
+  --paper-sunken: #101217;
+  --paper-glass: rgba(25, 28, 33, 0.84);
+  --line: #2c3138;
+  --line-strong: #3d434c;
+  --accent: #d67b52;
+  --accent-deep: #eb9a72;
+  --accent-soft: rgba(214, 123, 82, 0.14);
+  --gold: #e0b45a;
+  --gold-deep: #f2cb7c;
+  --gold-soft: rgba(224, 180, 90, 0.13);
+  --gold-glow: rgba(224, 180, 90, 0.22);
+  --jade: #7cb79a;
+  --jade-soft: rgba(124, 183, 154, 0.14);
+  --danger: #e07a6b;
+  --rose-soft: rgba(224, 122, 107, 0.14);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 2px 8px rgba(0, 0, 0, 0.45), 0 14px 34px rgba(0, 0, 0, 0.4);
+  --shadow-3: 0 8px 24px rgba(0, 0, 0, 0.5), 0 34px 80px rgba(0, 0, 0, 0.55);
+  --shadow-book: 0 30px 80px rgba(0, 0, 0, 0.6), 0 6px 18px rgba(0, 0, 0, 0.4);
+  --reader-paper: #1b1e24;
+  --reader-ink: #d9d2c4;
+  --reader-soft: #9b9284;
+  --reader-line: #313641;
+}

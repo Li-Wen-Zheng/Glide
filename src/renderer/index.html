@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>通阅溯源 · Glide</title>
+    <script>
+      /*
+       * 首屏主题：必须在样式表之前跑，否则深色主题会先闪一帧纸色。
+       * key 必须和 src/renderer/src/lib/appearance.ts 写的 boot key 一致。
+       * 隐私模式 / 存储被禁时静默保持默认纸色，启动不因它卡住。
+       */
+      ;(function () {
+        try {
+          var theme = localStorage.getItem('glide.boot-theme')
+          if (theme !== 'light' && theme !== 'sepia' && theme !== 'dark') return
+          document.documentElement.dataset.theme = theme
+          document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light'
+        } catch (error) {
+          /* 保持默认纸色 */
+        }
+      })()
+    </script>
+    <style>
+      /* 首屏底色：三档主题各给一个和阅读纸色一致的底色，启动到 React 挂载之间不闪 */
+      html,
+      body {
+        background: #f7f1e6;
+      }
+      html[data-theme='sepia'],
+      html[data-theme='sepia'] body {
+        background: #f3e7d1;
+      }
+      html[data-theme='dark'],
+      html[data-theme='dark'] body {
+        background: #14161b;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

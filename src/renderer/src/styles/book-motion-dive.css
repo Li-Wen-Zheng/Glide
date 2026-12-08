@@ -1,0 +1,374 @@
+/* ==========================================================================
+   开书 / 合书样式 ·「穿页」(dive)
+
+   作用域：只有 .book-stage--motion-dive 下的 .book-motion-dive 生效。
+   根壳（.book-stage / scrim / tint / 主题 class / data-* 钩子）仍由
+   components/BookStage.tsx 的 StageFrame 提供，本文件不碰其它样式。
+
+   结构约定：
+   - 所有图层由 lib/book-motion-dive-runtime.ts 在 buildDiveOpen() 里创建，
+     CSS 只管"长什么样、叠在哪"；动画全部是 WAAPI（duration 统一 560ms，可整条倒放）。
+   - 所有图层 z-index 都低于 StageFrame 的 tint（.book-stage__tint: z-index:2），
+     开书终点把整屏压成阅读主题纸色时 tint 一定在最上面；这个终点帧也是合书倒放的起点。
+   - 暗角层（shade）在封面 / 纸页下面：只压暗书架，封面始终是画面里唯一亮面。
+   - 颜色全部走运行时写入的 --d-*-rgb（由 .book-stage--theme-* 的 --s-* 解析而来），
+     换主题只换变量，不改图层结构。
+   ========================================================================== */
+
+/* ---------------- 0. 主题令牌（runtime 从这里解析） ---------------- */
+.book-stage--motion-dive {
+  --s-ink: #20242e;
+  --s-paper: #fbf7ef;
+  --s-paper2: #f5efe3;
+  --s-gold: #d9a441;
+  --s-vermilion: #a94f2b;
+  --s-scrim: #1c1610;
+}
+
+.book-stage--motion-dive.book-stage--theme-sepia {
+  --s-ink: #453628;
+  --s-paper: #f3e7d1;
+  --s-paper2: #ecdfc6;
+  --s-gold: #a9761f;
+  --s-vermilion: #9a4f26;
+  --s-scrim: #2b2014;
+}
+
+.book-stage--motion-dive.book-stage--theme-dark {
+  --s-ink: #05070c;
+  --s-paper: #14161b;
+  --s-paper2: #0e1014;
+  --s-gold: #d9a441;
+  --s-vermilion: #e0a06f;
+  --s-scrim: #030407;
+}
+
+/* ---------------- 1. 挂载容器 ---------------- */
+.book-stage--motion-dive .book-motion-dive {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+  isolation: isolate;
+  --d-vw: 1184px;
+  --d-vh: 761px;
+  --d-cw: 170px;
+  --d-ch: 255px;
+  --d-k: 2.6;
+  --d-cover-w: 442px;
+  --d-cover-h: 663px;
+  --d-cover-full: 2.6787;
+  --d-grain: none;
+  --d-ink-rgb: 32 36 46;
+  --d-paper-rgb: 251 247 239;
+  --d-paper2-rgb: 245 239 227;
+  --d-paper-hi-rgb: 255 253 248;
+  --d-gold-rgb: 217 164 65;
+  --d-vermilion-rgb: 169 79 43;
+  --d-scrim-rgb: 28 22 16;
+  --d-gold-soft-rgb: 235 205 152;
+  --d-warm-rgb: 252 236 202;
+  --d-fiber-rgb: 148 127 99;
+  --d-pages-light: rgb(250 244 231);
+  --d-pages-dark: rgb(219 205 182);
+}
+
+.book-motion-dive > * {
+  position: absolute;
+  pointer-events: none;
+  backface-visibility: hidden;
+}
+
+.book-stage--motion-dive .dive-glow,
+.book-stage--motion-dive .dive-paper,
+.book-stage--motion-dive .dive-echo,
+.book-stage--motion-dive .dive-cover {
+  will-change: transform, opacity;
+}
+
+/* reduced motion：这块样式直接不出现（Stage 仍由 BookOpening 的纸色降级接管） */
+.book-stage--reduced .book-motion-dive {
+  display: none;
+}
+
+/* ---------------- 2. 压暗 + 暗角（在封面/纸页下面） ---------------- */
+.book-stage--motion-dive .dive-shade {
+  inset: 0;
+  z-index: 1;
+  background:
+    radial-gradient(
+      ellipse 126% 106% at 50% 47%,
+      rgb(var(--d-scrim-rgb) / 0.6) 0%,
+      rgb(var(--d-scrim-rgb) / 0.9) 62%,
+      rgb(var(--d-scrim-rgb) / 1) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgb(var(--d-scrim-rgb) / 0.12) 0%,
+      rgb(var(--d-scrim-rgb) / 0) 36%,
+      rgb(var(--d-scrim-rgb) / 0.55) 100%
+    );
+  opacity: 0;
+}
+
+/* ---------------- 3. 书卡暖光 ---------------- */
+.book-stage--motion-dive .dive-glow {
+  z-index: 2;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    rgb(var(--d-gold-rgb) / 0.5) 0%,
+    rgb(var(--d-gold-rgb) / 0.24) 40%,
+    rgb(var(--d-gold-rgb) / 0.08) 68%,
+    rgb(var(--d-gold-rgb) / 0) 100%
+  );
+  opacity: 0;
+}
+
+/* ---------------- 4. 纸面（会长的那张） ---------------- */
+.book-stage--motion-dive .dive-paper {
+  z-index: 3;
+  transform-origin: 50% 50%;
+  background-color: rgb(var(--d-paper-rgb));
+  background-image:
+    var(--d-grain),
+    linear-gradient(
+      178deg,
+      rgb(var(--d-paper-hi-rgb) / 0.35) 0%,
+      rgb(var(--d-paper2-rgb) / 0.34) 100%
+    );
+  background-size: 32px 32px, auto;
+  background-repeat: repeat, no-repeat;
+  opacity: 0;
+}
+
+.book-stage--motion-dive .dive-paper__edge {
+  position: absolute;
+  inset: 1.6% 1.5%;
+  border: 1px solid rgb(var(--d-fiber-rgb) / 0.32);
+  opacity: 0.85;
+}
+
+/* ---------------- 5. 静态全屏纸面（终点帧 = 阅读页纸色） ---------------- */
+.book-stage--motion-dive .dive-paper-full {
+  inset: 0;
+  z-index: 4;
+  background-color: rgb(var(--d-paper-rgb));
+  background-image:
+    var(--d-grain),
+    radial-gradient(
+      ellipse 122% 110% at 50% 46%,
+      rgb(var(--d-paper-hi-rgb) / 0.55) 0%,
+      rgb(var(--d-paper-rgb) / 0.92) 56%,
+      rgb(var(--d-ink-rgb) / 0.14) 100%
+    );
+  background-size: 32px 32px, auto;
+  background-repeat: repeat, no-repeat;
+  opacity: 0;
+}
+
+.book-stage--motion-dive .dive-paper-full::before {
+  content: '';
+  position: absolute;
+  inset: 1.4% 1.3%;
+  border: 1px solid rgb(var(--d-fiber-rgb) / 0.28);
+}
+
+/* ---------------- 6. 纸页回声 ×3 ---------------- */
+.book-stage--motion-dive .dive-echo {
+  z-index: 5;
+  transform-origin: 50% 50%;
+  border-radius: 5px 9px 9px 5px;
+  overflow: hidden;
+  background: rgb(var(--d-paper2-rgb));
+  opacity: 0;
+}
+
+/* 纸色蒙层：回声读成「一叠纸」，不是半透明方块 */
+.book-stage--motion-dive .dive-echo::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(
+      180deg,
+      rgb(var(--d-paper-rgb) / 0.955) 0%,
+      rgb(var(--d-paper2-rgb) / 0.975) 100%
+    ),
+    radial-gradient(
+      120% 90% at 50% 40%,
+      rgb(var(--d-paper-hi-rgb) / 0.4) 0%,
+      rgb(var(--d-paper-hi-rgb) / 0) 70%
+    );
+}
+
+/* 纸页边缘的一道亮线 */
+.book-stage--motion-dive .dive-echo::after {
+  content: '';
+  position: absolute;
+  inset: 2.2% 2.2%;
+  border: 1px solid rgb(var(--d-paper-hi-rgb) / 0.55);
+  border-radius: 2px;
+}
+
+/* ---------------- 7. 封面替身 ---------------- */
+/* 容器布局 = 卡尺寸 ×（--d-k），动画 scale 只走 1/2.6 → 1：
+   视觉上封面从 1 → 2.6× 推进，但位图永远不放大。圆角 / 阴影 / 右侧纸页叠层
+   都按 --d-k 预乘，容器缩到 1/2.6 时正好等于书库里的书卡。 */
+.book-stage--motion-dive .dive-cover {
+  z-index: 8;
+  transform-origin: 50% 50%;
+}
+
+.book-stage--motion-dive .dive-cover__canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius:
+    calc(var(--d-k) * 5px) calc(var(--d-k) * 9px) calc(var(--d-k) * 9px)
+    calc(var(--d-k) * 5px);
+  background: rgb(var(--d-paper2-rgb));
+  box-shadow:
+    0 calc(var(--d-k) * 1px) calc(var(--d-k) * 2px) rgba(71, 51, 28, 0.16),
+    0 calc(var(--d-k) * 8px) calc(var(--d-k) * 14px) calc(var(--d-k) * -6px)
+      rgba(71, 51, 28, 0.36),
+    inset 0 0 0 calc(var(--d-k) * 1px) rgba(32, 36, 46, 0.06);
+}
+
+/* 合书目标位置的真书卡还在，外阴影由真卡提供：替身不重复投影 */
+.book-stage--motion-dive .dive-cover--on-card .dive-cover__canvas {
+  box-shadow: inset 0 0 0 calc(var(--d-k) * 1px) rgba(32, 36, 46, 0.06);
+}
+
+/* 没有封面图（试看 / 书没有封面）时的空卡：和书库 .book-cover--empty 同一套观感 */
+.book-stage--motion-dive .dive-cover.is-empty .dive-cover__canvas {
+  background:
+    radial-gradient(120% 90% at 28% 0%, rgba(255, 255, 255, 0.14), transparent 54%),
+    linear-gradient(150deg, #343c4c, #1d222c 62%, #151a22);
+}
+
+.book-stage--motion-dive .dive-cover__initial {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-serif, 'Source Han Serif SC', Georgia, serif);
+  font-size: calc(var(--d-cw) * 0.32);
+  line-height: 1;
+  color: #f5eddd;
+  opacity: 0.86;
+  text-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+}
+
+.book-stage--motion-dive .dive-cover.is-empty .dive-cover__initial {
+  display: flex;
+}
+
+/* 书卡右侧露出的纸页：让替身和书库里那本书的轮廓完全一样 */
+.book-stage--motion-dive .dive-cover__pages {
+  position: absolute;
+  /* 压在封面下面：只在封面右缘外侧露出 6px，和书库里的书卡一致 */
+  z-index: -1;
+  border-radius: 0 calc(var(--d-k) * 5px) calc(var(--d-k) * 5px) 0;
+  background: repeating-linear-gradient(
+    180deg,
+    var(--d-pages-light) 0 calc(var(--d-k) * 3px),
+    var(--d-pages-dark) calc(var(--d-k) * 3px) calc(var(--d-k) * 4px)
+  );
+  box-shadow: calc(var(--d-k) * 2px) 0 calc(var(--d-k) * 4px) rgba(71, 51, 28, 0.14);
+}
+
+.book-stage--motion-dive .dive-cover__sheen,
+.book-stage--motion-dive .dive-cover__wash,
+.book-stage--motion-dive .dive-cover__lumen {
+  position: absolute;
+  inset: 0;
+  border-radius:
+    calc(var(--d-k) * 5px) calc(var(--d-k) * 9px) calc(var(--d-k) * 9px)
+    calc(var(--d-k) * 5px);
+  opacity: 0;
+}
+
+.book-stage--motion-dive .dive-cover__sheen {
+  background: linear-gradient(
+    118deg,
+    rgb(var(--d-warm-rgb) / 0) 40%,
+    rgb(var(--d-warm-rgb) / 0.46) 55%,
+    rgb(var(--d-warm-rgb) / 0.14) 68%,
+    rgb(var(--d-warm-rgb) / 0) 78%
+  );
+}
+
+/* 化进纸页：纯纸色蒙层（颜色和全屏纸面一致，淡出时不会留下比背景深的方块） */
+.book-stage--motion-dive .dive-cover__wash {
+  background: rgb(var(--d-paper-rgb));
+}
+
+.book-stage--motion-dive .dive-cover__lumen {
+  background: radial-gradient(
+    circle at 50% 42%,
+    rgb(var(--d-warm-rgb) / 0.72) 0%,
+    rgb(var(--d-warm-rgb) / 0.2) 46%,
+    rgb(var(--d-warm-rgb) / 0) 72%
+  );
+}
+
+/* ---------------- 8. 金色细框 ---------------- */
+.book-stage--motion-dive .dive-frame {
+  z-index: 9;
+  transform-origin: 50% 50%;
+  border: 1.2px solid rgb(var(--d-gold-rgb));
+  border-radius: 2px;
+  box-shadow:
+    0 0 5px rgb(var(--d-gold-rgb) / 0.2),
+    inset 0 0 8px rgb(var(--d-gold-rgb) / 0.12);
+  opacity: 0;
+}
+
+/* ---------------- 9. 速度层 ---------------- */
+.book-stage--motion-dive .dive-sweep {
+  z-index: 10;
+  transform-origin: 50% 50%;
+  background: linear-gradient(
+    90deg,
+    rgb(var(--d-warm-rgb) / 0) 0%,
+    rgb(var(--d-warm-rgb) / 0) 24%,
+    rgb(var(--d-warm-rgb) / 0.62) 40%,
+    rgb(var(--d-warm-rgb) / 0.3) 60%,
+    rgb(var(--d-warm-rgb) / 0) 76%,
+    rgb(var(--d-warm-rgb) / 0) 100%
+  );
+  opacity: 0;
+}
+
+.book-stage--motion-dive .dive-ray {
+  z-index: 11;
+  transform-origin: 0 50%;
+  background: linear-gradient(
+    90deg,
+    rgb(var(--d-warm-rgb) / 0) 0%,
+    rgb(var(--d-warm-rgb) / 0.3) 34%,
+    rgb(var(--d-warm-rgb) / 0.8) 78%,
+    rgb(var(--d-warm-rgb) / 0) 100%
+  );
+  opacity: 0;
+}
+
+.book-stage--motion-dive .dive-mote {
+  z-index: 12;
+  border-radius: 50%;
+  background: rgb(var(--d-warm-rgb) / 0.95);
+  box-shadow:
+    0 0 6px rgb(var(--d-gold-soft-rgb) / 0.9),
+    0 0 14px rgb(var(--d-gold-rgb) / 0.35);
+  opacity: 0;
+}
+
+/* ---------------- 10. 设置页试看：保持容器在卡片内可见 ---------------- */
+.book-stage--preview.book-stage--motion-dive .book-motion-dive {
+  z-index: 1;
+}

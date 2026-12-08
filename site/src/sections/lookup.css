@@ -1,0 +1,1150 @@
+.lookup {
+  background:
+    radial-gradient(50% 40% at 100% 20%, var(--jade-soft), transparent 58%),
+    transparent;
+}
+
+[data-theme='dark'] .lookup {
+  background:
+    radial-gradient(45% 36% at 100% 20%, rgba(124, 183, 154, 0.06), transparent 58%),
+    transparent;
+}
+
+.lookup__quick {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  color: var(--ink-soft);
+}
+
+.lookup__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.62fr) minmax(0, 1.38fr);
+  gap: clamp(24px, 3.6vw, 54px);
+  align-items: start;
+}
+
+.lookup__guide {
+  position: sticky;
+  top: 116px;
+  display: grid;
+  gap: 18px;
+}
+
+.lookup__queue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 1px var(--line), var(--shadow-1);
+}
+
+.lookup__queue > div {
+  display: grid;
+  gap: 1px;
+}
+
+.lookup__queue span {
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.lookup__queue b {
+  font-size: 19px;
+  color: var(--ink);
+}
+
+.lookup__queue button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  transition: background 0.25s ease, transform 0.25s var(--ease-out);
+}
+
+.lookup__queue button:hover {
+  background: var(--accent);
+  transform: translateX(2px);
+}
+
+.lookup__legend {
+  display: grid;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.lookup__legend li {
+  display: grid;
+  grid-template-columns: 30px 1fr auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lookup__legend-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  background: var(--paper-sunken);
+  color: var(--accent);
+}
+
+.lookup__legend b {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.lookup__legend p {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.lookup__key {
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--paper-sunken);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--ink-faint);
+  white-space: nowrap;
+}
+
+.lookup__coverage {
+  padding-top: 16px;
+  border-top: 1px dashed var(--line);
+}
+
+.lookup__coverage .eyebrow {
+  margin-bottom: 10px;
+}
+
+.lookup__coverage-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px 16px;
+}
+
+.lookup__coverage-grid span {
+  display: grid;
+  gap: 1px;
+  font-family: var(--font-ui);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--ink-faint);
+}
+
+.lookup__coverage-grid b {
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.lookup__source {
+  margin-top: 12px;
+  font-family: var(--font-ui);
+  font-size: 8.5px;
+  color: var(--ink-faint);
+}
+
+/* ---------- 书页舞台 ---------- */
+.lookup__stage {
+  position: relative;
+  min-width: 0;
+}
+
+.lookup__page {
+  position: relative;
+  min-height: 620px;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(26px, 3.6vw, 48px);
+  border-radius: 18px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--paper-raised) 82%, transparent), var(--paper));
+  border: 1px solid var(--line);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.4),
+    var(--shadow-2);
+}
+
+[data-theme='dark'] .lookup__page {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.04),
+    var(--shadow-2);
+}
+
+.lookup__page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 16px;
+  border-bottom: 1px dashed var(--line);
+  margin-bottom: 22px;
+}
+
+.lookup__page-head .eyebrow {
+  margin-bottom: 6px;
+}
+
+.lookup__page-head h3 {
+  font-family: var(--font-display);
+  font-size: clamp(1.1rem, 1.5vw, 1.35rem);
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+
+.lookup__page-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.lookup__prose {
+  flex: 1;
+  font-family: var(--font-body);
+  font-size: clamp(15px, 1.28vw, 17px);
+  line-height: 1.82;
+  color: var(--ink);
+  text-align: justify;
+  hyphens: auto;
+}
+
+.lookup__prose .prose + .prose {
+  margin-top: 0.95em;
+  text-indent: 1.4em;
+}
+
+.lookup__prose .prose__w {
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 34%, transparent);
+  text-underline-offset: 4px;
+  transition: background 0.16s ease, color 0.16s ease, text-decoration-color 0.16s ease;
+}
+
+.lookup__prose .prose__w:hover {
+  background: var(--gold-soft);
+  color: var(--accent-deep);
+  text-decoration-color: var(--accent);
+  text-decoration-style: solid;
+}
+
+.lookup__prose .prose__w.is-lit {
+  background: var(--gold-soft);
+  box-shadow: inset 0 -2px 0 var(--gold);
+  text-decoration-color: var(--gold);
+}
+
+.lookup__page-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--line);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  color: var(--ink-faint);
+}
+
+/* ---------- 查词面板 ---------- */
+.lookup__dict {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 12;
+  width: min(342px, calc(100% - 28px));
+  max-height: calc(100% - 28px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--paper-glass);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(18px) saturate(1.12);
+  box-shadow: var(--shadow-3);
+  font-family: var(--font-ui);
+  font-size: calc(11px * var(--ds, 1));
+  animation: lookup-panel-in 0.34s var(--ease-out);
+}
+
+.lookup__dict-scrim {
+  display: none;
+}
+
+@keyframes lookup-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
+}
+
+.lookup__dict-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.lookup__dict-kicker {
+  font-size: 8.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink-faint);
+}
+
+.lookup__dict-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 9.5px;
+  color: var(--accent);
+}
+
+.lookup__dict-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.lookup__dict-actions button {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--ink-faint);
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.lookup__dict-actions button:hover {
+  background: var(--paper-sunken);
+  color: var(--ink);
+}
+
+.lookup__dict-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+.lookup__word {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lookup__word h3 {
+  font-family: var(--font-display);
+  font-size: calc(27px * var(--ds, 1));
+  line-height: 1.1;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+
+.lookup__sound {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: background 0.2s ease, color 0.2s ease;
+}
+
+.lookup__sound:hover {
+  background: var(--accent);
+  color: var(--ink-inverse);
+}
+
+.lookup__phon {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 1px;
+  font-size: calc(9.5px * var(--ds, 1));
+  color: var(--ink-soft);
+}
+
+.lookup__phon span {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--paper-sunken);
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.lookup__cognate {
+  margin-top: 9px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--jade-soft);
+  font-size: calc(9px * var(--ds, 1));
+  color: var(--jade);
+}
+
+.lookup__cognate b {
+  font-weight: 600;
+}
+
+.lookup__personal {
+  margin-top: 12px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  background: var(--gold-soft);
+  border-left: 2px solid var(--gold);
+}
+
+.lookup__personal header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: var(--gold-deep);
+}
+
+.lookup__personal header button {
+  font-size: 8.5px;
+  color: var(--accent);
+}
+
+.lookup__personal p {
+  font-family: var(--font-note);
+  font-size: calc(10.5px * var(--ds, 1));
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+.lookup__personal-edit textarea {
+  width: 100%;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-family: var(--font-note);
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: var(--ink);
+}
+
+.lookup__personal-edit > div {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.lookup__personal-edit button {
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 9px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+}
+
+.lookup__personal-edit button + button {
+  background: transparent;
+  color: var(--ink-soft);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.lookup__senses {
+  margin-top: 12px;
+  border-top: 1px dashed var(--line);
+}
+
+.lookup__senses li {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--line);
+  font-size: calc(10.5px * var(--ds, 1));
+  line-height: 1.5;
+  color: var(--ink);
+}
+
+.lookup__pos {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 17px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  font-size: 8.5px;
+}
+
+.lookup__senses i {
+  font-style: normal;
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.lookup__add-personal {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 9px;
+  font-size: 9px;
+  color: var(--accent);
+}
+
+.lookup__add-personal:hover {
+  color: var(--accent-deep);
+}
+
+/* ---------- 本书出现 ---------- */
+.lookup__occ {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.lookup__occ-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  font-size: 9.5px;
+  color: var(--ink-soft);
+}
+
+.lookup__occ-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lookup__occ-title b {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.lookup__occ-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 8.5px;
+  color: var(--ink-faint);
+}
+
+.lookup__occ-note .lucide {
+  transition: transform 0.25s ease;
+}
+
+.lookup__occ-note .is-open {
+  transform: rotate(180deg);
+}
+
+.lookup__occ-list {
+  margin-top: 7px;
+  max-height: 168px;
+  overflow: auto;
+  display: grid;
+  gap: 3px;
+  scrollbar-width: thin;
+}
+
+.lookup__occ-list button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  background: var(--paper-raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background 0.2s ease;
+}
+
+.lookup__occ-list button:hover {
+  background: var(--paper-sunken);
+}
+
+.lookup__occ-list button > span {
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.lookup__occ-list p {
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  line-height: 1.5;
+  color: var(--ink-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.lookup__jump {
+  margin-top: 7px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  font-size: 8.5px;
+  color: var(--accent-deep);
+}
+
+.lookup__jump p {
+  margin: 4px 0 6px;
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.lookup__jump button {
+  font-size: 8.5px;
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.lookup__occ-foot {
+  margin-top: 7px;
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.lookup__rank {
+  margin-top: 10px;
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+/* ---------- 面板底部 ---------- */
+.lookup__dict-foot {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.lookup__review-btn,
+.lookup__ai-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 8px 8px;
+  border-radius: 8px;
+  font-size: 9.5px;
+  transition: background 0.25s ease, color 0.25s ease, transform 0.25s var(--ease-out);
+}
+
+.lookup__review-btn {
+  background: var(--ink);
+  color: var(--ink-inverse);
+}
+
+.lookup__review-btn:hover {
+  background: var(--accent);
+}
+
+.lookup__review-btn.is-added {
+  background: var(--jade-soft);
+  color: var(--jade);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--jade) 30%, transparent);
+}
+
+.lookup__ai-btn {
+  background: var(--gold-soft);
+  color: var(--gold-deep);
+  box-shadow: inset 0 0 0 1px rgba(217, 164, 65, 0.35);
+}
+
+.lookup__ai-btn:hover {
+  background: var(--gold);
+  color: #2a2114;
+}
+
+/* ---------- AI 视图 ---------- */
+.lookup__ai-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lookup__ai-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  color: var(--accent);
+}
+
+.lookup__ai-head span {
+  margin-left: auto;
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.lookup__ai-quote {
+  display: flex;
+  gap: 6px;
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: var(--gold-soft);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.lookup__ai-quote .lucide {
+  flex: none;
+  margin-top: 3px;
+  color: var(--gold-deep);
+}
+
+.lookup__ai-text {
+  white-space: pre-wrap;
+  font-size: 10.5px;
+  line-height: 1.75;
+  color: var(--ink);
+}
+
+.lookup__ai-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-size: 8px;
+  color: var(--ink-faint);
+}
+
+.lookup__ai-foot button {
+  color: var(--accent);
+  font-size: 8.5px;
+}
+
+/* ---------- 整句 AI ---------- */
+.lookup__scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: rgba(30, 24, 18, 0.32);
+  backdrop-filter: blur(3px);
+  animation: lookup-fade 0.25s ease;
+}
+
+@keyframes lookup-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.lookup__sentence {
+  position: fixed;
+  z-index: 111;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(560px, calc(100% - 32px));
+  max-height: min(82vh, 720px);
+  overflow: auto;
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-3);
+  font-family: var(--font-ui);
+  animation: lookup-sentence-in 0.35s var(--ease-out);
+}
+
+@keyframes lookup-sentence-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -46%) scale(0.97);
+  }
+}
+
+.lookup__sentence header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.lookup__sentence header span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.lookup__sentence header button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  color: var(--ink-faint);
+}
+
+.lookup__sentence header button:hover {
+  background: var(--paper-sunken);
+  color: var(--ink);
+}
+
+.lookup__sentence blockquote {
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink);
+  padding: 10px 12px;
+  border-left: 2px solid var(--gold);
+  background: var(--gold-soft);
+  border-radius: 0 7px 7px 0;
+  margin-bottom: 12px;
+}
+
+.lookup__sentence-section > span {
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.lookup__sentence-section p {
+  margin-top: 5px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  line-height: 1.75;
+  color: var(--ink);
+}
+
+.lookup__sentence-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 14px;
+}
+
+.lookup__sentence-words span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: var(--paper-sunken);
+  font-size: 8.5px;
+  color: var(--ink-soft);
+}
+
+.lookup__sentence-words b {
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.lookup__sentence footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.lookup__sentence footer button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  color: var(--accent);
+}
+
+.lookup__sentence footer button:last-child {
+  color: var(--ink-soft);
+}
+
+/* ---------- 提示 ---------- */
+.lookup__toast {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  z-index: 130;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-2);
+  animation: lookup-toast-in 0.3s var(--ease-spring);
+}
+
+@keyframes lookup-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px);
+  }
+}
+
+.lookup__alt {
+  position: fixed;
+  z-index: 80;
+  transform: translate(-50%, -100%);
+  padding: 6px 10px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--ink-inverse);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  white-space: nowrap;
+  box-shadow: var(--shadow-2);
+  pointer-events: none;
+  animation: lookup-alt-in 0.18s var(--ease-out);
+}
+
+@keyframes lookup-alt-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 4px));
+  }
+}
+
+/* 流式光标 */
+.stream-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -0.12em;
+  background: var(--accent);
+  animation: stream-blink 1s steps(1) infinite;
+}
+
+@keyframes stream-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 1120px) {
+  .lookup__grid {
+    grid-template-columns: 1fr;
+    gap: 30px;
+  }
+
+  .lookup__stage {
+    order: -1;
+  }
+
+  .lookup__page {
+    max-width: 780px;
+    margin-inline: auto;
+  }
+
+  .lookup__dict-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 110;
+    background: rgba(28, 22, 16, 0.34);
+    backdrop-filter: blur(2px);
+    animation: lookup-fade 0.25s ease;
+  }
+
+  .lookup__dict {
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: 0;
+    left: 50%;
+    z-index: 120;
+    width: min(560px, 100%);
+    max-height: min(78vh, 720px);
+    margin: 0;
+    border-radius: 18px 18px 0 0;
+    transform: translateX(-50%);
+    animation: lookup-sheet-up 0.36s var(--ease-out);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  .lookup__dict::before {
+    content: '';
+    position: absolute;
+    top: 7px;
+    left: 50%;
+    width: 38px;
+    height: 3px;
+    border-radius: 3px;
+    background: var(--line-strong);
+    transform: translateX(-50%);
+  }
+
+  .lookup__dict-head {
+    padding-top: 16px;
+  }
+
+  .lookup__guide {
+    position: static;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+
+  @keyframes lookup-sheet-up {
+    from {
+      opacity: 0.7;
+      transform: translate(-50%, 100%);
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
+  }
+
+  .lookup__queue,
+  .lookup__coverage {
+    grid-column: span 1;
+  }
+
+  .lookup__legend {
+    grid-column: 1 / -1;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 24px;
+  }
+}
+
+@media (max-width: 900px) {
+  .lookup__page {
+    min-height: 540px;
+  }
+
+  .lookup__prose {
+    font-size: 15.5px;
+    line-height: 1.8;
+  }
+}
+
+@media (max-width: 620px) {
+  .lookup__guide {
+    grid-template-columns: 1fr;
+  }
+
+  .lookup__legend {
+    grid-template-columns: 1fr;
+  }
+
+  .lookup__page {
+    min-height: 480px;
+    padding: 22px 20px;
+    border-radius: 14px;
+  }
+
+  .lookup__page-hint {
+    display: inline-flex;
+    padding: 4px 8px;
+    font-size: 8.5px;
+  }
+
+  .lookup__prose {
+    font-size: 15px;
+  }
+
+  .lookup__page-foot span:last-child {
+    display: none;
+  }
+
+  .lookup__dict {
+    width: 100%;
+    max-height: 82vh;
+    border-radius: 16px 16px 0 0;
+  }
+
+  .lookup__queue button {
+    min-height: 34px;
+  }
+
+  .lookup__sound {
+    width: 30px;
+    height: 30px;
+  }
+
+  .lookup__dict-actions button {
+    min-width: 30px;
+    height: 30px;
+  }
+
+  .lookup__dict-foot button {
+    min-height: 36px;
+  }
+
+  .lookup__sentence header button {
+    width: 30px;
+    height: 30px;
+  }
+
+  .lookup__dict-foot {
+    flex-direction: column;
+    padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+}

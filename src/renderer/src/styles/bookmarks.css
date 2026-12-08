@@ -1,0 +1,366 @@
+/* ==========================================================================
+   涔︾锛氫袱澶勫憟鐜?   1) 鐩綍鏍戦噷鐨勮妭鐐癸紙绔犺妭涓嬮潰鎸傜潃璇ヤ功绛撅紝鍙氨鍦版敼澶囨敞 / 鎹㈣壊 / 鍒犻櫎锛夆€斺€?toc__mark*
+   2) 鏈変功绛剧殑閭ｄ竴椤靛彸涓婅鍨備竴鏉′笣甯︼紙棰滆壊 = 涔︾棰滆壊锛夆€斺€?reader__mark
+   ========================================================================== */
+
+/* ---------------- 鐩綍闈㈡澘澶撮儴锛氬姞涔︾ + 鍏抽棴 ---------------- */
+
+.toc__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 鏈変功绛剧殑绔犺妭锛氭爣棰樺彸渚т竴涓皬鐐癸紝闀跨洰褰曢噷涔熻兘涓€鐪肩湅鍑哄摢鍑犵珷鏈変功绛?*/
+.toc__item.has-marks {
+  padding-right: 20px;
+}
+
+.toc__item.has-marks::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  width: 4px;
+  height: 4px;
+  margin-top: -2px;
+  border-radius: 50%;
+  background: var(--reader-gold);
+  opacity: 0.6;
+}
+
+/* ---------------- 鐩綍鏍戦噷鐨勪功绛捐妭鐐?---------------- */
+
+/* 涔︾鎸傚湪绔犺妭鑺傜偣鐨?ul 閲岋紝姣旂珷鑺傛爣棰樺啀杩涗竴灞傘€?   涓や釜绫讳竴璧峰啓鏄负浜嗗帇杩?reader.css 鐨?`.toc__list { padding: 0 }`
+   鈥斺€斾袱浠?CSS 鐨勬敞鍏ラ『搴忕敱 import 椤哄簭鍐冲畾锛屼笉璧屽厛鍚庛€?*/
+.toc__list.toc__list--marks {
+  padding-left: 14px;
+}
+
+.toc__mark-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 1px;
+  border-radius: 6px;
+  transition: background-color 150ms ease;
+}
+
+.toc__mark-row:hover,
+.toc__mark-row:focus-within {
+  background: var(--reader-panel-hover);
+}
+
+/* 鍒氬姞鐨勯偅涓€鏉★細浜?1.4 绉掞紙鐢辩粍浠舵挙绫伙級锛屼笉鐢ㄥ姩鐢伙紝reduced-motion 涔熷畨鍏?*/
+.toc__mark.is-new .toc__mark-row {
+  background: var(--reader-accent-soft);
+}
+
+.toc__mark-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 6px;
+  align-items: flex-start;
+  padding: 5px 4px 5px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--reader-panel-ink);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.toc__mark-main:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: -1px;
+}
+
+.toc__mark-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-top: 5px;
+  border-radius: 50%;
+}
+
+.toc__mark-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+  opacity: 0.92;
+}
+
+/* 閾呯瑪锛氬父鏄撅紙绾?3/4 浜害锛夛紝榧犳爣杩涙潵鎴栭敭鐩樿仛鐒︽椂鍏ㄤ寒 */
+.toc__mark-edit {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 3px;
+  margin-right: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--reader-soft);
+  opacity: 0.75;
+  cursor: pointer;
+  transition:
+    opacity 150ms ease,
+    background-color 150ms ease;
+}
+
+.toc__mark-row:hover .toc__mark-edit,
+.toc__mark-row:focus-within .toc__mark-edit {
+  opacity: 1;
+}
+
+.toc__mark-edit:hover {
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+}
+
+/* ---------------- 琛屽唴缂栬緫鍣紙涔︾琛岀洿鎺ュ彉鎴愯緭鍏ユ锛?---------------- */
+
+/* 缂栬緫鎬佹暣琛屾崲鑳屾櫙銆佸厑璁告崲琛岋細绗竴琛屾槸杈撳叆妗嗭紝绗簩琛屾槸鑹叉澘 + 淇濆瓨/鍙栨秷/鍒犻櫎 */
+.toc__mark-row--editing {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 5px 9px;
+  background: var(--reader-panel-hover);
+  border-radius: 7px;
+}
+
+.toc__mark-row--editing .toc__mark-dot {
+  margin-top: 0;
+}
+
+.toc__mark-input {
+  flex: 1 1 90px;
+  min-width: 0;
+  padding: 4px 7px;
+  border: 1px solid var(--reader-line);
+  border-radius: 6px;
+  background: var(--reader-panel-bg);
+  color: var(--reader-panel-ink);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.toc__mark-input::placeholder {
+  color: var(--reader-soft);
+  opacity: 0.72;
+}
+
+.toc__mark-input:focus {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: -1px;
+}
+
+/* 鑹叉澘 + 淇濆瓨/鍙栨秷/鍒犻櫎锛氱缉杩涘埌鍜屾枃瀛楀乏缂樺榻?*/
+.toc__mark-editbar {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 4px;
+  padding-left: 13px;
+}
+
+.toc__mark-colors {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.toc__mark-swatch {
+  width: 11px;
+  height: 11px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  opacity: 0.55;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.toc__mark-swatch:hover {
+  opacity: 1;
+}
+
+.toc__mark-swatch.is-on {
+  opacity: 1;
+  box-shadow: 0 0 0 2px var(--reader-panel-bg), 0 0 0 3px var(--reader-soft);
+}
+
+.toc__mark-swatch:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.toc__mark-swatch--amber,
+.toc__mark-dot--amber,
+.reader__mark--amber {
+  background: #e8b34a;
+}
+
+.toc__mark-swatch--green,
+.toc__mark-dot--green,
+.reader__mark--green {
+  background: #7a9e74;
+}
+
+.toc__mark-swatch--blue,
+.toc__mark-dot--blue,
+.reader__mark--blue {
+  background: #6086b0;
+}
+
+.toc__mark-swatch--pink,
+.toc__mark-dot--pink,
+.reader__mark--pink {
+  background: #be748e;
+}
+
+.toc__mark-swatch--purple,
+.toc__mark-dot--purple,
+.reader__mark--purple {
+  background: #8a6bb5;
+}
+
+.toc__mark-swatch--gray,
+.toc__mark-dot--gray,
+.reader__mark--gray {
+  background: #8a8378;
+}
+
+.toc__mark-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+}
+
+.toc__mark-tool {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--reader-soft);
+  font: inherit;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.toc__mark-tool:hover {
+  background: var(--reader-accent-soft);
+  color: var(--reader-panel-ink);
+}
+
+.toc__mark-tool--primary {
+  color: var(--reader-accent);
+  font-weight: 600;
+}
+
+.toc__mark-tool--danger:hover {
+  background: var(--danger-soft, rgba(180, 84, 74, 0.12));
+  color: var(--danger, #b4544a);
+}
+
+/* ---------------- 绌烘€?/ 鎻愮ず / 鎸備笉涓婄殑涔︾ ---------------- */
+
+.toc__notice {
+  margin: 0 0 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--danger-soft, rgba(180, 84, 74, 0.1));
+  color: var(--danger, #b4544a);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.toc__hint {
+  margin: 8px 2px 0;
+  padding: 8px 9px;
+  border-radius: 7px;
+  background: var(--reader-panel-hover);
+  color: var(--reader-soft);
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.toc__orphan {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--reader-line);
+}
+
+.toc__orphan-title {
+  margin: 0 0 2px;
+  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--reader-soft);
+}
+
+/* ---------------- 涔﹂〉鍙充笂瑙掔殑涔︾涓濆甫 ---------------- */
+
+.reader__mark {
+  position: absolute;
+  /* 绾搁〉椤朵笉鏄獥鍙ｉ《锛氱増蹇冧笂缂樺湪 --spread-top锛屼笣甯﹁璐寸潃绾搁〉/鐗堝績鐨勪笂瑙?*/
+  top: var(--spread-top, 0px);
+  /* 涓€灞忎竴椤碉細璐磋繖涓€灞忕殑鍙充笂瑙掋€傚弻椤垫憡寮€鏃?杩欎竴灞?灏辨槸涓€鏁村紶鎽婂紑鐨勭焊锛?     鍙崇紭鏄彸椤电殑澶栦晶涓婅鈥斺€斾功绛句綅缃槸"杩欎竴灞忕殑璧风偣"锛屾湰鏉ュ氨鍒嗕笉鍑哄乏鍙虫爮锛?     鎵€浠ュ彧鍦ㄥ睆瑙掔敾涓€鏉★紝涓嶅啀鎸夊乏鍙抽〉鍚勭敾涓€鏉°€?*/
+  left: calc(50% + var(--spread-w, 0px) / 2);
+  z-index: 3;
+  width: 18px;
+  height: 32px;
+  /* 椤剁璐寸潃绾歌竟銆佸簳绔壀涓€涓?V 褰㈢己鍙ｏ紝鍍忓す鍦ㄤ功閲岀殑涓濆甫 */
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 76%, 0 100%);
+  filter: drop-shadow(0 2px 4px rgba(33, 24, 14, 0.22));
+  transform-origin: top center;
+  transform: translateX(-100%);
+  animation: reader-mark-drop 260ms var(--ease-out) both;
+}
+
+@keyframes reader-mark-drop {
+  from {
+    opacity: 0;
+    transform: translateX(-100%) translateY(-8px) scaleY(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-100%) translateY(0) scaleY(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader__mark {
+    animation: none;
+  }
+
+  .toc__mark-row,
+  .toc__mark-edit,
+  .toc__mark-swatch {
+    transition: none;
+  }
+}
+
+/* 瑙﹀睆娌℃湁 hover锛氶搮绗斾竴鐩存槸鍙偣鐨勬甯镐寒搴?*/
+@media (hover: none) {
+  .toc__mark-edit {
+    opacity: 0.9;
+  }
+}

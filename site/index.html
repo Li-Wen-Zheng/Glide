@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f7f1e6" />
+    <script>
+      // 首屏前恢复上次的纸色，避免深色主题闪一帧白纸
+      try {
+        var theme = localStorage.getItem('glide-site-theme')
+        if (theme === 'light' || theme === 'sepia' || theme === 'dark') {
+          document.documentElement.dataset.theme = theme
+        }
+      } catch (error) {}
+    </script>
+    <title>通阅溯源 · Glide — 读英文书，查词、精读、朗读、复习都在一页里</title>
+    <meta
+      name="description"
+      content="Glide（通阅溯源）是一款开源免费（MIT）的 Windows 本地英文阅读器：91,429 条本地词条划词即查、免 Key 必应/有道整句翻译与 AI 精读、可磁吸贴边的独立伴读窗口、逐词高亮朗读与 FSRS 复习系统。书与数据都在本地。"
+    />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

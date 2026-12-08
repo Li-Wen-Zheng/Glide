@@ -1,0 +1,1851 @@
+/* ==========================================================================
+   阅读器
+   - 书页本身由 foliate 的 iframe 渲染，配色在 core/epub/style.ts；
+     这里的变量只负责“书页之外”的界面，两者必须保持同一套纸色。
+   ========================================================================== */
+.reader {
+  --reader-bg: #fbf7ef;
+  --reader-ink: #262a33;
+  --reader-line: #e8dcc8;
+  --reader-soft: #756c5f;
+  --reader-panel-bg: #fffdf8;
+  --reader-panel-ink: #262a33;
+  --reader-panel-hover: #f4ecdd;
+  --reader-accent-soft: #f8e7da;
+  --reader-accent: #a94f2b;
+  --reader-gold: #b9822b;
+  --reader-glass: rgba(251, 247, 239, 0.86);
+  --reader-slider-thumb: #fffdf8;
+  --reader-scroll-thumb: rgba(138, 120, 96, 0.34);
+  --reader-scroll-thumb-hover: rgba(145, 108, 52, 0.58);
+  --reader-scroll-thumb-active: rgba(169, 79, 43, 0.76);
+  --reader-turn-edge: rgba(255, 255, 255, 0.94);
+  --reader-turn-body: rgba(255, 252, 245, 0.58);
+  --reader-turn-soft: rgba(255, 252, 245, 0.2);
+  --reader-turn-tail: rgba(71, 51, 28, 0.05);
+  --reader-turn-shadow: rgba(71, 51, 28, 0.16);
+
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  /* 顶部让开原生窗口按钮：.reader 自己的纸色铺满这一条，窗口按钮就落在读者的纸面上，
+     而不是压在顶栏的按钮上（浏览器 上 --titlebar-h 是 0，布局不变） */
+  padding-top: var(--titlebar-h);
+  background: var(--reader-bg);
+  color: var(--reader-ink);
+  transform-origin: center center;
+  transition:
+    background-color 320ms ease,
+    color 320ms ease,
+    transform 95ms cubic-bezier(0.32, 0, 0.67, 0),
+    opacity 85ms ease;
+}
+
+.reader--leaving {
+  transform: scale(0.95);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 开书过场揭幕：舞台与顶底栏轻弹落位，动画结束后不留 transform，避免影响 fixed 浮层 */
+.reader--entering .reader__stage {
+  animation: reader-stage-bounce 280ms cubic-bezier(0.22, 1.28, 0.36, 1) both;
+  will-change: transform;
+}
+
+.reader--entering .reader__bar {
+  animation: reader-bar-bounce 260ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.reader--entering .reader__foot {
+  animation: reader-foot-bounce 260ms cubic-bezier(0.22, 1.32, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes reader-stage-bounce {
+  0% {
+    transform: scale(0.968);
+  }
+  58% {
+    transform: scale(1.008);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes reader-bar-bounce {
+  0% {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes reader-foot-bounce {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.reader[data-theme='sepia'] {
+  --reader-bg: #f3e7d1;
+  --reader-ink: #453628;
+  --reader-line: #e0cfb2;
+  --reader-soft: #8b775c;
+  --reader-panel-bg: #fbf2e1;
+  --reader-panel-ink: #453628;
+  --reader-panel-hover: #f1e2ca;
+  --reader-accent-soft: #f5dfca;
+  --reader-accent: #9a4f26;
+  --reader-gold: #a9761f;
+  --reader-glass: rgba(243, 231, 209, 0.86);
+  --reader-slider-thumb: #fbf2e1;
+  --reader-scroll-thumb: rgba(128, 98, 58, 0.36);
+  --reader-scroll-thumb-hover: rgba(138, 94, 36, 0.6);
+  --reader-scroll-thumb-active: rgba(154, 79, 38, 0.78);
+  --reader-turn-edge: rgba(255, 248, 232, 0.86);
+  --reader-turn-body: rgba(255, 246, 226, 0.5);
+  --reader-turn-soft: rgba(255, 246, 226, 0.16);
+  --reader-turn-tail: rgba(87, 60, 32, 0.07);
+  --reader-turn-shadow: rgba(87, 60, 32, 0.2);
+}
+
+.reader[data-theme='dark'] {
+  --reader-bg: #14161b;
+  --reader-ink: #d9d2c4;
+  --reader-line: #2b2f37;
+  --reader-soft: #928c80;
+  --reader-panel-bg: #1b1e24;
+  --reader-panel-ink: #d9d2c4;
+  --reader-panel-hover: #242830;
+  --reader-accent-soft: #3a2a22;
+  --reader-accent: #e0a06f;
+  --reader-gold: #d9a441;
+  --reader-glass: rgba(20, 22, 27, 0.84);
+  --reader-slider-thumb: #1b1e24;
+  --reader-scroll-thumb: rgba(176, 166, 148, 0.24);
+  --reader-scroll-thumb-hover: rgba(217, 164, 65, 0.48);
+  --reader-scroll-thumb-active: rgba(224, 160, 111, 0.7);
+  --reader-turn-edge: rgba(224, 206, 178, 0.2);
+  --reader-turn-body: rgba(200, 185, 160, 0.075);
+  --reader-turn-soft: rgba(200, 185, 160, 0.02);
+  --reader-turn-tail: rgba(0, 0, 0, 0.22);
+  --reader-turn-shadow: rgba(0, 0, 0, 0.5);
+}
+
+/* ---------------- 顶栏 ---------------- */
+.reader__bar {
+  position: relative;
+  z-index: 7;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 13px;
+  border-bottom: 1px solid var(--reader-line);
+  background: var(--reader-bg);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.28);
+  transition: background-color 320ms ease, border-color 320ms ease;
+}
+
+.reader__back {
+  flex: 0 0 auto;
+  gap: 5px;
+  padding-inline: 8px;
+}
+
+.reader__heading {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.reader__title {
+  min-width: 0;
+  font-family: var(--font-serif);
+  font-size: 13.5px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  color: var(--reader-ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reader__chapter {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--reader-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-left: 9px;
+  position: relative;
+}
+
+.reader__chapter::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 50%;
+  background: var(--reader-gold);
+  opacity: 0.7;
+}
+
+.reader__hint {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--reader-soft);
+  opacity: 0.85;
+  white-space: nowrap;
+}
+
+.reader__hint kbd {
+  height: 16px;
+  min-width: 16px;
+  padding-inline: 4px;
+  font-size: 9.5px;
+  color: var(--reader-soft);
+  background: var(--reader-panel-bg);
+  border-color: var(--reader-line);
+}
+
+.reader__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.reader__actions .btn {
+  gap: 5px;
+  padding-inline: 8px;
+}
+
+/* 顶栏「笔记」按钮上条数角标 */
+.reader__badge {
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  font-size: 9.5px;
+  line-height: 15px;
+  text-align: center;
+}
+
+.reader__bar .btn,
+.reader__foot .btn {
+  color: var(--reader-ink);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.reader__bar .btn:hover:not(:disabled),
+.reader__foot .btn:hover:not(:disabled) {
+  color: var(--reader-ink);
+  background: rgba(32, 36, 46, 0.06);
+  border-color: transparent;
+  box-shadow: none;
+  transform: translateY(-1px);
+}
+
+.reader__bar .btn:active:not(:disabled),
+.reader__foot .btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.reader__bar .btn.is-active {
+  color: var(--reader-accent);
+  background: var(--reader-accent-soft);
+  border-color: transparent;
+}
+
+.reader[data-theme='dark'] .reader__bar .btn:hover:not(:disabled),
+.reader[data-theme='dark'] .reader__foot .btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.reader .btn--small {
+  font-size: 11.5px;
+}
+
+/* ---------------- 阅读舞台 ----------------
+   双页摊开：一屏两页，像摊开的纸书；窄窗口退回单页（见 lib/page-spread.ts）。
+   中缝和左右页码是覆盖层，只画在书页之上，不参与书页排版。 */
+.reader__stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  /* 正文页区域的右边界：停靠分栏打开时等于侧栏宽度，其余时候是 0。
+     书页 / 中缝 / 页码 / 翻页覆盖层都靠它收窄，截图与卷曲画布自然只覆盖正文页。 */
+  --page-right: 0px;
+  /* 右侧固定分栏的宽度：宽屏自适应，卡片不会窄到读不了，也不抢正文 */
+  --dock-w: clamp(340px, 26vw, 420px);
+  background:
+    radial-gradient(120% 80% at 50% -10%, rgba(217, 164, 65, 0.05), transparent 56%),
+    var(--reader-bg);
+  /* 不加 perspective：翻页是正交投影，套一层 3D 上下文只会让 iframe 反复重新光栅化 */
+}
+
+.reader--docked .reader__stage {
+  --page-right: var(--dock-w);
+}
+
+@media (max-width: 920px) {
+  .reader__stage {
+    --dock-w: clamp(270px, 38vw, 340px);
+  }
+}
+
+.reader__host {
+  position: absolute;
+  inset: 0 var(--page-right) 0 0;
+  contain: layout paint style;
+}
+
+/* ---- 右侧固定分栏（item 8）----
+
+   宽屏时把查词 / AI / 笔记停靠到这里。分栏在翻页层之外：
+   .reader__host / .reader__spread / .reader__turn-layer 的右边都让出 --page-right，
+   所以 capturePage 截到的、卷曲画布铺的、中缝与页码量到的都只是正文页区域。 */
+.reader__dock {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  width: var(--dock-w);
+  display: flex;
+  flex-direction: column;
+  padding: 10px;
+  background:
+    linear-gradient(90deg, rgba(71, 51, 28, 0.045), rgba(71, 51, 28, 0) 18px),
+    var(--reader-bg);
+  border-left: 1px solid var(--reader-line);
+  overflow: hidden;
+  animation: reader-dock-in 180ms var(--ease-out) both;
+}
+
+.reader[data-theme='dark'] .reader__dock {
+  background:
+    linear-gradient(90deg, rgba(0, 0, 0, 0.28), rgba(0, 0, 0, 0) 18px),
+    var(--reader-bg);
+}
+
+/* 停靠的卡片撑满整栏；滚动交给卡片自己，别让分栏再滚一层 */
+.reader__dock > * {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+}
+
+/* 右侧固定分栏左缘调宽手柄：拉动即可自由调节分栏宽度，双击复位 */
+.reader__dock > .reader__dock-resizer {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  bottom: 0;
+  width: 10px;
+  flex: 0 0 auto;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.reader__dock-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 4px;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--reader-line);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.reader__dock-resizer:hover::after,
+.reader__dock-resizer.is-dragging::after {
+  opacity: 1;
+  background: var(--accent);
+}
+
+.reader--dock-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+/* 拖分栏宽度或拖/缩放浮窗时禁止书页 iframe 吃掉鼠标事件与光标 */
+.reader--dock-resizing .reader__host,
+.reader:has(.dict-panel-scene.is-interacting, .ai-panel-scene.is-interacting) .reader__host {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader__dock-resizer::after {
+    transition: none;
+  }
+}
+
+@keyframes reader-dock-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 停靠时别的右侧浮层让出分栏，别叠在卡片上 */
+.reader--docked .reader__stage > .panel.panel--right:not(.panel--pinned) {
+  right: calc(var(--dock-w) + 14px);
+}
+
+/* 只在翻页动画那一小段时间挂上，别让整块 iframe 长期占着一张合成层 */
+.reader__host--turning {
+  will-change: transform, opacity;
+}
+
+.reader__host--dragging,
+.reader__host--dragging * {
+  user-select: none;
+  cursor: grabbing !important;
+}
+
+.reader__host--dragging foliate-view {
+  pointer-events: none;
+}
+
+/* foliate-js 的视图组件要显式撑满，否则它按 0 高度排版 */
+.reader__host foliate-view {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* ---- 书：中缝 + 左右页码 ---- */
+.reader__spread {
+  position: absolute;
+  /* 只覆盖正文页区域：停靠分栏打开时中缝/页码/书签丝带跟着收窄 */
+  inset: 0 var(--page-right) 0 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease;
+}
+
+.reader__spread.is-ready {
+  opacity: 1;
+}
+
+/* 中缝：一条极淡的折痕，两端渐隐，不要画成一条阴影带 */
+.reader__spread-gutter {
+  position: absolute;
+  top: var(--spread-top, 0px);
+  left: 50%;
+  width: clamp(24px, 3.2%, 64px);
+  height: var(--spread-h, 0px);
+  transform: translateX(-50%);
+  background: linear-gradient(
+    90deg,
+    rgba(71, 51, 28, 0) 0%,
+    rgba(71, 51, 28, 0.045) 32%,
+    rgba(71, 51, 28, 0.075) 50%,
+    rgba(71, 51, 28, 0.045) 68%,
+    rgba(71, 51, 28, 0) 100%
+  );
+  mask-image: linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+}
+
+/* 两侧纸边再压一点点，摊开的两页才有"纸"的厚度 */
+.reader__spread-edge {
+  position: absolute;
+  top: var(--spread-top, 0px);
+  width: 22px;
+  height: var(--spread-h, 0px);
+  opacity: 0.5;
+  mask-image: linear-gradient(180deg, transparent, #000 12%, #000 88%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+.reader__spread-edge--left {
+  left: calc(50% - var(--spread-w, 0px) / 2);
+  background: linear-gradient(90deg, rgba(71, 51, 28, 0.07), rgba(71, 51, 28, 0));
+}
+
+.reader__spread-edge--right {
+  left: calc(50% + var(--spread-w, 0px) / 2 - 22px);
+  background: linear-gradient(270deg, rgba(71, 51, 28, 0.07), rgba(71, 51, 28, 0));
+}
+
+.reader[data-theme='dark'] .reader__spread-gutter {
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0) 0%,
+    rgba(0, 0, 0, 0.2) 32%,
+    rgba(0, 0, 0, 0.34) 50%,
+    rgba(0, 0, 0, 0.2) 68%,
+    rgba(0, 0, 0, 0) 100%
+  );
+}
+
+.reader[data-theme='dark'] .reader__spread-edge--left {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0));
+}
+
+.reader[data-theme='dark'] .reader__spread-edge--right {
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0));
+}
+
+/* 左右页码：真书的页码在每页底角，不在底栏里 */
+.reader__folio {
+  position: absolute;
+  top: calc(var(--spread-top, 0px) + var(--spread-h, 0px) + 8px);
+  transform: translateX(-50%);
+  font-family: var(--font-serif);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: var(--reader-soft);
+  opacity: 0.6;
+  white-space: nowrap;
+  transition: color 320ms ease;
+}
+
+.reader__folio--left {
+  left: calc(50% - var(--page-w, 0px) / 2);
+}
+
+.reader__folio--right {
+  left: calc(50% + var(--page-w, 0px) / 2);
+}
+
+/* 单页模式只有一页：页码居中放在页脚位置，不要偏到一边 */
+.reader__folio--single {
+  left: 50%;
+}
+
+.reader__folio b {
+  display: inline-block;
+  font-weight: 600;
+  animation: page-num-in 320ms var(--ease-spring);
+}
+
+/* ---- 翻页覆盖层：直接（无层）/ 平滑 / 跨章纸幕 ---- */
+.reader__turn-layer {
+  position: absolute;
+  /* 翻页覆盖层同样只铺正文页：分栏在动画区域之外，不会被纸页扫过 */
+  inset: 0 var(--page-right) 0 0;
+  z-index: 3;
+  overflow: hidden;
+  pointer-events: none;
+  /* 不加 perspective：翻页全是 2D 平移，套 3D 上下文只会让 iframe 反复重新光栅化 */
+  perspective: none;
+  background: transparent;
+}
+
+.turn {
+  position: absolute;
+  inset: 0;
+}
+
+.turn__curl-backing {
+  position: absolute;
+  inset: 0;
+  background: var(--reader-bg);
+  pointer-events: none;
+  transition: opacity 140ms ease;
+}
+
+.turn__curl-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.turn__underlay {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, rgba(28, 22, 14, 0.24), rgba(28, 22, 14, 0.06));
+  pointer-events: none;
+  will-change: opacity;
+}
+
+.turn--prev .turn__underlay {
+  background: linear-gradient(270deg, rgba(28, 22, 14, 0.24), rgba(28, 22, 14, 0.06));
+}
+
+.reader[data-theme='dark'] .turn__underlay {
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14));
+}
+
+.reader[data-theme='dark'] .turn--prev .turn__underlay {
+  background: linear-gradient(270deg, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0.14));
+}
+
+/* 纸页截图：平滑推走、跨章纸幕共用 */
+.turn__sheet canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 平滑：整屏纸页被推走 */
+.turn__sheet {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  background: var(--reader-bg);
+  box-shadow: 20px 0 46px rgba(71, 51, 28, 0.16);
+  will-change: transform, opacity;
+}
+
+.turn--prev .turn__sheet {
+  box-shadow: -20px 0 46px rgba(71, 51, 28, 0.16);
+}
+
+.turn__edge {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: 34px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.09) 62%,
+    rgba(45, 32, 16, 0.14) 94%,
+    rgba(45, 32, 16, 0.22) 100%
+  );
+}
+
+.turn--prev .turn__edge {
+  right: auto;
+  left: 0;
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.09) 62%,
+    rgba(45, 32, 16, 0.14) 94%,
+    rgba(45, 32, 16, 0.22) 100%
+  );
+}
+
+.reader[data-theme='dark'] .turn__edge {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.04) 62%,
+    rgba(0, 0, 0, 0.34) 100%
+  );
+}
+
+.reader[data-theme='dark'] .turn--prev .turn__edge {
+  background: linear-gradient(
+    270deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.04) 62%,
+    rgba(0, 0, 0, 0.34) 100%
+  );
+}
+
+/* 跨章：纸幕盖住旧页，等新章节排好再揭开 */
+.turn__veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background: var(--reader-bg);
+}
+
+/* 悬停取词：书页里的覆盖层由 lib/selection.ts 插入 iframe，样式跟着书页 CSS 走 */
+/* ---------------- 加载 / 错误 ---------------- */
+.reader__overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background:
+    radial-gradient(46% 46% at 50% 44%, rgba(217, 164, 65, 0.1), transparent 70%),
+    var(--reader-bg);
+  color: var(--reader-soft);
+  animation: fade-in 320ms ease both;
+}
+
+.reader__overlay .brand-mark {
+  --mark-size: 58px;
+  margin-bottom: 2px;
+  animation: float-soft 4s ease-in-out infinite;
+}
+
+.reader__overlay-title {
+  font-family: var(--font-serif);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  color: var(--reader-ink);
+}
+
+.reader__loader {
+  position: relative;
+  width: 132px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: var(--reader-line);
+}
+
+.reader__loader i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 44%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, transparent, var(--reader-gold), var(--reader-accent), transparent);
+  animation: reader-loader 1.35s var(--ease-in-out) infinite;
+}
+
+@keyframes reader-loader {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+.reader__overlay--error {
+  gap: 10px;
+}
+
+.reader__overlay-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  color: #b0402f;
+  background: rgba(176, 64, 47, 0.1);
+  border: 1px solid rgba(176, 64, 47, 0.18);
+}
+
+.reader__overlay--error .reader__overlay-title {
+  color: #b0402f;
+}
+
+.reader__error-detail {
+  max-width: 540px;
+  max-height: 120px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--reader-soft);
+  text-align: center;
+  word-break: break-all;
+  user-select: text;
+}
+
+/* ---------------- 底栏 ---------------- */
+.reader__foot {
+  position: relative;
+  z-index: 7;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  height: 48px;
+  padding: 0 18px;
+  border-top: 1px solid var(--reader-line);
+  background: var(--reader-bg);
+  transition: background-color 320ms ease, border-color 320ms ease;
+}
+
+.reader__foot-inner {
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.reader__foot-chapter {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 190px;
+  height: 28px;
+  padding: 0 10px !important;
+  gap: 5px;
+  border-radius: 999px !important;
+  color: var(--reader-soft) !important;
+  font-size: 11px !important;
+}
+
+.reader__foot-chapter:hover:not(:disabled) {
+  color: var(--reader-ink) !important;
+  background: var(--reader-panel-hover) !important;
+}
+
+.reader__foot-chapter.is-active {
+  color: var(--reader-accent) !important;
+  background: var(--reader-accent-soft) !important;
+}
+
+.reader__foot-chapter-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader__foot-scrubber {
+  flex: 1 1 auto;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reader__nav {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--reader-soft) !important;
+  flex: 0 0 auto;
+}
+
+.reader__nav:hover {
+  color: var(--reader-ink) !important;
+  background: rgba(32, 36, 46, 0.06);
+}
+
+.reader__progress {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  display: flex;
+  align-items: center;
+}
+
+.reader__slider-ticks {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 7px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.reader__slider-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1.5px;
+  margin-left: -0.75px;
+  border-radius: 1px;
+  background: var(--reader-soft);
+  opacity: 0.24;
+  transition: opacity 160ms ease;
+}
+
+.reader__progress:hover .reader__slider-tick {
+  opacity: 0.42;
+}
+
+.reader__slider-tip {
+  position: absolute;
+  bottom: calc(100% + 5px);
+  transform: translateX(-50%);
+  max-width: 240px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--reader-line);
+  background: var(--reader-panel-bg);
+  color: var(--reader-panel-ink);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: var(--shadow-xs);
+  /* 常驻挂载、由 ref 直写内容：显隐走 opacity，避免每帧 setState 重渲染整棵树 */
+  opacity: 0;
+  transition: opacity 120ms ease;
+  z-index: 3;
+}
+
+.reader__slider-tip.is-visible {
+  opacity: 1;
+}
+
+/* 自定义滑杆：轨道左半段填充，拇指像一枚纸签 */
+.reader__slider {
+  position: relative;
+  z-index: 2;
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.reader__slider::-webkit-slider-runnable-track {
+  height: 4.5px;
+  border-radius: 99px;
+  background-image:
+    linear-gradient(90deg, var(--reader-gold), var(--reader-accent)),
+    linear-gradient(90deg, var(--reader-line), var(--reader-line));
+  background-size: var(--fill, 0%) 100%, 100% 100%;
+  background-repeat: no-repeat;
+  transition: background-size 120ms linear;
+}
+
+.reader__slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  margin-top: -4.25px;
+  border-radius: 50%;
+  background: var(--reader-slider-thumb);
+  border: 2px solid var(--reader-accent);
+  box-shadow:
+    0 0 0 3px rgba(169, 79, 43, 0.08),
+    0 2px 6px rgba(71, 51, 28, 0.22);
+  transition: transform 160ms var(--ease-spring), box-shadow 160ms ease;
+}
+
+.reader__slider:hover::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow:
+    0 0 0 4px rgba(169, 79, 43, 0.14),
+    0 2px 8px rgba(71, 51, 28, 0.26);
+}
+
+.reader__slider::-moz-range-track {
+  height: 4.5px;
+  border-radius: 99px;
+  background: var(--reader-line);
+}
+
+.reader__slider::-moz-range-progress {
+  height: 4.5px;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--reader-gold), var(--reader-accent));
+}
+
+.reader__slider::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--reader-slider-thumb);
+  border: 2px solid var(--reader-accent);
+}
+
+.reader__foot-meta {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.reader__pages {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  background: var(--reader-panel-bg);
+  font-size: 10.5px;
+  color: var(--reader-soft);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.reader__page-num {
+  display: inline-block;
+  min-width: 1.1em;
+  text-align: center;
+  font-weight: 650;
+  color: var(--reader-ink);
+  animation: page-num-in 340ms var(--ease-spring);
+}
+
+@keyframes page-num-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.reader__pages-tip {
+  font-style: normal;
+  font-size: 9.5px;
+  margin-left: 2px;
+  color: var(--reader-gold);
+  opacity: 0.9;
+  animation: fade-in 400ms ease both;
+  white-space: nowrap;
+}
+
+.reader__percent {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  min-width: 44px;
+  padding: 3px 8px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  background: var(--reader-panel-bg);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--reader-ink);
+  font-variant-numeric: tabular-nums;
+  flex: 0 0 auto;
+}
+
+.reader__percent em {
+  font-style: normal;
+  font-size: 9px;
+  color: var(--reader-soft);
+  margin-left: 1px;
+}
+
+.reader__bookmark-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--reader-soft) !important;
+  flex: 0 0 auto;
+}
+
+.reader__bookmark-btn:hover:not(:disabled) {
+  color: var(--reader-ink) !important;
+}
+
+.reader__bookmark-btn.is-active {
+  color: var(--reader-accent) !important;
+  background: var(--reader-accent-soft) !important;
+}
+
+.reader__bookmark-btn.is-active svg {
+  fill: currentColor;
+}
+
+/* ---------------- 浮动面板（目录 / 排版） ---------------- */
+.panel {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  z-index: 6;
+  width: 312px;
+  display: flex;
+  flex-direction: column;
+  background: var(--reader-panel-bg);
+  color: var(--reader-panel-ink);
+  border: 1px solid var(--reader-line);
+  border-radius: var(--radius);
+  box-shadow:
+    0 30px 70px -30px rgba(33, 24, 14, 0.5),
+    0 2px 8px rgba(33, 24, 14, 0.1);
+  overflow: hidden;
+  animation: panel-in 440ms var(--ease-out) both;
+}
+
+.panel--left {
+  left: 14px;
+  transform-origin: left center;
+  animation-name: panel-left-in;
+}
+
+.panel--right {
+  right: 14px;
+  transform-origin: right center;
+  animation-name: panel-right-in;
+}
+
+@keyframes panel-left-in {
+  from {
+    opacity: 0;
+    transform: translateX(-18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes panel-right-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 13px;
+  font-size: 13px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--reader-line);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32), rgba(255, 255, 255, 0)),
+    var(--reader-panel-bg);
+}
+
+.panel__heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-serif);
+  font-size: 14px;
+  letter-spacing: 0.04em;
+  color: var(--reader-panel-ink);
+}
+
+.panel__heading svg {
+  color: var(--reader-gold);
+}
+
+.panel__body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 9px 11px 14px;
+}
+
+.panel__empty {
+  font-size: 12px;
+  color: var(--reader-soft);
+  padding: 14px 4px;
+}
+
+/* 面板里的按钮跟随阅读主题，否则夜间模式下是一块刺眼的白 */
+.panel .btn {
+  background: transparent;
+  color: var(--reader-panel-ink);
+  border-color: var(--reader-line);
+  box-shadow: none;
+}
+
+.panel .btn:hover:not(:disabled) {
+  background: var(--reader-panel-hover);
+  border-color: var(--reader-line);
+  box-shadow: none;
+}
+
+.panel .btn.is-active {
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  border-color: transparent;
+}
+
+.panel__header .btn {
+  border-color: transparent;
+  color: var(--reader-soft);
+}
+
+/* ---- 目录 ---- */
+.toc__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.toc__list li {
+  animation: toc-item-in 420ms var(--ease-out) both;
+}
+
+.toc__list li:nth-child(2) {
+  animation-delay: 30ms;
+}
+
+.toc__list li:nth-child(3) {
+  animation-delay: 60ms;
+}
+
+.toc__list li:nth-child(4) {
+  animation-delay: 90ms;
+}
+
+.toc__list li:nth-child(5) {
+  animation-delay: 120ms;
+}
+
+.toc__list li:nth-child(6) {
+  animation-delay: 150ms;
+}
+
+.toc__list li:nth-child(n + 7) {
+  animation-delay: 170ms;
+}
+
+@keyframes toc-item-in {
+  from {
+    opacity: 0;
+    transform: translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.toc__item {
+  all: unset;
+  position: relative;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 9px 8px 13px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  cursor: pointer;
+  color: var(--reader-panel-ink);
+  white-space: normal;
+  word-break: break-word;
+  transition: background 160ms ease, color 160ms ease, transform 160ms ease;
+}
+
+.toc__item::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
+  height: 12px;
+  margin-top: -6px;
+  border-radius: 2px;
+  background: var(--reader-gold);
+  opacity: 0;
+  transform: scaleY(0.4);
+  transition: opacity 160ms ease, transform 200ms var(--ease-spring);
+}
+
+.toc__item:hover {
+  background: var(--reader-panel-hover);
+  transform: translateX(2px);
+}
+
+.toc__item:hover::before {
+  opacity: 0.8;
+  transform: scaleY(1);
+}
+
+.toc__item--static {
+  color: var(--reader-soft);
+  font-weight: 600;
+  cursor: default;
+}
+
+.toc__item--static:hover {
+  background: none;
+  transform: none;
+}
+
+.toc__item--static::before {
+  display: none;
+}
+
+.toc__item.is-current {
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  font-weight: 600;
+}
+
+.toc__item.is-current::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+/* ---- 排版设置项 ---- */
+.setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--reader-line);
+  animation: rise-in 440ms var(--ease-out) both;
+}
+
+.setting:nth-child(2) {
+  animation-delay: 25ms;
+}
+
+.setting:nth-child(3) {
+  animation-delay: 50ms;
+}
+
+.setting:nth-child(4) {
+  animation-delay: 75ms;
+}
+
+.setting:nth-child(5) {
+  animation-delay: 100ms;
+}
+
+.setting:nth-child(6) {
+  animation-delay: 125ms;
+}
+
+.setting:nth-child(7) {
+  animation-delay: 150ms;
+}
+
+/*
+ * 排版面板一共 11 行，延迟必须一直写到第 11 行。
+ * 旧规则只写到 nth-child(7)，于是「双页显示 / 翻页动画 / 左右翻页键 / 两端对齐」
+ * 这四行没有延迟——它们和面板容器同帧开始，看起来像"这几行没有打开动画"
+ * （用户圈出来的正是这四行）。新增设置行时记得继续往下补。
+ */
+.setting:nth-child(8) {
+  animation-delay: 175ms;
+}
+
+.setting:nth-child(9) {
+  animation-delay: 200ms;
+}
+
+.setting:nth-child(10) {
+  animation-delay: 225ms;
+}
+
+.setting:nth-child(11) {
+  animation-delay: 250ms;
+}
+
+.setting:last-child {
+  border-bottom: 0;
+}
+
+.setting__label {
+  font-size: 12px;
+  color: var(--reader-panel-ink);
+  white-space: nowrap;
+}
+
+.setting__control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.setting__control--wrap {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 232px;
+}
+
+.setting__value {
+  font-size: 11px;
+  color: var(--reader-soft);
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel .setting__control .btn {
+  padding: 5px 7px;
+  border-color: transparent;
+  color: var(--reader-soft);
+}
+
+.panel .setting__control .btn:hover:not(:disabled) {
+  color: var(--reader-panel-ink);
+  background: var(--reader-panel-hover);
+}
+
+.panel .setting__control .btn.is-active {
+  color: var(--reader-accent);
+  background: var(--reader-accent-soft);
+}
+
+.panel .settings-modifiers .btn {
+  border-color: var(--reader-line);
+}
+
+/* 字体预览：按钮本身就用那个字体显示，比读名字直观 */
+.font-option--serif {
+  font-family: var(--font-serif) !important;
+}
+
+.font-option--sans {
+  font-family: 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif !important;
+}
+
+.font-option--kai {
+  font-family: KaiTi, 'Kaiti SC', STKaiti, serif !important;
+}
+
+.font-option--fangsong {
+  font-family: FangSong, 'FangSong_GB2312', STFangsong, serif !important;
+}
+
+.font-option--system {
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif !important;
+}
+
+/* 英文字体预览 */
+.font-option--latin-literata {
+  font-family: 'Literata', Georgia, 'Times New Roman', serif !important;
+}
+
+.font-option--latin-georgia {
+  font-family: Georgia, 'Times New Roman', serif !important;
+}
+
+.font-option--latin-palatino {
+  font-family: 'Palatino Linotype', 'Book Antiqua', Palatino, serif !important;
+}
+
+.font-option--latin-charter {
+  font-family: Charter, 'Bitstream Charter', 'Sitka Text', Cambria, serif !important;
+}
+
+.font-option--latin-system {
+  font-family: 'Iowan Old Style', 'Palatino Linotype', Georgia, serif !important;
+}
+
+.theme-option {
+  gap: 6px;
+}
+
+.theme-option__swatch {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1px solid rgba(32, 36, 46, 0.14);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.5);
+  flex: 0 0 auto;
+}
+
+.theme-option__swatch--light {
+  background: #fbf7ef;
+}
+
+.theme-option__swatch--sepia {
+  background: #f3e7d1;
+}
+
+.theme-option__swatch--dark {
+  background: #14161b;
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+/* ---- 左右翻页键 ----
+   贴在书页两侧的窄条：不抢正文，鼠标扫过书页时浮现，指上去才是"可按"的样子。
+   没有用 fixed：它属于舞台的一部分，面板（z-index 6）打开时要被盖住。 */
+.reader__page-btn {
+  position: absolute;
+  top: 50%;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 86px;
+  padding: 0;
+  color: var(--reader-soft);
+  background: var(--reader-glass);
+  backdrop-filter: blur(8px) saturate(1.02);
+  border: 1px solid var(--reader-line);
+  border-radius: 11px;
+  box-shadow: 0 2px 10px rgba(71, 51, 28, 0.07);
+  opacity: 0.5;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition:
+    opacity 180ms ease,
+    color 180ms ease,
+    background-color 180ms ease,
+    transform 200ms var(--ease-out);
+}
+
+.reader__page-btn--prev {
+  left: 9px;
+}
+
+.reader__page-btn--next {
+  /* 停在正文页的右缘：停靠分栏打开时跟着正文一起让位 */
+  right: calc(var(--page-right) + 9px);
+}
+
+/* 鼠标在书页上：按钮浮现一半；真正指到按钮上才完全亮起 */
+.reader__stage:hover .reader__page-btn {
+  opacity: 0.78;
+}
+
+.reader__page-btn:hover {
+  opacity: 1;
+  color: var(--reader-accent);
+  background: var(--reader-panel-bg);
+  transform: translateY(-50%) scale(1.03);
+}
+
+.reader__page-btn:active {
+  transform: translateY(-50%) scale(0.97);
+}
+
+.reader__page-btn:focus-visible {
+  opacity: 1;
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+/* 两侧翻页键永远保持稳态层级与显隐（z-index 5 位于翻页覆盖层 z-index 3 上方），
+   翻页与预取截图不再隐藏或淡出按钮，避免“翻一次闪一下 / 快速连点找不到键”。 */
+
+.reader[data-theme='dark'] .reader__page-btn {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32);
+}
+
+@media (hover: none) {
+  /* 触屏没有 hover 可依赖：默认就亮一点，手指也更好按 */
+  .reader__page-btn {
+    opacity: 0.7;
+    width: 38px;
+    height: 96px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader__page-btn,
+  .reader__page-btn:hover,
+  .reader__page-btn:active {
+    transition: none;
+    transform: translateY(-50%);
+  }
+
+  /* 停靠分栏只是布局切换：减少动态时直接出现，不做淡入 */
+  .reader__dock {
+    animation: none;
+  }
+
+  .reader__slider-tip,
+  .reader__slider-tick,
+  .reader__page-num {
+    animation: none;
+    transition: none;
+  }
+
+  .search__input,
+  .search__clear,
+  .search__hit {
+    transition: none;
+  }
+}
+
+/* ---------------- 窄窗口 ---------------- */
+@media (max-width: 1180px) {
+  .reader__hint {
+    display: none;
+  }
+}
+
+/* 停靠只属于宽屏（JS 在 < 1200px 会取消固定）。窗口恰好缩过阈值时先按原布局画，
+   不要留一条半宽的侧栏把正文挤变形 */
+@media (max-width: 1199px) {
+  .reader__dock {
+    display: none;
+  }
+
+  .reader--docked .reader__stage {
+    --page-right: 0px;
+  }
+
+  .reader--docked .reader__stage > .panel.panel--right:not(.panel--pinned) {
+    right: 14px;
+  }
+}
+
+@media (max-width: 980px) {
+  .reader__chapter {
+    display: none;
+  }
+
+  .reader__bar {
+    height: 48px;
+  }
+
+  .reader__foot {
+    height: 44px;
+    padding: 0 12px;
+  }
+
+  .reader__foot-chapter {
+    max-width: 136px;
+  }
+
+  .panel {
+    width: min(312px, 42vw);
+  }
+}
+
+@media (max-width: 720px) {
+  .reader__foot-chapter {
+    display: none;
+  }
+}
+
+/* ---- 书内全文搜索 ---- */
+
+.search {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.search__input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search__input {
+  width: 100%;
+  padding: 8px 30px 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--paper-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 160ms ease, box-shadow 180ms ease;
+}
+
+.search__input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+
+.search__clear {
+  position: absolute;
+  right: 7px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(32, 36, 46, 0.07);
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms var(--ease-out);
+}
+
+.search__clear:hover {
+  background: rgba(32, 36, 46, 0.14);
+  transform: scale(1.06);
+}
+
+.search__summary {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink-faint);
+}
+
+.search__status {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+
+.search__status--bad {
+  color: var(--danger);
+}
+
+.search__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.search__hit {
+  display: block;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.7;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, transform 140ms var(--ease-out);
+}
+
+.search__hit:hover,
+.search__hit.is-active {
+  background: var(--accent-wash);
+  border-color: rgba(169, 79, 43, 0.18);
+}
+
+.search__hit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.search__hit mark {
+  background: rgba(217, 164, 65, 0.32);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 1px;
+}
+
+.reader[data-theme='dark'] .search__input {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--ink-inverse);
+}
+
+.reader[data-theme='dark'] .search__clear {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--ink-soft);
+}
+
+.reader[data-theme='dark'] .search__clear:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.reader[data-theme='dark'] .search__hit:hover,
+.reader[data-theme='dark'] .search__hit.is-active {
+  background: rgba(217, 164, 65, 0.14);
+  border-color: rgba(217, 164, 65, 0.28);
+}
+
+/* ---------------- 静默收词的页脚计数角标（可优化项 2） ----------------
+ * 不改变底栏布局：绝对定位贴在页码区上方；1.2s 自己淡出。
+ * 文案只有「+1 / 已收过 / 未收上」三种，克制到不打断阅读。
+ */
+.reader__quickadd {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 7px);
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  background: var(--reader-panel-bg);
+  color: var(--reader-gold);
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-xs);
+  animation: quick-add-badge 1200ms var(--ease-out) both;
+}
+
+.reader__quickadd[data-quick-add='repeat'] {
+  color: var(--reader-soft);
+}
+
+.reader__quickadd[data-quick-add='fail'] {
+  color: var(--danger);
+}
+
+@keyframes quick-add-badge {
+  0% {
+    opacity: 0;
+    transform: translateY(3px) scale(0.94);
+  }
+  10% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  72% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+}
+
+/* 减少动效：不做淡入淡出，静态短显 1.2s 后由组件卸载 */
+@media (prefers-reduced-motion: reduce) {
+  .reader__quickadd {
+    animation: none;
+    opacity: 1;
+  }
+}

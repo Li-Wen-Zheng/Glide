@@ -1,0 +1,1222 @@
+/**
+ * 通用界面件：按钮、输入、弹窗、提示。
+ * 这些样式被书库 / 阅读器 / 设置弹窗共享，所以放在全局，
+ * 而不是跟着某一个页面或某一个面板的 CSS 走（设置弹窗曾经只加载了 ai.css，
+ * 从书库打开时是裸的——这次一并收上来）。
+ */
+
+/* ============ 按钮 ============ */
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink);
+  background: linear-gradient(180deg, #fffdf8 0%, #f9f3e7 100%);
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  padding: 8px 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  /**
+   * 裁掉溢出的装饰层（.btn--primary 的那道扫光）。
+   *
+   * 扫光是 `inset: 0` + `translateX(±130%)` 的绝对定位伪元素，悬停时才跑一次动画；
+   * 不裁的话它会横着冲出按钮一大截。按钮在 .modal__body 里，而 .modal__body 是
+   * `overflow-y: auto` 的滚动容器——按 CSS 规则另一轴会算成 auto，于是动画那 0.7 秒里
+   * 弹窗底部冒出一条 10px 高的横向滚动条，把可滚动区域挤矮，弹窗高度跟着跳一下，
+   * 动画结束又缩回去。裁在按钮上，既不影响自身的 box-shadow / 上浮位移，也一劳永逸。
+   */
+  overflow: hidden;
+  box-shadow: var(--shadow-inset), var(--shadow-xs);
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 200ms var(--ease-out),
+    border-color 160ms ease,
+    background 160ms ease,
+    color 160ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: #c8b394;
+  box-shadow:
+    var(--shadow-inset),
+    0 4px 12px -6px rgba(71, 51, 28, 0.32);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: default;
+  transform: none;
+}
+
+/* ---- 夜间基础色 ----
+   夜间补丁原先只挂在 .modal / .reader__overlay / .library__hero 等作用域下，裸 .btn
+   没人接：复习页的 GroupPractice、阅读器侧栏各面板里的按钮于是拿浅色渐变底配夜间
+   浅色字，浅底浅字几乎看不见。
+
+   用 :where() 把特异性压到和 .btn 一样：靠声明顺序赢过 .btn 基础，又输给后面所有
+   .btn--* 变体（primary / ghost / danger 各自的可读配色不被覆盖）；各处已有的作用域
+   补丁特异性更高，照旧生效。 */
+:where(:root[data-theme='dark'], .reader[data-theme='dark']) .btn {
+  color: #d9d2c4;
+  background: #242730;
+  border-color: #343945;
+  box-shadow: none;
+}
+
+:where(:root[data-theme='dark'], .reader[data-theme='dark']) .btn:hover:not(:disabled) {
+  background: #2b2f37;
+  border-color: #3b414e;
+}
+
+.btn svg {
+  flex: 0 0 auto;
+}
+
+.btn--primary {
+  color: #fff9ee;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0) 48%),
+    linear-gradient(135deg, #333b4c 0%, #202631 55%, #171c25 100%);
+  border-color: rgba(20, 24, 32, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 8px 18px -10px rgba(22, 27, 36, 0.75);
+}
+
+.btn--primary:hover:not(:disabled) {
+  border-color: #a9761f;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 0 0 1px rgba(217, 164, 65, 0.22),
+    0 12px 24px -12px rgba(22, 27, 36, 0.8);
+}
+
+/* 主按钮的微光扫过：只在悬停时跑一次，别一直闪 */
+.btn--primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    rgba(255, 236, 198, 0.28) 48%,
+    transparent 64%
+  );
+  transform: translateX(-130%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.btn--primary:hover:not(:disabled)::after {
+  animation: btn-sheen 700ms var(--ease-out);
+}
+
+@keyframes btn-sheen {
+  0% {
+    opacity: 0;
+    transform: translateX(-130%);
+  }
+  35% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(130%);
+  }
+}
+
+.btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  color: var(--ink-soft);
+}
+
+.btn--ghost:hover:not(:disabled) {
+  background: rgba(32, 36, 46, 0.055);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.btn--small {
+  font-size: 12px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  gap: 4px;
+}
+
+.btn--icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 9px;
+}
+
+.btn--icon.btn--small {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--ink-soft);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) ease,
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.icon-btn:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--paper-sunken);
+  border-color: var(--line);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.icon-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.icon-btn svg {
+  flex: 0 0 auto;
+}
+
+.btn.is-active {
+  background: var(--accent-soft);
+  border-color: rgba(169, 79, 43, 0.22);
+  color: var(--accent-deep);
+  box-shadow: inset 0 0 0 1px rgba(169, 79, 43, 0.06);
+}
+
+/* ============ 徽章 / 提示 / 键帽 ============ */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border: 1px solid rgba(169, 118, 31, 0.16);
+  border-radius: 999px;
+  padding: 3px 8px;
+}
+
+.notice {
+  font-size: 12px;
+  line-height: 1.55;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  user-select: text;
+  animation: rise-in 260ms var(--ease-out) both;
+}
+
+.notice--ok {
+  color: #2c6449;
+  background: var(--jade-soft);
+  border-color: rgba(63, 122, 95, 0.16);
+}
+
+.notice--bad {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: rgba(166, 60, 46, 0.14);
+}
+
+.notice--info {
+  color: var(--ink-soft);
+  background: var(--paper-sunken);
+  border-color: var(--line);
+}
+
+kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  background: var(--paper-raised);
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+
+/* ============ 输入 ============ */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.field--row {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  line-height: 1.55;
+  cursor: pointer;
+}
+
+.field--row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.field__label {
+  font-size: 12.5px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+}
+
+.field__input {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper-raised);
+  color: var(--ink);
+  outline: none;
+  user-select: text;
+  box-shadow: inset 0 1px 2px rgba(71, 51, 28, 0.04);
+  transition:
+    border-color 160ms ease,
+    box-shadow 200ms ease,
+    background 160ms ease;
+}
+
+.field__input:hover {
+  border-color: var(--line-strong);
+}
+
+.field__input:focus {
+  border-color: var(--gold-deep);
+  background: #fffefa;
+  box-shadow:
+    0 0 0 3px rgba(217, 164, 65, 0.18),
+    inset 0 1px 2px rgba(71, 51, 28, 0.03);
+}
+
+.field__hint {
+  font-size: 11.5px;
+  color: var(--ink-faint);
+  line-height: 1.55;
+}
+
+.field__hint--inline {
+  display: inline;
+}
+
+.field__hint code,
+.modal__footer-note code {
+  font-family: var(--font-mono);
+  background: var(--paper-sunken);
+  border-radius: 4px;
+  padding: 1px 5px;
+  user-select: text;
+}
+
+/* ============ 弹窗 ============ */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background:
+    radial-gradient(600px 400px at 50% 30%, rgba(32, 36, 46, 0.16), transparent 70%),
+    rgba(26, 22, 17, 0.42);
+  backdrop-filter: blur(7px) saturate(1.05);
+  animation: backdrop-in 220ms ease both;
+}
+
+.modal-backdrop.is-closing {
+  animation: backdrop-out 200ms ease both;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes backdrop-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.modal {
+  width: 580px;
+  max-width: calc(100vw - 48px);
+  max-height: calc(100vh - 56px);
+  display: flex;
+  flex-direction: column;
+  contain: layout style;
+  background: var(--paper);
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: var(--radius-lg);
+  box-shadow:
+    0 40px 90px -40px rgba(34, 24, 14, 0.65),
+    0 0 0 1px rgba(71, 51, 28, 0.05);
+  overflow: hidden;
+  animation: modal-in 340ms var(--ease-spring) both;
+}
+
+.modal-backdrop.is-closing .modal {
+  animation: modal-out 200ms var(--ease-in-out) both;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes modal-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+
+.modal.is-resizing {
+  will-change: height;
+}
+
+.modal__header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 17px;
+  border-bottom: 1px solid var(--line);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.65), rgba(255, 255, 255, 0)),
+    var(--paper);
+}
+
+.modal__header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.modal__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 17px 18px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.modal.is-resizing .modal__body {
+  overflow-y: hidden;
+}
+
+/* 弹窗内部随状态伸缩的内容舞台：动画期间吸收高度差并裁切，确保底部操作栏贴底随动 */
+.modal__stage {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+  flex: 0 0 auto;
+}
+
+.modal.is-resizing .modal__stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.modal__stage > * {
+  flex-shrink: 0;
+}
+
+.modal__panel-enter {
+  animation: modal-panel-in 220ms var(--ease-out) both;
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.modal__actions {
+  flex-shrink: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.modal__footer-note {
+  font-size: 11px;
+  color: var(--ink-faint);
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+  user-select: text;
+}
+
+/* ---- 设置里的分组 ---- */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 14px 14px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0)),
+    var(--paper-sunken);
+}
+
+.settings-section__title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+  letter-spacing: 0.02em;
+}
+
+.settings-section__title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, var(--gold), var(--accent));
+}
+
+.settings-modifiers {
+  display: flex;
+  gap: 6px;
+  /* 同一容器现在装三组控件（主题三档 / 划词开关 / 修饰键），窄窗口允许换行，
+     免得一组按钮把设置项挤出边界；各组之间没有选中态联动，谁也不串谁 */
+  flex-wrap: wrap;
+}
+
+/* 一行里的「主控件 + 小按钮」（音色下拉 + 试听），窄了自动换行 */
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.settings-row .field__input {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* 设置项里的「测试结果」一行：试听 / 测试发音这类一次性反馈 */
+.settings-test-result {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.settings-test-result.is-ok {
+  color: var(--jade);
+}
+
+.settings-test-result.is-bad {
+  color: var(--accent);
+}
+
+/* 设置项里的复选框：文字可点，跟输入框一套观感 */
+.settings-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.settings-check input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+select.field__input {
+  cursor: pointer;
+}
+
+.modal a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 诊断日志：等宽、可选中、最多占一小块高度，不把弹窗撑爆 */
+.settings-log {
+  list-style: none;
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 168px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--paper-sunken);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  user-select: text;
+}
+
+.settings-log__item {
+  display: flex;
+  gap: 7px;
+  padding: 3px 0;
+  border-bottom: 1px dashed rgba(32, 36, 46, 0.08);
+  word-break: break-word;
+}
+
+.settings-log__item:last-child {
+  border-bottom: 0;
+}
+
+.settings-log__time {
+  flex: 0 0 auto;
+  color: var(--ink-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-log__item--error {
+  color: var(--danger);
+}
+
+.settings-log__item--warn {
+  color: var(--gold-deep);
+}
+
+/* 载入转圈：给按钮和占位用 */
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(32, 36, 46, 0.16);
+  border-top-color: var(--accent);
+  animation: spin 700ms linear infinite;
+  flex: 0 0 auto;
+}
+
+.btn--primary .spinner {
+  border-color: rgba(255, 249, 238, 0.28);
+  border-top-color: #fff9ee;
+}
+
+/* ---------------- 夜间（根节点主题） ----------------
+   主题挂到 :root[data-theme='dark'] 之后，这套规则不再只管「阅读器里的设置」：
+   从书库打开设置、在书库里切到夜间，弹窗同样是深色，不会突然亮一块白纸。
+   规则内容保持原来的夜间值。 */
+:root[data-theme='dark'] .modal-backdrop {
+  background:
+    radial-gradient(600px 400px at 50% 30%, rgba(0, 0, 0, 0.24), transparent 70%),
+    rgba(6, 7, 9, 0.66);
+}
+
+:root[data-theme='dark'] .modal {
+  background: #1b1e24;
+  color: #e3dccf;
+  border-color: #2b2f37;
+  box-shadow:
+    0 40px 90px -38px rgba(0, 0, 0, 0.85),
+    0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+:root[data-theme='dark'] .modal__header {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0)),
+    #1b1e24;
+  border-color: #2b2f37;
+}
+
+:root[data-theme='dark'] .modal__header h2 {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .modal__header .btn {
+  color: #b0a99c;
+}
+
+:root[data-theme='dark'] .modal__header .btn:hover {
+  color: #e3dccf;
+  background: #242730;
+}
+
+:root[data-theme='dark'] .field__label {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .field--row {
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .field--row input[type='checkbox'] {
+  accent-color: var(--gold);
+}
+
+:root[data-theme='dark'] .field__input {
+  background: #242730;
+  border-color: #2b2f37;
+  color: #e3dccf;
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme='dark'] .field__input:focus {
+  border-color: var(--gold);
+  background: #262a33;
+  box-shadow: 0 0 0 3px rgba(217, 164, 65, 0.16);
+}
+
+:root[data-theme='dark'] .field__hint,
+:root[data-theme='dark'] .modal__footer-note {
+  color: #8c857a;
+}
+
+:root[data-theme='dark'] .field__hint code,
+:root[data-theme='dark'] .modal__footer-note code {
+  background: #242730;
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .settings-section {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0)),
+    #23262e;
+  border-color: #2b2f37;
+}
+
+:root[data-theme='dark'] .settings-section__title {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .settings-section__title::before {
+  background: linear-gradient(180deg, var(--gold), #c07a4c);
+}
+
+/* 深色下把测试结果/勾选框/链接提亮一档，保证在 #1b1e24 面板上还能看清 */
+:root[data-theme='dark'] .settings-test-result.is-ok {
+  color: #7fbf9c;
+}
+
+:root[data-theme='dark'] .settings-test-result.is-bad {
+  color: #e0a06f;
+}
+
+:root[data-theme='dark'] .settings-check {
+  color: #d9d2c4;
+}
+
+:root[data-theme='dark'] .modal a {
+  color: #e0a06f;
+}
+
+:root[data-theme='dark'] .modal .btn {
+  background: #242730;
+  border-color: #343945;
+  color: #d9d2c4;
+  box-shadow: none;
+}
+
+:root[data-theme='dark'] .modal .btn:hover:not(:disabled) {
+  background: #2b2f37;
+  border-color: #3b414e;
+}
+
+:root[data-theme='dark'] .modal .btn.is-active {
+  background: #3a2a22;
+  border-color: transparent;
+  color: #e0a06f;
+}
+
+:root[data-theme='dark'] .modal .btn--primary {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0)),
+    linear-gradient(135deg, #e0b56d, #bd8738);
+  border-color: #bd8738;
+  color: #241a0d;
+  box-shadow: 0 8px 18px -10px rgba(189, 135, 56, 0.7);
+}
+
+:root[data-theme='dark'] .modal .btn--primary:hover:not(:disabled) {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22), rgba(255, 255, 255, 0)),
+    linear-gradient(135deg, #e8c17f, #c89244);
+  border-color: #d9a441;
+}
+
+:root[data-theme='dark'] .modal .badge {
+  color: #e0a06f;
+  background: #3a2a22;
+  border-color: #4a3629;
+}
+
+:root[data-theme='dark'] .modal .notice--ok {
+  color: #9fceb6;
+  background: #1e2f26;
+  border-color: #2d4538;
+}
+
+:root[data-theme='dark'] .modal .notice--bad {
+  color: #ef9b87;
+  background: #3a2220;
+  border-color: #4d2d29;
+}
+
+:root[data-theme='dark'] .modal .notice--info {
+  color: #b0a99c;
+  background: #23262e;
+  border-color: #2b2f37;
+}
+
+:root[data-theme='dark'] .modal__body::-webkit-scrollbar-thumb {
+  background: #3b414e;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---- 夜间通用件补丁 ----
+   弹窗里的 .btn / .field__input / .badge / .notice 已经在上面按 .modal 补过。
+   这里补几个不受弹窗作用域保护的件：
+   - 阅读器错误覆盖层里的「返回书库」不在 .panel / 顶底栏内，reader.css 的按钮
+     规则接不到，普通 .btn 的浅色渐变 + 深色 token 文字在夜间会变成浅底浅字；
+   - 提示条 / 键帽 / 转圈在深色底上按同一套夜间色补一版。 */
+:root[data-theme='dark'] .reader__overlay .btn {
+  color: #d9d2c4;
+  background: linear-gradient(180deg, #262a33 0%, #20242c 100%);
+  border-color: #343945;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='dark'] .reader__overlay .btn:hover:not(:disabled) {
+  border-color: #454c5a;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 4px 12px -6px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='dark'] .notice--ok {
+  color: #9fceb6;
+  background: #1e2f26;
+  border-color: #2d4538;
+}
+
+:root[data-theme='dark'] .notice--bad {
+  color: #ef9b87;
+  background: #3a2220;
+  border-color: #4d2d29;
+}
+
+:root[data-theme='dark'] .notice--info {
+  color: #b0a99c;
+  background: #23262e;
+  border-color: #2b2f37;
+}
+
+/* 键帽只在设置弹窗里出现；阅读器顶栏的 kbd 由 reader.css 用书页纸色接管 */
+:root[data-theme='dark'] .modal kbd {
+  color: #b0a99c;
+  background: #242730;
+  border-color: #343945;
+}
+
+:root[data-theme='dark'] .spinner {
+  border-color: rgba(255, 255, 255, 0.16);
+  border-top-color: var(--accent);
+}
+
+/* 琥珀主按钮上不能用白圈：换成深墨描边 */
+:root[data-theme='dark'] .btn--primary .spinner {
+  border-color: rgba(36, 26, 13, 0.3);
+  border-top-color: #241a0d;
+}
+
+/* ============ 危险按钮 & 二次确认弹窗 ============ */
+.btn--danger {
+  color: #fffaf6;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 50%),
+    linear-gradient(135deg, #c25140 0%, #9b3527 100%);
+  border-color: #882b1f;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 8px 18px -10px rgba(155, 53, 39, 0.55);
+}
+
+.btn--danger:hover:not(:disabled) {
+  border-color: #702016;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 12px 24px -12px rgba(155, 53, 39, 0.68);
+}
+
+:root[data-theme='dark'] .modal .btn--danger {
+  color: #fff6f2;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0)),
+    linear-gradient(135deg, #c45646, #963326);
+  border-color: #a93f31;
+}
+
+.modal-backdrop--confirm {
+  z-index: 60;
+}
+
+.modal--confirm {
+  width: 420px;
+}
+
+.modal-confirm__body {
+  gap: 18px;
+}
+
+.modal-confirm__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+
+.modal-confirm__icon {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  border: 1px solid transparent;
+}
+
+.modal-confirm__icon--danger {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: rgba(166, 60, 46, 0.16);
+}
+
+.modal-confirm__icon--default {
+  color: var(--gold-deep);
+  background: var(--gold-soft);
+  border-color: rgba(169, 118, 31, 0.18);
+}
+
+:root[data-theme='dark'] .modal-confirm__icon--danger {
+  color: #ef9b87;
+  background: #3a2220;
+  border-color: #4d2d29;
+}
+
+:root[data-theme='dark'] .modal-confirm__icon--default {
+  color: var(--gold);
+  background: rgba(217, 164, 65, 0.14);
+  border-color: rgba(217, 164, 65, 0.24);
+}
+
+.modal-confirm__copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.modal-confirm__message {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.modal-confirm__detail {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-faint);
+  word-break: break-word;
+}
+
+:root[data-theme='dark'] .modal-confirm__message {
+  color: #e3dccf;
+}
+
+:root[data-theme='dark'] .modal-confirm__detail {
+  color: #8c857a;
+}
+
+/* ============ 分段滑块（共享底座） ============ */
+.sliding-thumb {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  border-radius: var(--thumb-radius, 7px);
+  will-change: transform, width;
+  transition: none;
+}
+
+.sliding-thumb[data-ready='true'] {
+  transition:
+    transform 360ms cubic-bezier(0.22, 1.15, 0.36, 1),
+    width 310ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    height 310ms cubic-bezier(0.22, 1.1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.sliding-thumb[data-ready='true'][data-scrubbing='true'] {
+  transition:
+    transform 55ms linear,
+    width 140ms var(--ease-out),
+    height 140ms var(--ease-out),
+    opacity 120ms ease;
+}
+
+.sliding-thumb__body {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  overflow: hidden;
+  background: var(--thumb-bg, var(--paper-raised));
+  border: 1px solid var(--thumb-border, var(--line));
+  box-shadow: var(
+    --thumb-shadow,
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 1px 3px rgba(71, 51, 28, 0.1),
+    0 4px 10px -4px rgba(71, 51, 28, 0.14)
+  );
+  transform-origin: center center;
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 180ms ease,
+    border-color 180ms ease;
+}
+
+.sliding-thumb[data-scrubbing='true'] .sliding-thumb__body {
+  transform: scale(0.96, 0.94);
+  border-color: var(--thumb-border-active, rgba(217, 164, 65, 0.42));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 0 0 2px var(--thumb-glow, rgba(217, 164, 65, 0.16)),
+    0 4px 12px -3px rgba(71, 51, 28, 0.18);
+}
+
+.sliding-thumb__sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: var(
+    --thumb-sheen,
+    linear-gradient(
+      112deg,
+      transparent 16%,
+      rgba(255, 250, 236, 0.78) 46%,
+      rgba(217, 164, 65, 0.22) 56%,
+      transparent 84%
+    )
+  );
+}
+
+.sliding-thumb__accent {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  margin-inline: auto;
+  width: 44%;
+  min-width: 14px;
+  max-width: 26px;
+  height: 2px;
+  border-radius: 999px;
+  pointer-events: none;
+  opacity: 0.85;
+  background: var(--thumb-accent, linear-gradient(90deg, var(--gold), var(--accent)));
+  box-shadow: 0 0 6px var(--thumb-accent-glow, rgba(217, 164, 65, 0.34));
+  transform-origin: center center;
+}
+
+.sliding-thumb[data-axis='y'] .sliding-thumb__sheen {
+  background: var(
+    --thumb-sheen-y,
+    linear-gradient(
+      195deg,
+      transparent 16%,
+      rgba(255, 250, 236, 0.72) 46%,
+      rgba(217, 164, 65, 0.2) 56%,
+      transparent 84%
+    )
+  );
+}
+
+.sliding-thumb[data-axis='y'] .sliding-thumb__accent {
+  left: 0;
+  right: auto;
+  top: 0;
+  bottom: 0;
+  margin-inline: 0;
+  margin-block: auto;
+  width: var(--thumb-accent-w, 3px);
+  min-width: 0;
+  max-width: none;
+  height: 54%;
+  min-height: 12px;
+  max-height: 26px;
+  border-radius: 0 3px 3px 0;
+  background: var(--thumb-accent-y, linear-gradient(180deg, var(--gold), var(--accent)));
+}
+
+.sliding-item__inner {
+  display: inline-flex;
+  align-items: center;
+  gap: inherit;
+  transform-origin: center center;
+}
+
+:root[data-theme='dark'] .sliding-thumb__body {
+  background: var(--thumb-bg, rgba(255, 255, 255, 0.12));
+  border-color: var(--thumb-border, rgba(255, 255, 255, 0.16));
+  box-shadow: var(
+    --thumb-shadow,
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 1px 4px rgba(0, 0, 0, 0.35),
+    0 4px 12px -4px rgba(0, 0, 0, 0.4)
+  );
+}
+
+:root[data-theme='dark'] .sliding-thumb__sheen {
+  background: var(
+    --thumb-sheen,
+    linear-gradient(
+      112deg,
+      transparent 16%,
+      rgba(255, 244, 214, 0.22) 46%,
+      rgba(217, 164, 65, 0.2) 56%,
+      transparent 84%
+    )
+  );
+}
+
+:root[data-theme='dark'] .sliding-thumb[data-axis='y'] .sliding-thumb__sheen {
+  background: var(
+    --thumb-sheen-y,
+    linear-gradient(
+      195deg,
+      transparent 16%,
+      rgba(255, 244, 214, 0.2) 46%,
+      rgba(217, 164, 65, 0.18) 56%,
+      transparent 84%
+    )
+  );
+}
+
+:root[data-theme='dark'] .sliding-thumb__accent {
+  background: var(--thumb-accent, linear-gradient(90deg, var(--gold), #e58f5e));
+  box-shadow: 0 0 8px var(--thumb-accent-glow, rgba(217, 164, 65, 0.42));
+}
+
+:root[data-theme='dark'] .sliding-thumb[data-axis='y'] .sliding-thumb__accent {
+  background: var(--thumb-accent-y, linear-gradient(180deg, var(--gold), #e58f5e));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal-backdrop,
+  .modal,
+  .modal__panel-enter,
+  .notice {
+    animation: none;
+  }
+
+  .btn,
+  .icon-btn,
+  .field__input,
+  .sliding-thumb,
+  .sliding-thumb[data-ready='true'],
+  .sliding-thumb[data-ready='true'][data-scrubbing='true'],
+  .sliding-thumb__body {
+    transition: none !important;
+  }
+}
+

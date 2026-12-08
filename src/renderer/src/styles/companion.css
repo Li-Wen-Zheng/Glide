@@ -1,0 +1,176 @@
+/* ---------------- 伴读独立窗口（查词 / AI 精读 / 普通机翻共用外窗） ---------------- */
+
+.companion-window {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--paper-raised);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-sizing: border-box;
+}
+
+.companion-window[data-theme='dark'] {
+  background: #1b1e24;
+  border-color: #2d323b;
+}
+
+.companion-window.is-interacting {
+  user-select: none;
+}
+
+/* 吸附到主窗口左/右边缘时，贴合那一侧的描边高亮一抹细金线以提示已吸附 */
+.companion-window--dock-right {
+  border-left-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.companion-window--dock-left {
+  border-right-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+
+.companion-window__content {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.companion-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+  margin-right: 2px;
+  border-right: 1px solid var(--line);
+}
+
+.companion-window[data-theme='dark'] .companion-controls {
+  border-right-color: #2b2f37;
+}
+
+.companion-window__empty {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+  color: var(--ink-soft);
+  font-size: 13px;
+  cursor: grab;
+}
+
+/* 拖入主窗口内部时的收回提示遮罩 */
+.companion-window__reattach-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--paper) 72%, transparent);
+  backdrop-filter: blur(3px);
+  pointer-events: none;
+}
+
+.companion-window[data-theme='dark'] .companion-window__reattach-mask {
+  background: rgba(23, 26, 32, 0.74);
+}
+
+.companion-window__reattach-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--paper-raised);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line));
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 12px 28px -12px rgba(33, 24, 14, 0.4);
+}
+
+.companion-window[data-theme='dark'] .companion-window__reattach-pill {
+  background: #232731;
+  color: #e0a06f;
+  border-color: rgba(224, 160, 111, 0.45);
+}
+
+/* 四边 + 四角缩放热区 */
+.companion-window__resize {
+  position: absolute;
+  z-index: 30;
+  touch-action: none;
+}
+
+.companion-window__resize--n,
+.companion-window__resize--s {
+  left: 10px;
+  right: 10px;
+  height: 6px;
+}
+
+.companion-window__resize--n {
+  top: 0;
+  cursor: ns-resize;
+}
+
+.companion-window__resize--s {
+  bottom: 0;
+  cursor: ns-resize;
+}
+
+.companion-window__resize--e,
+.companion-window__resize--w {
+  top: 10px;
+  bottom: 10px;
+  width: 6px;
+}
+
+.companion-window__resize--e {
+  right: 0;
+  cursor: ew-resize;
+}
+
+.companion-window__resize--w {
+  left: 0;
+  cursor: ew-resize;
+}
+
+.companion-window__resize--ne,
+.companion-window__resize--nw,
+.companion-window__resize--se,
+.companion-window__resize--sw {
+  width: 12px;
+  height: 12px;
+}
+
+.companion-window__resize--ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+.companion-window__resize--nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+.companion-window__resize--se {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+
+.companion-window__resize--sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}

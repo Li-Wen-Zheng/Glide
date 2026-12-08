@@ -1,0 +1,607 @@
+/**
+ * 设计令牌与全局基座。
+ *
+ * 配色取自应用图标：深墨（ink）/ 米白纸（paper）/ 琥珀（gold），
+ * 再用一点赭石（accent）做“旧书脊”的强调色。
+ * 所有页面只引用这里的变量，不写死色值，换主题才有据可依。
+ */
+:root {
+  color-scheme: light;
+
+  --font-ui: 'Segoe UI', 'Microsoft YaHei', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Source Han Serif SC', 'Noto Serif CJK SC', 'Songti SC', Georgia,
+    'Times New Roman', SimSun, serif;
+  --font-mono: 'Cascadia Code', Consolas, 'SFMono-Regular', monospace;
+
+  /* ---- 墨色 ---- */
+  --ink: #20242e;
+  --ink-soft: #6b655c;
+  --ink-faint: #9a9184;
+  --ink-inverse: #f7f1e4;
+
+  /* ---- 纸张 ---- */
+  --app-bg: #f7f1e6;
+  --paper: #fbf7ef;
+  --paper-raised: #fffdf8;
+  --paper-sunken: #f2eadb;
+  --paper-glass: rgba(255, 252, 245, 0.82);
+
+  /* ---- 线条 ---- */
+  --line: #e6dac6;
+  --line-strong: #d5c3a7;
+  --line-dark: rgba(32, 36, 46, 0.12);
+
+  /* ---- 强调色 ---- */
+  --accent: #a94f2b;
+  --accent-deep: #853a1c;
+  --accent-soft: #f8e7da;
+  --accent-wash: rgba(169, 79, 43, 0.1);
+  --gold: #d9a441;
+  --gold-deep: #a9761f;
+  --gold-soft: #fbefd5;
+  --gold-glow: rgba(217, 164, 65, 0.35);
+  --jade: #3f7a5f;
+  --jade-soft: #e9f2ec;
+  --danger: #a63c2e;
+  --danger-soft: #fae9e5;
+
+  /* ---- 圆角 ---- */
+  --radius-xs: 6px;
+  --radius-sm: 9px;
+  --radius: 13px;
+  --radius-lg: 18px;
+  --radius-xl: 26px;
+
+  /* ---- 阴影（带一点暖褐色，不要纯黑） ---- */
+  --shadow-xs: 0 1px 2px rgba(71, 51, 28, 0.06);
+  --shadow-sm: 0 1px 2px rgba(71, 51, 28, 0.06), 0 6px 16px -10px rgba(71, 51, 28, 0.28);
+  --shadow: 0 2px 4px rgba(71, 51, 28, 0.05), 0 16px 36px -18px rgba(71, 51, 28, 0.32);
+  --shadow-lg: 0 30px 70px -34px rgba(54, 37, 20, 0.5), 0 4px 12px rgba(54, 37, 20, 0.08);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --shadow-panel: var(--shadow-lg);
+
+  /* ---- 动效 ---- */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-spring: cubic-bezier(0.34, 1.42, 0.64, 1);
+  --dur-fast: 140ms;
+  --dur: 240ms;
+  --dur-slow: 480ms;
+
+  /* ---- 安全区 ----
+     全屏/刘海屏设备（灵动岛、底部 Home 指示条）会把内容压在指示条下面。
+     viewport 写了 viewport-fit=cover 之后这几个 env() 才有值；
+     桌面端和普通浏览器窗口始终是 0，所以这里留一套 0 兜底。 */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* ---- 原生窗口 chrome ----
+     Windows 上主进程把系统标题栏藏掉了（见 src/main/window-chrome.ts），只在
+     右上角留三个原生按钮，纸色背景反而能一直铺到窗口顶端。这两个值就是那块
+     区域的尺寸，由 Chromium 的 Window Controls Overlay 提供：
+       桌面版 → 36px 高、宽度正好是"按钮左边"那一段；
+       浏览器 → 没有这套东西，env 回落到 0 / 100%，布局和以前一模一样。 */
+  --titlebar-h: env(titlebar-area-height, 0px);
+  --titlebar-w: env(titlebar-area-width, 100%);
+}
+
+/* ---- 三档全局主题 ----
+   根节点的 data-theme 由 lib/appearance.ts 在 hydrate / 切换时写入（T1 契约），
+   只有 light / sepia / dark 三档；CSS 只认 :root[data-theme='…']，不要用 .app--night
+   之类的页面类——书库、设置、阅读器必须共用同一套夜色。
+
+   light 直接沿用上面的默认 token；sepia 是「暖纸深一档」；dark 取阅读器的夜间纸色
+   （reader.css 的 #14161b / #1b1e24）和设置弹窗的深色面，三处必须对得上。 */
+:root[data-theme='light'] {
+  /* 白纸档不重复写 token：上面的 :root 就是 light 的值。
+     这里显式声明一次，三档在 CSS 里都有落点，查主题时不用猜默认值在哪。 */
+  color-scheme: light;
+}
+
+:root[data-theme='sepia'] {
+  color-scheme: light;
+
+  /* 墨色：比浅色纸更深一档，仍偏暖褐 */
+  --ink: #453628;
+  --ink-soft: #7a6650;
+  --ink-faint: #9c8768;
+  --ink-inverse: #fbf2e1;
+
+  /* 纸张：整页退成旧书纸，卡片比页底再亮一点 */
+  --app-bg: #f3e7d1;
+  --paper: #f8eedb;
+  --paper-raised: #fdf6e8;
+  --paper-sunken: #eddcbf;
+  --paper-glass: rgba(243, 231, 209, 0.82);
+
+  /* 线条 */
+  --line: #e0cfb2;
+  --line-strong: #cdb795;
+  --line-dark: rgba(69, 54, 40, 0.14);
+
+  /* 强调色：赭石与琥珀都往深里压半档，压在米黄纸上才立得住 */
+  --accent: #9a4f26;
+  --accent-deep: #7a3a17;
+  --accent-soft: #f5dfca;
+  --accent-wash: rgba(154, 79, 38, 0.1);
+  --gold: #c8922f;
+  --gold-deep: #96661a;
+  --gold-soft: #f6e6c6;
+  --gold-glow: rgba(200, 146, 47, 0.34);
+  --jade: #3a6f55;
+  --jade-soft: #e4efe7;
+  --danger: #9c382b;
+  --danger-soft: #f6e2dc;
+
+  /* 阴影：暖褐加深一点，深底色上才看得出层次 */
+  --shadow-xs: 0 1px 2px rgba(74, 51, 24, 0.08);
+  --shadow-sm: 0 1px 2px rgba(74, 51, 24, 0.08), 0 6px 16px -10px rgba(74, 51, 24, 0.32);
+  --shadow: 0 2px 4px rgba(74, 51, 24, 0.07), 0 16px 36px -18px rgba(74, 51, 24, 0.36);
+  --shadow-lg: 0 30px 70px -34px rgba(58, 39, 18, 0.55), 0 4px 12px rgba(58, 39, 18, 0.1);
+  --shadow-inset: inset 0 1px 0 rgba(255, 251, 240, 0.6);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* 墨色：夜间纸上的浅色字，不要用纯白，压到米灰才不刺眼 */
+  --ink: #d9d2c4;
+  --ink-soft: #a29a8b;
+  --ink-faint: #7f786c;
+  /* 反相文字保持浅色：阅读器夜间搜索框用它当输入文字（见 reader.css） */
+  --ink-inverse: #f2ebdd;
+
+  /* 纸张：与 reader.css 夜间值、ui.css 深色弹窗逐级对齐 */
+  --app-bg: #14161b;
+  --paper: #1b1e24;
+  --paper-raised: #242730;
+  --paper-sunken: #171a20;
+  --paper-glass: rgba(20, 22, 27, 0.84);
+
+  /* 线条 */
+  --line: #2b2f37;
+  --line-strong: #3b414e;
+  --line-dark: rgba(217, 210, 196, 0.14);
+
+  /* 强调色：夜间用提亮后的琥珀/赭石，保证小字在深底上可读 */
+  --accent: #e0a06f;
+  --accent-deep: #f0bb90;
+  --accent-soft: #3a2a22;
+  --accent-wash: rgba(224, 160, 111, 0.12);
+  --gold: #d9a441;
+  --gold-deep: #e0b56d;
+  --gold-soft: #3a2f1c;
+  --gold-glow: rgba(217, 164, 65, 0.4);
+  --jade: #7fbf9c;
+  --jade-soft: #1e2f26;
+  --danger: #ef9b87;
+  --danger-soft: #3a2220;
+
+  /* 阴影：深色界面靠纯黑投影分层，暖褐投影会糊成一片 */
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4), 0 6px 16px -10px rgba(0, 0, 0, 0.6);
+  --shadow: 0 2px 4px rgba(0, 0, 0, 0.35), 0 16px 36px -18px rgba(0, 0, 0, 0.65);
+  --shadow-lg: 0 30px 70px -34px rgba(0, 0, 0, 0.85), 0 4px 12px rgba(0, 0, 0, 0.45);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--app-bg);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: auto;
+  overflow: hidden;
+  /* 应用外壳不该被整体拖动选中；书页在 iframe 里，不受这条影响 */
+  user-select: none;
+}
+
+/* 三档主题下 html / body 也铺同一个底色：.app-bg 之外不能留浅色大面。
+   首帧由 index.html 的内联底色兜住，这里保证 React 挂载后仍是同一张纸。 */
+:root[data-theme='sepia'],
+:root[data-theme='sepia'] body,
+:root[data-theme='dark'],
+:root[data-theme='dark'] body {
+  background: var(--app-bg);
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button {
+  font-family: inherit;
+}
+
+img {
+  -webkit-user-drag: none;
+}
+
+::selection {
+  background: rgba(217, 164, 65, 0.38);
+  color: var(--ink);
+}
+
+/* 米黄纸上的选区用赭石淡色；夜间底上要提亮，不能还是一块看不见的暖灰 */
+:root[data-theme='sepia'] ::selection {
+  background: rgba(154, 79, 38, 0.22);
+  color: var(--ink);
+}
+
+:root[data-theme='dark'] ::selection {
+  background: rgba(217, 164, 65, 0.3);
+  color: var(--ink);
+}
+
+:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
+/* ---- 滚动条：细、暖，不要系统灰 ---- */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #d9c9b0, #c7b294);
+  border: 3px solid transparent;
+  border-radius: 99px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #c9b394, #b59a76);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+/* 米黄：暖褐滑轨再深半档；夜间：改用冷墨灰，纸色渐变在深底上会发亮 */
+:root[data-theme='sepia'] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #d3bd9c, #bfa682);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-theme='sepia'] ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #c1a77f, #a98d66);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-theme='dark'] ::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #3b414e, #2f343e);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+:root[data-theme='dark'] ::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #4a5162, #3b414e);
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+/* ---- 应用背景：纸面 + 两团很淡的光 ---- */
+.app {
+  position: relative;
+  height: 100%;
+  isolation: isolate;
+}
+
+/* 标题条不画底色：纸面直接铺到窗口顶端，顶部只剩右上角三个原生按钮
+   （系统标题栏已隐藏，见 src/main/window-chrome.ts）。拖动区在下面 .app-drag。 */
+/**
+ * 窗口拖动区。
+ * 系统标题栏被藏掉之后，窗口只能靠页面自己声明「这块能拖」：透明的一条，
+ * 高度/宽度取 Chromium 给的 titlebar-area（正好避开右上角三个原生按钮）。
+ * 浏览器 上 --titlebar-h 是 0，这条带子不存在。
+ */
+.app-drag {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: var(--titlebar-w);
+  height: var(--titlebar-h);
+  /* 盖在开屏、开书过场之上：任何时候都能拖窗口；这条带子里没有可点的内容 */
+  z-index: 200;
+  -webkit-app-region: drag;
+}
+
+.app-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+  will-change: transform;
+  background:
+    radial-gradient(1100px 640px at 88% -14%, rgba(217, 164, 65, 0.24), transparent 62%),
+    radial-gradient(880px 560px at -10% 106%, rgba(63, 122, 95, 0.13), transparent 60%),
+    linear-gradient(178deg, #fbf7ef 0%, #f6efe2 54%, #f2e9da 100%);
+}
+
+/* 细密的纸纹，放大才看得出来；不要抢任何内容 */
+.app-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.055;
+  mix-blend-mode: multiply;
+}
+
+/* 右上角一圈很淡的书页弧光：只在纸面边缘留一点层次，不抢内容 */
+.app-bg::after {
+  content: '';
+  position: absolute;
+  right: -24%;
+  top: -30%;
+  width: 70vw;
+  height: 70vw;
+  border-radius: 50%;
+  border: 1px solid rgba(169, 79, 43, 0.06);
+  box-shadow:
+    inset 0 0 0 44px rgba(255, 255, 255, 0.12),
+    inset 0 0 0 45px rgba(169, 79, 43, 0.04),
+    inset 0 0 0 110px rgba(255, 255, 255, 0.08);
+  opacity: 0.32;
+}
+
+/* 米黄：整张纸再深一档，两团淡光换成暖赭 + 冷绿，纸纹照旧用正片叠底 */
+:root[data-theme='sepia'] .app-bg {
+  background:
+    radial-gradient(1100px 640px at 88% -14%, rgba(200, 146, 47, 0.2), transparent 62%),
+    radial-gradient(880px 560px at -10% 106%, rgba(63, 122, 95, 0.11), transparent 60%),
+    linear-gradient(178deg, #f8eedb 0%, #f1e1c7 54%, #ecd9ba 100%);
+}
+
+:root[data-theme='sepia'] .app-bg::before {
+  opacity: 0.06;
+  mix-blend-mode: multiply;
+}
+
+:root[data-theme='sepia'] .app-bg::after {
+  border-color: rgba(154, 79, 38, 0.07);
+  box-shadow:
+    inset 0 0 0 44px rgba(255, 250, 238, 0.1),
+    inset 0 0 0 45px rgba(154, 79, 38, 0.04),
+    inset 0 0 0 110px rgba(255, 250, 238, 0.07);
+  opacity: 0.3;
+}
+
+/* 夜间：纸面变成深墨，纸纹改用滤色（正片叠底在深底上等于没画），
+   两团光压到很低，只留书架背后的呼吸感，不能照亮整块底 */
+:root[data-theme='dark'] .app-bg {
+  background:
+    radial-gradient(1100px 640px at 88% -14%, rgba(217, 164, 65, 0.11), transparent 62%),
+    radial-gradient(880px 560px at -10% 106%, rgba(63, 122, 95, 0.1), transparent 60%),
+    linear-gradient(178deg, #1a1d24 0%, #15171d 54%, #101217 100%);
+}
+
+:root[data-theme='dark'] .app-bg::before {
+  opacity: 0.05;
+  mix-blend-mode: screen;
+}
+
+:root[data-theme='dark'] .app-bg::after {
+  border-color: rgba(217, 164, 65, 0.08);
+  box-shadow:
+    inset 0 0 0 44px rgba(255, 255, 255, 0.015),
+    inset 0 0 0 45px rgba(217, 164, 65, 0.03),
+    inset 0 0 0 110px rgba(255, 255, 255, 0.01);
+  opacity: 0.4;
+}
+
+/* 路由容器只做透明度过渡：不能有 transform，否则 fixed 定位的菜单会以它为参照 */
+.route {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  /* 手机上把内容让开刘海与 Home 指示条；桌面端这四个值都是 0，不影响现有布局 */
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  animation: route-in 320ms var(--ease-out) backwards;
+}
+
+.route--returning {
+  animation: none;
+}
+
+.route--review-return {
+  animation: review-library-in 340ms var(--ease-out) both;
+}
+
+.route--reader,
+.route--review {
+  position: fixed;
+  inset: 0;
+  animation: none;
+}
+
+.route--reader.is-preloading,
+.route--review.is-preloading {
+  z-index: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.route--reader.is-active,
+.route--review.is-active {
+  z-index: 2;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.route--reader.is-leaving {
+  z-index: 94;
+  opacity: 1;
+  pointer-events: none;
+}
+
+/* 退场时 Review 浮在 z=94 纸幕之上、z=96 飞回卡片之下，背景透明化从而零闪烁过渡 */
+.route--review.is-leaving {
+  z-index: 95;
+  opacity: 1;
+  pointer-events: none;
+}
+
+.route--reader.is-leaving.is-covered {
+  visibility: hidden;
+  opacity: 0;
+}
+
+@keyframes review-library-in {
+  from {
+    opacity: 0.94;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---- 通用短动效 ---- */
+@keyframes route-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes shimmer {
+  from {
+    background-position: -180% 0;
+  }
+  to {
+    background-position: 180% 0;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes float-soft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+/* 骨架屏 / 加载中的微光 */
+.shimmer {
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0) 80%
+  );
+  background-size: 220% 100%;
+  animation: shimmer 1.6s linear infinite;
+}
+
+/* 深底上的白闪要收着，米黄纸则换成暖白，别在书架上打一道冷光 */
+:root[data-theme='sepia'] .shimmer {
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 251, 240, 0.5) 50%,
+    rgba(255, 255, 255, 0) 80%
+  );
+}
+
+:root[data-theme='dark'] .shimmer {
+  background-image: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0) 20%,
+    rgba(255, 255, 255, 0.06) 50%,
+    rgba(255, 255, 255, 0) 80%
+  );
+}
+
+/* 用户要求减少动效时，一切过渡都收敛为“瞬间完成”，但保留状态变化 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .app-bg::after {
+    display: none;
+  }
+}

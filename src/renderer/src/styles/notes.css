@@ -1,0 +1,542 @@
+/* ==========================================================================
+   高亮 / 笔记面板：复用阅读器右侧滑出面板的骨架（.panel.panel--right），
+   这里只补列表、编辑器、导出工具条和删除撤销条。
+   ========================================================================== */
+
+.panel--notes {
+  width: 372px;
+  max-width: calc(100vw - 48px);
+}
+
+/* ---- 宽屏固定分栏（item 8）----
+   笔记面板本来就是右侧面板：停靠态只是不再浮在舞台上，
+   改成占满阅读器右侧 dock 的静态卡片（位置/尺寸/显隐都交给分栏）。 */
+.panel--notes.panel--pinned {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  animation: none;
+  box-shadow:
+    0 1px 2px rgba(71, 51, 28, 0.06),
+    0 10px 24px -18px rgba(71, 51, 28, 0.3);
+}
+
+/* 头部右侧按钮组：固定到右侧 + 关闭 */
+.notes__head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.notes__count {
+  margin-left: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--reader-accent-soft);
+  color: var(--reader-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.notes__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--reader-line);
+}
+
+.notes__filters {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(32, 36, 46, 0.05);
+  border: 1px solid var(--reader-line);
+  touch-action: pan-y;
+  user-select: none;
+  --thumb-radius: 6px;
+  --thumb-bg: var(--reader-panel-bg);
+  --thumb-border: var(--reader-line);
+  --thumb-accent: var(--reader-accent);
+  --thumb-accent-glow: var(--reader-accent-soft);
+}
+
+.notes__filters.is-scrubbing,
+.notes__filters.is-scrubbing .notes__filter {
+  cursor: grabbing;
+}
+
+.notes__filter {
+  position: relative;
+  z-index: 1;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--reader-soft);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 160ms ease, background 160ms ease, transform 140ms var(--ease-out);
+}
+
+.notes__filter:not(.is-active):hover {
+  color: var(--reader-ink);
+  background: rgba(255, 255, 255, 0.35);
+}
+
+.notes__filters.is-scrubbing .notes__filter:not(.is-active):hover {
+  background: transparent;
+}
+
+.notes__filter:active {
+  transform: scale(0.95);
+}
+
+.notes__filters.is-scrubbing .notes__filter:active {
+  transform: none;
+}
+
+.notes__filter.is-active {
+  color: var(--reader-panel-ink);
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+}
+
+.notes__exports {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notes__notice-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  flex-shrink: 0;
+  transition:
+    grid-template-rows 220ms var(--ease-out),
+    opacity 160ms ease;
+}
+
+.notes__notice-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.notes__notice-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.notes__notice {
+  margin: 0;
+  padding: 7px 13px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--reader-soft);
+}
+
+.notes__notice.is-ok {
+  color: var(--reader-accent);
+}
+
+.notes__notice.is-bad {
+  color: #b4544a;
+}
+
+.notes__body {
+  padding: 8px 10px 12px;
+}
+
+.notes__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notes__item {
+  padding: 8px 10px 6px;
+  border: 1px solid var(--reader-line);
+  border-radius: 10px;
+  background: var(--reader-panel-bg);
+  transition: border-color 160ms ease;
+}
+
+.notes__item:hover {
+  border-color: var(--reader-line-strong, var(--reader-line));
+}
+
+.notes__item--note {
+  border-left: 3px solid rgba(232, 179, 74, 0.75);
+  padding-left: 8px;
+}
+
+.notes__main {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.notes__main:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.notes__quote {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--reader-panel-ink);
+}
+
+.notes__quote::before {
+  content: '「';
+  color: var(--reader-soft);
+}
+
+.notes__quote::after {
+  content: '」';
+  color: var(--reader-soft);
+}
+
+.notes__meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 10.5px;
+  color: var(--reader-soft);
+}
+
+.notes__tag {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(232, 179, 74, 0.18);
+  color: var(--reader-gold, #b98a2e);
+  font-size: 10px;
+}
+
+.notes__note {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--reader-panel-ink);
+  opacity: 0.86;
+}
+
+.notes__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+/* ---------------- 逐条样式 / 颜色 ----------------
+   纯高亮只显示一行色点；笔记再多一行样式 chip（左样式、右颜色）。
+   都是小按钮而不是文字链，保证每条都能一眼看出"这条现在是什么样子"。 */
+.notes__style {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.notes__styles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.notes__style-chip {
+  padding: 2px 7px;
+  border: 1px solid var(--reader-line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--reader-soft);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.notes__style-chip:hover:not(:disabled) {
+  border-color: var(--reader-accent);
+  color: var(--reader-panel-ink);
+}
+
+.notes__style-chip.is-active {
+  background: var(--reader-accent-soft);
+  border-color: transparent;
+  color: var(--reader-accent);
+  font-weight: 600;
+}
+
+.notes__style-chip:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.notes__style-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.notes__swatches {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.notes__swatch {
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  opacity: 0.5;
+  cursor: pointer;
+  transition:
+    opacity 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.notes__swatch:hover:not(:disabled) {
+  opacity: 1;
+}
+
+/* 当前色：和书签色点同一套"外圈留白 + 强调环"的选中态 */
+.notes__swatch.is-on {
+  opacity: 1;
+  box-shadow:
+    0 0 0 2px var(--reader-panel-bg),
+    0 0 0 3px var(--reader-soft);
+}
+
+.notes__swatch:focus-visible {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: 2px;
+}
+
+.notes__swatch:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.notes__delete {
+  color: #b4544a !important;
+}
+
+.notes__edit {
+  margin-top: 7px;
+}
+
+.notes__textarea {
+  width: 100%;
+  min-height: 70px;
+  padding: 7px 9px;
+  border: 1px solid var(--reader-line);
+  border-radius: 8px;
+  background: var(--reader-panel-hover);
+  color: var(--reader-panel-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.notes__textarea:focus {
+  outline: 2px solid var(--reader-accent);
+  outline-offset: -1px;
+}
+
+.notes__edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.notes__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 13px;
+  border-top: 1px solid var(--reader-line);
+  font-size: 10.5px;
+  color: var(--reader-soft);
+}
+
+/* 页脚只留一句操作提示：颜色说明已经由每条上的色点承担，不再重复图例 */
+.notes__footer-tip {
+  flex: 0 1 auto;
+  font-size: 10px;
+  color: var(--reader-soft);
+  opacity: 0.8;
+  text-align: right;
+}
+
+.notes__dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+
+/* 六色是预生成配色的固定档（书页里的 ::highlight 也只认这六档）；
+   列表圆点和可点色点共用同一组色值，紫 / 灰是在原有四色上补的两档 */
+.notes__dot--amber,
+.notes__swatch--amber {
+  background: #e8b34a;
+}
+
+.notes__dot--green,
+.notes__swatch--green {
+  background: #7a9e74;
+}
+
+.notes__dot--blue,
+.notes__swatch--blue {
+  background: #6086b0;
+}
+
+.notes__dot--pink,
+.notes__swatch--pink {
+  background: #be748e;
+}
+
+.notes__dot--purple,
+.notes__swatch--purple {
+  background: #8a6bb5;
+}
+
+.notes__dot--gray,
+.notes__swatch--gray {
+  background: #8a8378;
+}
+
+.notes__item .notes__dot {
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+.notes__undo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 13px 10px;
+  border-top: 1px solid var(--reader-line);
+  background: var(--reader-accent-soft);
+  color: var(--reader-panel-ink);
+  font-size: 11.5px;
+  overflow: hidden;
+  animation: notes-undo-in 200ms var(--ease-out) both;
+}
+
+.notes__undo-timer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--reader-accent);
+  opacity: 0.72;
+  transform-origin: left center;
+  animation: notes-undo-drain var(--undo-ms, 5000ms) linear forwards;
+}
+
+@keyframes notes-undo-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes notes-undo-drain {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* ---------------- 夜间 ----------------
+   面板挂在 .reader 里，纸色 / 线色 / 强调色都由 --reader-* token 跟着
+   .reader[data-theme] 切，这里只需要补两处写死的圆形色点描边：
+   深色底上给色点加一圈极淡的亮边，灰 / 紫两档才不会糊进背景。 */
+.reader[data-theme='dark'] .notes__filters {
+  background: rgba(255, 255, 255, 0.05);
+  --thumb-bg: rgba(255, 255, 255, 0.12);
+  --thumb-border: rgba(255, 255, 255, 0.16);
+}
+
+.reader[data-theme='dark'] .notes__filter:not(.is-active):hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.reader[data-theme='dark'] .notes__swatch {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+.reader[data-theme='dark'] .notes__swatch.is-on {
+  box-shadow:
+    0 0 0 2px var(--reader-panel-bg),
+    0 0 0 3px var(--reader-soft),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notes__item,
+  .notes__style-chip,
+  .notes__swatch,
+  .notes__filter,
+  .notes__notice-collapse {
+    transition: none;
+  }
+
+  .notes__undo,
+  .notes__undo-timer {
+    animation: none;
+  }
+}

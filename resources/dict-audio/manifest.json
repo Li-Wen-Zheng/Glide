@@ -1,0 +1,23 @@
+{
+  "format": "glide-dict-audio",
+  "packVersion": "v0.4.0",
+  "dictVersion": "v0.3.0",
+  "dictFile": "dict_v0.3.0.db",
+  "words": 44226,
+  "bytes": 173989888,
+  "sha256": "a7c942ba06e440ba641764c677fca612820adf19c161f34018d1f56114144bef",
+  "engine": "chatterbox-turbo",
+  "voice": "chatterbox-turbo-default",
+  "codec": "opus",
+  "sampleRate": 24000,
+  "bitrate": "24k",
+  "license": "MIT",
+  "durationMs": {
+    "p50": 760,
+    "p90": 1010,
+    "p99": 1280,
+    "avg": 780,
+    "max": 2200
+  },
+  "generatedAt": "2026-12-04T02:54:35.285Z"
+}
