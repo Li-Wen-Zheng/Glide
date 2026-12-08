@@ -1,12 +1,28 @@
-# Glide（通阅溯源）
+<p align="center">
+  <img src="build/icon-source.png" alt="Glide logo" width="112" height="112" />
+</p>
 
-**本地优先的开源 Windows 英文阅读器** —— 把离线词典、免 Key 翻译、AI 精读、独立伴读窗、逐词朗读与 FSRS 间隔复习融进同一张书页。
+<h1 align="center">Glide（通阅溯源）</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](#快速开始)
-[![Version](https://img.shields.io/badge/Version-0.5.2-10b981.svg)](package.json)
-[![Website](https://img.shields.io/badge/官网与在线体验-glide--site-d97706.svg)](https://li-wen-zheng.github.io/glide-site/)
-[![GitHub](https://img.shields.io/badge/GitHub-Li--Wen--Zheng%2FGlide-181717.svg)](https://github.com/Li-Wen-Zheng/Glide)
+<p align="center">
+  本地优先的开源 Windows 英文阅读器 —— 把离线词典、免 Key 翻译、AI 精读、独立伴读窗、逐词朗读与 FSRS 间隔复习融进同一张书页。
+</p>
+
+<p align="center">
+  <a href="#核心特性">核心特性</a> ·
+  <a href="https://github.com/Li-Wen-Zheng/Glide/releases/latest">下载安装包</a> ·
+  <a href="https://li-wen-zheng.github.io/glide-site/">官网与在线体验</a> ·
+  <a href="#快速开始">快速开始</a> ·
+  <a href="#项目结构">项目结构</a> ·
+  <a href="#开源协议与第三方归属">开源协议</a>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3b82f6.svg" alt="License: MIT" /></a>
+  <a href="https://github.com/Li-Wen-Zheng/Glide/releases/latest"><img src="https://img.shields.io/badge/release-v0.5.2-10b981.svg" alt="Release: v0.5.2" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078D6.svg" alt="Platform: Windows 10/11" />
+  <a href="https://li-wen-zheng.github.io/glide-site/"><img src="https://img.shields.io/badge/官网与在线体验-glide--site-d97706.svg" alt="Website: glide-site" /></a>
+</p>
 
 > **产品官网与在线交互演示**：**[https://li-wen-zheng.github.io/glide-site/](https://li-wen-zheng.github.io/glide-site/)**
 > 可直接在浏览器中互动体验纸书翻页、划词查词、AI 精读、逐词朗读与 FSRS 翻卡演示（官网源码位于本仓库 [`site/`](site/) 目录）。
@@ -65,7 +81,11 @@
 
 ## 快速开始
 
-### 环境要求
+### 下载安装包（推荐）
+
+前往 [GitHub Releases](https://github.com/Li-Wen-Zheng/Glide/releases/latest) 下载 `Glide-0.5.2-setup.exe`（Windows 10 / 11 x64，已内置离线英汉词典、离线发音词包与 18 本英文经典公版书），双击安装即可开箱使用。
+
+### 从源码运行（环境要求）
 - **Node.js >= 22.0.0**（使用 Node 内置 `node:sqlite` 与 `--experimental-strip-types`）
 - **Windows 10 / 11 x64**（主目标桌面平台）
 - **Git**（需初始化 `vendor/foliate-js` 子模块）
