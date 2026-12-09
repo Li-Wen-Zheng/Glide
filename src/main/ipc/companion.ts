@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import type {
   CompanionAction,
+  CompanionCommand,
   CompanionDockSide,
   CompanionOpenOptions,
   CompanionPayload,
@@ -12,6 +13,7 @@ import {
   endCompanionWindowDrag,
   endCompanionWindowResize,
   forwardCompanionAction,
+  forwardCompanionCommand,
   getCompanionSnapshot,
   openCompanion,
   setCompanionDockSide,
@@ -80,5 +82,8 @@ export function registerCompanionIpc(): void {
 
   ipcMain.on('companion:action', (_e, action: CompanionAction) => {
     forwardCompanionAction(action)
+  })
+  ipcMain.on('companion:command', (_e, command: CompanionCommand) => {
+    forwardCompanionCommand(command)
   })
 }

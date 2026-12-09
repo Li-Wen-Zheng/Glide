@@ -120,6 +120,48 @@ function openCorpusDb(): Promise<IDBDatabase | null> {
   return dbPromise
 }
 
+/** 统计 IndexedDB 中缓存的书内语料份数与估算字节数（设置页「存储与缓存管理」用） */
+export async function getCorpusCacheStats(): Promise<{ count: number; bytes: number }> {
+  const db = await openCorpusDb()
+  if (!db) return { count: 0, bytes: 0 }
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(CORPUS_STORE, 'readonly')
+      const req = tx.objectStore(CORPUS_STORE).getAll()
+      req.onsuccess = () => {
+        const list = (req.result as CachedCorpusRecord[] | undefined) ?? []
+        let bytes = 0
+        for (const rec of list) {
+          for (const sec of rec.sections ?? []) {
+            for (const block of sec) bytes += block.length * 2
+          }
+        }
+        resolve({ count: list.length, bytes })
+      }
+      req.onerror = () => resolve({ count: 0, bytes: 0 })
+    } catch {
+      resolve({ count: 0, bytes: 0 })
+    }
+  })
+}
+
+/** 清空全部书内语料缓存（可随时按需重建，不影响图书与笔记） */
+export async function clearCorpusCache(): Promise<void> {
+  const db = await openCorpusDb()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(CORPUS_STORE, 'readwrite')
+      tx.objectStore(CORPUS_STORE).clear()
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+      tx.onabort = () => resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
 async function readCachedCorpus(key: string, expectedSections: number): Promise<string[][] | null> {
   const db = await openCorpusDb()
   if (!db) return null

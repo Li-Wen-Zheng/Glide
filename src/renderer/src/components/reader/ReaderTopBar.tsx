@@ -18,8 +18,16 @@ interface ReaderTopBarProps {
   showSettings: boolean
   highlightCount: number
   bookmarkCount: number
+  canHistoryBack?: boolean
+  canHistoryForward?: boolean
+  historyBackLabel?: string
+  historyForwardLabel?: string
+  isFullScreen?: boolean
   withKey: (text: string, action: ShortcutAction) => string
   onBack: () => void
+  onHistoryBack?: () => void
+  onHistoryForward?: () => void
+  onToggleFullScreen?: () => void
   onTogglePanel: (panel: 'search' | 'notes' | 'toc' | 'settings') => void
   onOpenSettings: () => void
 }
@@ -38,8 +46,16 @@ export default function ReaderTopBar({
   showSettings,
   highlightCount,
   bookmarkCount,
+  canHistoryBack = false,
+  canHistoryForward = false,
+  historyBackLabel,
+  historyForwardLabel,
+  isFullScreen = false,
   withKey,
   onBack,
+  onHistoryBack,
+  onHistoryForward,
+  onToggleFullScreen,
   onTogglePanel,
   onOpenSettings
 }: ReaderTopBarProps): React.JSX.Element {
@@ -53,6 +69,38 @@ export default function ReaderTopBar({
         <Icon name="arrow-left" size={15} />
         {backLabel ?? '书库'}
       </button>
+      {(canHistoryBack || canHistoryForward) && (
+        <div className="reader__nav-history" role="group" aria-label="跳转位置历史">
+          <button
+            type="button"
+            className="btn btn--ghost btn--small reader__nav-btn"
+            disabled={!canHistoryBack}
+            onClick={onHistoryBack}
+            title={
+              historyBackLabel
+                ? `返回「${historyBackLabel}」（Alt + ←）`
+                : '返回跳转前位置（Alt + ←）'
+            }
+            aria-label="返回跳转前位置"
+          >
+            <Icon name="chevron-left" size={14} />
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost btn--small reader__nav-btn"
+            disabled={!canHistoryForward}
+            onClick={onHistoryForward}
+            title={
+              historyForwardLabel
+                ? `前进到「${historyForwardLabel}」（Alt + →）`
+                : '前进到下一跳位置（Alt + →）'
+            }
+            aria-label="前进到下一跳位置"
+          >
+            <Icon name="chevron-right" size={14} />
+          </button>
+        </div>
+      )}
       <div className="reader__heading">
         <span className="reader__title" title={title}>
           {title || '未命名'}
@@ -109,7 +157,21 @@ export default function ReaderTopBar({
           <Icon name="settings" size={14} />
           排版
         </button>
-        <button className="btn btn--ghost btn--small" onClick={onOpenSettings}>
+        {onToggleFullScreen && (
+          <button
+            type="button"
+            className={`btn btn--ghost btn--small${isFullScreen ? ' is-active' : ''}`}
+            onClick={onToggleFullScreen}
+            title={isFullScreen ? '退出全屏（F11 / Esc）' : '全屏沉浸阅读（F11）'}
+          >
+            {isFullScreen ? '退出全屏' : '全屏'}
+          </button>
+        )}
+        <button
+          className="btn btn--ghost btn--small"
+          onClick={onOpenSettings}
+          title="设置（Ctrl + ,）"
+        >
           <Icon name="sparkles" size={14} />
           设置
         </button>

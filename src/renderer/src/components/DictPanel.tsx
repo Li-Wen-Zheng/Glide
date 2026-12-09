@@ -10,6 +10,7 @@ import type {
 } from '@core/types'
 import { DEFAULT_READER_STYLE, DICT_FONT_SIZE_MAX, DICT_FONT_SIZE_MIN } from '@core/types'
 import { cleanAiTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
+import { normalizeEncounterWord } from '@core/text/encounter'
 import { clamp } from '@core/utils'
 import { formatBinding } from '@core/shortcuts'
 import { Icon } from './Icon'
@@ -483,11 +484,18 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
 
   const renderPersonalGloss = (): React.JSX.Element | null => {
     if (!personalGloss) return null
+    const linkedLemma =
+      personalGloss.lemma &&
+      result?.query &&
+      normalizeEncounterWord(personalGloss.lemma) !== normalizeEncounterWord(result.query)
+        ? personalGloss.lemma
+        : null
     return (
       <section className="dict-panel__personal" aria-label="我的释义">
         <p className="dict-panel__personal-head">
           <span className="dict-panel__personal-label">我的释义</span>
           <span className="dict-panel__personal-meta">
+            {linkedLemma ? `生词本「${linkedLemma}」 · ` : ''}
             {GLOSS_SOURCE_LABEL[personalGloss.source] ?? '已记录'}
             {personalGloss.bookTitle ? ` · 《${personalGloss.bookTitle}》` : ''}
           </span>

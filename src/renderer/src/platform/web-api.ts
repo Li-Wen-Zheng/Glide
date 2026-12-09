@@ -31,6 +31,7 @@ import {
   DEFAULT_AI_BASE_URL,
   DEFAULT_AI_MODEL,
   DEFAULT_AI_PROMPTS,
+  DEFAULT_AUTO_BACKUP,
   DEFAULT_FREE_TRANSLATE,
   DEFAULT_READER_STYLE,
   DEFAULT_TTS_CACHE_MAX_MB,
@@ -488,12 +489,93 @@ async function seedDemo(): Promise<void> {
 export function createWebApi(): AppApi {
   return {
     app: {
-      getVersion: async () => '0.2.0 · 浏览器预览',
+      getVersion: async () => '0.6.0 · 浏览器预览',
       getDataDir: async () => '浏览器预览：书存在 IndexedDB，书单与设置存在 localStorage',
       // 浏览器没有系统窗口按钮，标题栏由浏览器自己画
       setTitleBarTone: async () => {},
       // 浏览器没有主进程落盘，诊断日志仍走内存里的 debug-log
-      logError: () => {}
+      logError: () => {},
+      getInfo: async () => ({
+        version: '0.6.0 · 浏览器预览',
+        electron: '',
+        chromium: '',
+        node: '',
+        platform: 'web',
+        dataDir: 'IndexedDB / localStorage',
+        logsDir: '内存诊断日志'
+      }),
+      openDataDir: async () => {},
+      openLogsDir: async () => {},
+      openExternal: async (url) => {
+        if (/^https?:\/\//i.test(url)) window.open(url, '_blank', 'noopener,noreferrer')
+      },
+      getSystemTheme: async () =>
+        window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      onSystemThemeChange: (listener) => {
+        const mq = window.matchMedia?.('(prefers-color-scheme: dark)')
+        if (!mq) return () => {}
+        const onChange = (event: MediaQueryListEvent): void => {
+          listener(event.matches ? 'dark' : 'light')
+        }
+        mq.addEventListener('change', onChange)
+        return () => mq.removeEventListener('change', onChange)
+      },
+      isFullScreen: async () => Boolean(document.fullscreenElement),
+      setFullScreen: async (flag) => {
+        try {
+          if (flag && !document.fullscreenElement) await document.documentElement.requestFullscreen()
+          else if (!flag && document.fullscreenElement) await document.exitFullscreen()
+        } catch {
+          // 浏览器策略拒绝全屏时忽略
+        }
+        return Boolean(document.fullscreenElement)
+      },
+      toggleFullScreen: async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen()
+          else await document.documentElement.requestFullscreen()
+        } catch {
+          // 忽略
+        }
+        return Boolean(document.fullscreenElement)
+      },
+      onFullScreenChange: (listener) => {
+        const onChange = (): void => listener(Boolean(document.fullscreenElement))
+        document.addEventListener('fullscreenchange', onChange)
+        return () => document.removeEventListener('fullscreenchange', onChange)
+      },
+      setKeepAwake: () => {},
+      setCloseGuard: () => {},
+      onNavCommand: () => () => {},
+      consumeLaunchIntents: async () => [],
+      onLaunchIntent: () => () => {},
+      getStorageStats: async () => ({
+        dbBytes: 0,
+        booksBytes: 0,
+        coversBytes: 0,
+        coverCacheBytes: 0,
+        ttsCacheBytes: 0,
+        logsBytes: 0,
+        totalBytes: 0
+      }),
+      clearCache: async () => ({
+        dbBytes: 0,
+        booksBytes: 0,
+        coversBytes: 0,
+        coverCacheBytes: 0,
+        ttsCacheBytes: 0,
+        logsBytes: 0,
+        totalBytes: 0
+      }),
+      checkUpdate: async () => ({
+        ok: false,
+        currentVersion: '0.6.0',
+        error: '检查更新只在桌面版可用'
+      }),
+      exportDiagnostics: async () => ({
+        canceled: true,
+        error: '导出诊断日志包只在桌面版可用'
+      })
     },
 
     books: {
@@ -993,7 +1075,12 @@ export function createWebApi(): AppApi {
     backup: {
       create: async () => ({ canceled: true, error: '备份/恢复只在 Windows 桌面版可用' }),
       inspect: async () => ({ canceled: true, error: '备份/恢复只在 Windows 桌面版可用' }),
-      restore: async () => ({ ok: false, error: '备份/恢复只在 Windows 桌面版可用' })
+      restore: async () => ({ ok: false, error: '备份/恢复只在 Windows 桌面版可用' }),
+      getAutoConfig: async () => ({ ...DEFAULT_AUTO_BACKUP }),
+      saveAutoConfig: async () => ({ ...DEFAULT_AUTO_BACKUP }),
+      pickAutoDir: async () => ({ canceled: true }),
+      openAutoDir: async () => {},
+      runAutoNow: async () => ({ ok: false, error: '自动备份只在 Windows 桌面版可用' })
     },
     // 高亮/笔记同样只有桌面版；浏览器预览里给空列表 + 明确报错，别假装能用
     highlights: {
@@ -1115,6 +1202,7 @@ export function createWebApi(): AppApi {
         reattachHint: false
       }),
       dispatchAction: () => {},
+      sendCommand: () => {},
       getSnapshot: async () => ({
         payload: null,
         state: {
@@ -1127,6 +1215,7 @@ export function createWebApi(): AppApi {
       }),
       onStateChange: () => () => {},
       onPayloadChange: () => () => {},
+      onCommand: () => () => {},
       onAction: () => () => {}
     }
   }

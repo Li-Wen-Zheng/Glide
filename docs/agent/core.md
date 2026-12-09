@@ -8,8 +8,12 @@
 
 | 文件 | 作用 |
 |---|---|
-| `types.ts` | 全局类型契约与默认值：`AppApi`、Book、ReaderStyle、Highlight、Card、AI/TTS/免费翻译/交互/复习自动读音三档（`ReviewAutoPlayMode`）/伴读与原书浏览磁贴窗配置、IPC 入参出参等 |
+| `types.ts` | 全局类型契约与默认值：`AppApi`、Book、ReaderStyle、Highlight、Card、AI/TTS/免费翻译/交互/复习自动读音三档（`ReviewAutoPlayMode`）/伴读与原书浏览磁贴窗配置（含 `CompanionCommand` 快捷指令）、`PersonalGloss`（含命中的生词本词形 `lemma`）、IPC 入参出参等 |
 | `companion.ts` | 伴读与原书浏览磁贴窗口纯几何逻辑：主窗口左右边缘磁吸/解吸、空间自适应落位（`resolveExternalTilePlacement`：右外缘→左外缘→主窗内嵌）、工作区裁剪、拖回主窗热区判定、八向缩放与吸附态调宽 |
+| `windowState.ts` | 主窗口尺寸、位置与最大化状态的纯清洗与还原逻辑：默认尺寸、Windows 透明边框容差、多屏匹配与拔屏/分辨率缩小回落主屏居中 |
+| `readingHistory.ts` | 阅读器正文非顺序跳转位置历史栈（目录/搜索/书签/高亮/脚注跳转后支持 Alt+←/→、鼠标侧键与顶栏前进后退） |
+| `cliFiles.ts` | 启动命令行参数、外部文件关联与 Windows Jump List 意图解析（支持 7 种图书格式路径与 `--open-book`/`--open-review`/`--open-library`） |
+| `semver.ts` | 轻量 SemVer 解析与版本比较（用于「关于」页检查更新） |
 | `panel-history.ts` | 侧边固定分栏与独立伴读窗的统一查询历史栈（查词 + AI 精读 + 句子翻译前后切换、去重与上限裁剪） |
 | `utils.ts` | 纯工具函数：`clamp`、`toArrayBuffer` 等平台无关底层辅助 |
 | `shortcuts.ts` | 阅读器可配置快捷键：动作定义、默认表、绑定匹配/格式化、坏数据清洗 |
@@ -29,6 +33,6 @@
 | `text/sentence.ts` | 从文字中找「光标所在的那一句」及多句切分 `splitSentences`（边界用例被 `smoke:sentence` 钉死） |
 | `text/morphology.ts` | 英文词形拆解，产出词库中可能存在的词根候选（同源词提示） |
 | `text/cardKind.ts` | 判定 word / phrase / sentence（建卡与迁移共用） |
-| `text/encounter.ts` | 「再遇见」单词与多词词组归一化、按块分词匹配与区间合并纯逻辑（主进程与渲染层共用） |
+| `text/encounter.ts` | 「再遇见」单词、纯屈折词形候选（`inflectionLemmaCandidates`）与多词词组归一化、按块分词匹配与区间合并纯逻辑（主进程与渲染层共用） |
 
 相关改动步骤见 [conventions.md](conventions.md)。

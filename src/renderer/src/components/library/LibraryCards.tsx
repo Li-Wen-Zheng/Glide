@@ -209,6 +209,7 @@ export const BookCard = memo(function BookCard({
             onToggleSelect?.(book)
             return
           }
+          event.currentTarget.blur()
           openBook()
         }}
         title={selectMode ? `选择《${book.title}》` : `打开《${book.title}》`}

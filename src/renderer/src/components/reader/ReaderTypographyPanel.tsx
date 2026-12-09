@@ -219,18 +219,25 @@ export default function ReaderTypographyPanel({
           </div>
         </div>
 
-        <div className="setting">
-          <span className="setting__label">左右翻页键</span>
-          <div className="setting__control">
-            <button
-              className={`btn btn--small${style.pageButtons ? ' is-active' : ''}`}
-              onClick={() => setStyle((s) => ({ ...s, pageButtons: !s.pageButtons }))}
-              disabled={style.flow === 'scrolled'}
-              title="书页左右两侧的上一页 / 下一页按钮"
-            >
-              {style.pageButtons ? '开' : '关'}
-            </button>
+        <div className="setting setting--stacked">
+          <div className="setting__row">
+            <span className="setting__label">左右翻页键</span>
+            <div className="setting__control">
+              <button
+                className={`btn btn--small${style.pageButtons ? ' is-active' : ''}`}
+                onClick={() => setStyle((s) => ({ ...s, pageButtons: !s.pageButtons }))}
+                disabled={style.flow === 'scrolled'}
+                title="开启后显示书页左右两侧的翻页按钮，同时禁用点击左右边缘翻页；关闭后可点击边缘翻页"
+              >
+                {style.pageButtons ? '开' : '关'}
+              </button>
+            </div>
           </div>
+          <p className="setting__hint">
+            {style.pageButtons
+              ? '已启用翻页按钮，点击左右边缘翻页已取消'
+              : '启用后将取消点击左右边缘翻页，关闭后恢复'}
+          </p>
         </div>
 
         <div className="setting">

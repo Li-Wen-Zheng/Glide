@@ -166,6 +166,21 @@
   padding-inline: 8px;
 }
 
+.reader__nav-history {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--reader-line);
+}
+
+.reader__nav-btn {
+  padding: 2px 5px;
+  min-width: 24px;
+}
+
 .reader__heading {
   flex: 1;
   min-width: 0;
@@ -1386,6 +1401,26 @@
 
 .setting:last-child {
   border-bottom: 0;
+}
+
+.setting--stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+}
+
+.setting__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.setting__hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--reader-soft);
 }
 
 .setting__label {

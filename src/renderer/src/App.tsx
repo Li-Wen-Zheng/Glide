@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Book, BookMotion } from '@core/types'
+import type { Book, BookMotion, LaunchIntent } from '@core/types'
 import Library, { hasBooksCache, primeBooksCache, promoteOpenedBookCache } from './pages/Library'
 import Reader, { primeReaderOpen } from './pages/Reader'
 import Review from './pages/Review'
 import Splash from './components/Splash'
+import SettingsDialog from './components/SettingsDialog'
 import BookOpening from './components/BookOpening'
 import BookClosing from './components/BookClosing'
 import type { BookOpenOrigin } from './components/BookOpening'
@@ -12,6 +13,7 @@ import type { ReviewCardRect, ReviewEntryOrigin } from './components/ReviewTrans
 import { getAppearanceSnapshot, useAppearance } from './lib/appearance'
 import { getBookMotionSpec } from './lib/book-motion'
 import { prefersReducedMotion } from './lib/reduced-motion'
+import { useModalFocusTrap } from './lib/use-focus-trap'
 import type { ReviewJumpTarget } from './lib/review-jump'
 
 type Route =
@@ -63,9 +65,39 @@ interface ClosingReaderState {
 
 /** 开屏每个窗口只放一次；页面重载（开发时很常见）不再重复，免得调试被拖慢 */
 const SPLASH_KEY = 'glide.booted'
+/** 记住关闭前正在阅读的书，用于「启动时恢复上次阅读的书」 */
+const LAST_OPEN_BOOK_KEY = 'glide.session.last-book-id'
+
+function readLastOpenBookId(): string | null {
+  try {
+    const id = localStorage.getItem(LAST_OPEN_BOOK_KEY)
+    return id && id.trim() ? id.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function writeLastOpenBookId(bookId: string | null): void {
+  try {
+    if (bookId) localStorage.setItem(LAST_OPEN_BOOK_KEY, bookId)
+    else localStorage.removeItem(LAST_OPEN_BOOK_KEY)
+  } catch {
+    // 隐私模式忽略
+  }
+}
+
+/** 清除当前焦点，避免开书/进复习过场中被 Esc 打断时在原触发按钮上亮起 :focus-visible 聚焦框 */
+function blurActiveElement(): void {
+  const active = document.activeElement
+  if (active instanceof HTMLElement && active !== document.body) {
+    active.blur()
+  }
+}
 
 export default function App(): React.JSX.Element {
+  useModalFocusTrap()
   const [route, setRoute] = useState<Route>({ name: 'library' })
+  const [reviewSettingsOpen, setReviewSettingsOpen] = useState(false)
   const [showSplash, setShowSplash] = useState<boolean>(() => {
     try {
       return !sessionStorage.getItem(SPLASH_KEY)
@@ -144,6 +176,167 @@ export default function App(): React.JSX.Element {
       // file:// 下极少数情况拿不到 sessionStorage，忽略即可
     }
   }, [showSplash])
+
+  // 同步记录当前是否处于阅读会话：关书返回书库时清除，直接关闭窗口时保留供下次自动恢复
+  useEffect(() => {
+    if (route.name === 'reader') {
+      writeLastOpenBookId(route.bookId)
+    } else if (route.name === 'library') {
+      writeLastOpenBookId(null)
+    }
+  }, [route])
+
+  // 全局 Ctrl+, 打开 / 关闭设置弹窗（书库/阅读器通过事件切换自带弹窗，复习页由 App 挂载）
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented) return
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === ',') {
+        event.preventDefault()
+        if (routeRef.current.name === 'review') {
+          setReviewSettingsOpen((open) => !open)
+        } else {
+          window.dispatchEvent(new CustomEvent('glide:toggle-settings'))
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [])
+
+  // 非阅读页下处于全屏时，无弹窗/搜索阻挡按 Esc 可直接退出全屏
+  useEffect(() => {
+    let fullScreen = false
+    void window.api.app
+      ?.isFullScreen?.()
+      .then((flag) => {
+        fullScreen = Boolean(flag)
+      })
+      .catch(() => {})
+    const offFs = window.api.app?.onFullScreenChange?.((flag) => {
+      fullScreen = flag
+    })
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.key !== 'Escape') return
+      if (!fullScreen) return
+      if (routeRef.current.name === 'reader') return
+      if (document.querySelector('.modal-backdrop')) return
+      event.preventDefault()
+      void window.api.app?.setFullScreen?.(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      offFs?.()
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [])
+
+  const openBookDirectly = useCallback(
+    async (bookId: string): Promise<boolean> => {
+      try {
+        const list = await window.api.books.list()
+        primeBooksCache(list)
+        const book = list.find((b) => b.id === bookId)
+        if (!book) return false
+        clearTimers()
+        openingRevealingRef.current = false
+        reviewRevealingRef.current = false
+        returnedLibraryRef.current = false
+        returnedFromReviewRef.current = false
+        readerReturnRef.current = 'library'
+        bookCacheRef.current.set(book.id, { book, coverSrc: null })
+        readerSessionRef.current += 1
+        primeReaderOpen(book.id)
+        setShowSplash(false)
+        setSplashLeaving(false)
+        setOpening(null)
+        setClosing(null)
+        setClosingReader(null)
+        setReviewEntering(null)
+        setReviewReady(false)
+        setReviewRevealing(false)
+        setReviewLeaving(null)
+        setReaderReady(false)
+        setReaderEntering(false)
+        setRoute({ name: 'reader', bookId: book.id, sessionKey: readerSessionRef.current })
+        return true
+      } catch {
+        return false
+      }
+    },
+    [clearTimers]
+  )
+
+  const handleLaunchIntent = useCallback(
+    async (intent: LaunchIntent): Promise<boolean> => {
+      if (intent.kind === 'open-book') {
+        return openBookDirectly(intent.bookId)
+      }
+      if (intent.kind === 'open-files') {
+        try {
+          const list = await window.api.books.list()
+          primeBooksCache(list)
+        } catch {
+          // 忽略刷新失败
+        }
+        if (intent.bookIds.length > 0) {
+          return openBookDirectly(intent.bookIds[0])
+        }
+        return false
+      }
+      if (intent.kind === 'open-review') {
+        clearTimers()
+        setShowSplash(false)
+        setSplashLeaving(false)
+        reviewSessionRef.current += 1
+        setRoute({ name: 'review', sessionKey: reviewSessionRef.current })
+        return true
+      }
+      if (intent.kind === 'open-library') {
+        clearTimers()
+        setShowSplash(false)
+        setSplashLeaving(false)
+        setRoute({ name: 'library' })
+        return true
+      }
+      return false
+    },
+    [clearTimers, openBookDirectly]
+  )
+
+  // 启动意图（外部双击/打开方式/Jump List）与「启动时恢复上次阅读的书」
+  const bootIntentHandledRef = useRef(false)
+  useEffect(() => {
+    if (bootIntentHandledRef.current) return
+    bootIntentHandledRef.current = true
+
+    const offIntent = window.api.app?.onLaunchIntent?.((intent) => {
+      void handleLaunchIntent(intent)
+    })
+
+    void (async () => {
+      let handledByIntent = false
+      try {
+        const intents = (await window.api.app?.consumeLaunchIntents?.()) ?? []
+        for (const intent of intents) {
+          if (await handleLaunchIntent(intent)) handledByIntent = true
+        }
+      } catch {
+        // 忽略
+      }
+
+      if (!handledByIntent && getAppearanceSnapshot().reopenLastBook) {
+        const lastId = readLastOpenBookId()
+        if (lastId) {
+          const reopened = await openBookDirectly(lastId)
+          if (!reopened) writeLastOpenBookId(null)
+        }
+      }
+    })()
+
+    return () => {
+      offIntent?.()
+    }
+  }, [handleLaunchIntent, openBookDirectly])
 
   /**
    * 从阅读器退出：
@@ -235,6 +428,7 @@ export default function App(): React.JSX.Element {
   const openBook = useCallback(
     (book: Book, origin: BookOpenOrigin) => {
       if (openingRef.current && !openingRef.current.aborting) return
+      blurActiveElement()
       clearTimers()
       openingRevealingRef.current = false
       reviewRevealingRef.current = false
@@ -313,6 +507,7 @@ export default function App(): React.JSX.Element {
   const openReview = useCallback(
     (origin?: ReviewEntryOrigin) => {
       if (reviewEnteringRef.current && !reviewEnteringRef.current.aborting) return
+      blurActiveElement()
       clearTimers()
       openingRevealingRef.current = false
       reviewRevealingRef.current = false
@@ -431,6 +626,7 @@ export default function App(): React.JSX.Element {
       if (!currentOpening) return
       event.preventDefault()
       event.stopPropagation()
+      blurActiveElement()
       if (currentOpening.aborting) return
 
       // 已开始揭幕露出阅读页：交由合书动画优雅飞回书架
@@ -469,6 +665,7 @@ export default function App(): React.JSX.Element {
       if (!currentReview) return
       event.preventDefault()
       event.stopPropagation()
+      blurActiveElement()
       if (currentReview.aborting) return
 
       if (reviewRevealingRef.current) {
@@ -727,6 +924,10 @@ export default function App(): React.JSX.Element {
             )
           }}
         />
+      )}
+
+      {reviewSettingsOpen && route.name === 'review' && (
+        <SettingsDialog onClose={() => setReviewSettingsOpen(false)} />
       )}
 
       {showSplash && <Splash onLeaving={onSplashLeaving} onDone={finishSplash} />}

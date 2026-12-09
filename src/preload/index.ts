@@ -4,8 +4,11 @@ import type {
   AppApi,
   CaptureRect,
   CompanionAction,
+  CompanionCommand,
   CompanionPayload,
-  CompanionWindowState
+  CompanionWindowState,
+  LaunchIntent,
+  SystemTheme
 } from '../core/types'
 
 /**
@@ -18,7 +21,58 @@ const api: AppApi = {
     getDataDir: () => ipcRenderer.invoke('app:get-data-dir') as Promise<string>,
     setTitleBarTone: (tone) => ipcRenderer.invoke('app:set-titlebar-tone', tone),
     // 单向发送：排障日志不需要回执，也不该让界面等主进程写盘
-    logError: (message) => ipcRenderer.send('app:log-error', message)
+    logError: (message) => ipcRenderer.send('app:log-error', message),
+    getInfo: () => ipcRenderer.invoke('app:get-info'),
+    openDataDir: () => ipcRenderer.invoke('app:open-data-dir'),
+    openLogsDir: () => ipcRenderer.invoke('app:open-logs-dir'),
+    openExternal: (url) => ipcRenderer.invoke('app:open-external', url),
+    getSystemTheme: () => ipcRenderer.invoke('app:get-system-theme'),
+    onSystemThemeChange: (listener) => {
+      const handler = (_event: unknown, theme: SystemTheme): void => {
+        listener(theme)
+      }
+      ipcRenderer.on('app:system-theme-changed', handler)
+      return () => {
+        ipcRenderer.removeListener('app:system-theme-changed', handler)
+      }
+    },
+    isFullScreen: () => ipcRenderer.invoke('app:is-fullscreen'),
+    setFullScreen: (flag) => ipcRenderer.invoke('app:set-fullscreen', flag),
+    toggleFullScreen: () => ipcRenderer.invoke('app:toggle-fullscreen'),
+    onFullScreenChange: (listener) => {
+      const handler = (_event: unknown, fullScreen: boolean): void => {
+        listener(fullScreen)
+      }
+      ipcRenderer.on('app:fullscreen-changed', handler)
+      return () => {
+        ipcRenderer.removeListener('app:fullscreen-changed', handler)
+      }
+    },
+    setKeepAwake: (active) => ipcRenderer.send('app:set-keep-awake', active),
+    setCloseGuard: (reason) => ipcRenderer.send('app:set-close-guard', reason),
+    onNavCommand: (listener) => {
+      const handler = (_event: unknown, dir: 'back' | 'forward'): void => {
+        listener(dir)
+      }
+      ipcRenderer.on('app:nav-command', handler)
+      return () => {
+        ipcRenderer.removeListener('app:nav-command', handler)
+      }
+    },
+    consumeLaunchIntents: () => ipcRenderer.invoke('app:consume-launch-intents'),
+    onLaunchIntent: (listener) => {
+      const handler = (_event: unknown, intent: LaunchIntent): void => {
+        listener(intent)
+      }
+      ipcRenderer.on('app:launch-intent', handler)
+      return () => {
+        ipcRenderer.removeListener('app:launch-intent', handler)
+      }
+    },
+    getStorageStats: () => ipcRenderer.invoke('app:get-storage-stats'),
+    clearCache: (target) => ipcRenderer.invoke('app:clear-cache', target),
+    checkUpdate: () => ipcRenderer.invoke('app:check-update'),
+    exportDiagnostics: () => ipcRenderer.invoke('app:export-diagnostics')
   },
   books: {
     list: () => ipcRenderer.invoke('books:list'),
@@ -144,7 +198,12 @@ const api: AppApi = {
     // 显式路径只给冒烟测试；正常调用不传，由主进程弹系统保存 / 打开对话框
     create: (targetPath) => ipcRenderer.invoke('backup:create', targetPath),
     inspect: (path) => ipcRenderer.invoke('backup:inspect', path),
-    restore: (path) => ipcRenderer.invoke('backup:restore', path)
+    restore: (path) => ipcRenderer.invoke('backup:restore', path),
+    getAutoConfig: () => ipcRenderer.invoke('backup:get-auto-config'),
+    saveAutoConfig: (patch) => ipcRenderer.invoke('backup:save-auto-config', patch),
+    pickAutoDir: () => ipcRenderer.invoke('backup:pick-auto-dir'),
+    openAutoDir: () => ipcRenderer.invoke('backup:open-auto-dir'),
+    runAutoNow: () => ipcRenderer.invoke('backup:run-auto-now')
   },
   highlights: {
     list: (bookId) => ipcRenderer.invoke('highlights:list', bookId),
@@ -178,6 +237,7 @@ const api: AppApi = {
     stepWindowResize: () => ipcRenderer.send('companion:window-resize-step'),
     endWindowResize: () => ipcRenderer.invoke('companion:window-resize-end'),
     dispatchAction: (action) => ipcRenderer.send('companion:action', action),
+    sendCommand: (command) => ipcRenderer.send('companion:command', command),
     getSnapshot: () => ipcRenderer.invoke('companion:get-snapshot'),
     onStateChange: (listener) => {
       const handler = (_event: unknown, next: CompanionWindowState): void => {
@@ -195,6 +255,15 @@ const api: AppApi = {
       ipcRenderer.on('companion:payload', handler)
       return () => {
         ipcRenderer.removeListener('companion:payload', handler)
+      }
+    },
+    onCommand: (listener) => {
+      const handler = (_event: unknown, command: CompanionCommand): void => {
+        listener(command)
+      }
+      ipcRenderer.on('companion:command', handler)
+      return () => {
+        ipcRenderer.removeListener('companion:command', handler)
       }
     },
     onAction: (listener) => {

@@ -111,6 +111,15 @@ export function useReaderTts({ showToast, toggleTtsRef }: UseReaderTtsOptions) {
     []
   )
 
+  // 朗读播放期间阻止系统息屏/休眠，暂停、停止或离开阅读器立即释放
+  const keepAwake = ttsPlayback?.phase === 'playing'
+  useEffect(() => {
+    window.api?.app?.setKeepAwake?.(keepAwake)
+    return () => {
+      if (keepAwake) window.api?.app?.setKeepAwake?.(false)
+    }
+  }, [keepAwake])
+
   const pauseTts = useCallback(() => {
     if (ttsPhaseRef.current !== 'playing') return
     const audio = ttsAudioRef.current

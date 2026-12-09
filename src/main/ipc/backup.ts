@@ -1,14 +1,18 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import type { OpenDialogOptions, SaveDialogOptions } from 'electron'
-import type { BackupCreateResult, BackupInspectResult } from '@core/types'
+import type { AutoBackupConfig, BackupCreateResult, BackupInspectResult } from '@core/types'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   createBackup,
   defaultBackupFileName,
+  getAutoBackupConfig,
   inspectBackup,
   lastBackupDir,
   rememberBackupDir,
-  restoreBackup
+  restoreBackup,
+  runAutoBackup,
+  saveAutoBackupConfig
 } from '../services/backup'
 import { allowsExplicitPaths } from '../paths'
 import log from '../logger'
@@ -109,4 +113,41 @@ export function registerBackupIpc(): void {
     }
     return restoreBackup(path)
   })
+
+  ipcMain.handle('backup:get-auto-config', () => getAutoBackupConfig())
+
+  ipcMain.handle('backup:save-auto-config', (_event, patch: Partial<AutoBackupConfig>) =>
+    saveAutoBackupConfig(patch ?? {})
+  )
+
+  ipcMain.handle('backup:pick-auto-dir', async (event) => {
+    const win = parentWindow(event)
+    const current = getAutoBackupConfig()
+    const options: OpenDialogOptions = {
+      title: '选择自动备份目录',
+      buttonLabel: '选择此目录',
+      defaultPath: current.dir || lastBackupDir() || app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory']
+    }
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (picked.canceled || !picked.filePaths[0]) {
+      return { canceled: true }
+    }
+    const dir = picked.filePaths[0]
+    saveAutoBackupConfig({ dir })
+    return { canceled: false, dir }
+  })
+
+  ipcMain.handle('backup:open-auto-dir', async () => {
+    const cfg = getAutoBackupConfig()
+    if (!cfg.dir) return
+    try {
+      mkdirSync(cfg.dir, { recursive: true })
+    } catch {
+      // 目录已存在或无权限时交由系统处理
+    }
+    await shell.openPath(cfg.dir)
+  })
+
+  ipcMain.handle('backup:run-auto-now', () => runAutoBackup(true))
 }

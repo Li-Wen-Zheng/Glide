@@ -32,7 +32,7 @@
 | `site/src/sections/ReviewSection.tsx` + `review.css` | 06 复习：3D 翻卡、倾斜、评分/撤销、单词/句子队列、全部卡片、CSV/TSV/MD 导出 |
 | `site/src/sections/LocalSection.tsx` + `local.css` | 07 本地优先：数字滚动、364 格阅读热力图、数据目录、夜色顶栏、隐私三卡、山与金路 |
 | `site/src/sections/DetailsSection.tsx` + `details.css` | 08 细节：14 张可动手 bento 卡（Alt 悬停、再遇见、静默收词、同源词、开合动效、单双页、导出、快捷键、书脊、独立伴读窗磁吸贴边、免 Key 翻译……） |
-| `site/src/sections/DownloadSection.tsx` + `download.css` | 09 封底（v0.5.4 · MIT 开源）+ 深色页脚 |
+| `site/src/sections/DownloadSection.tsx` + `download.css` | 09 封底（v0.6.0 · MIT 开源）+ 深色页脚 |
 | `site/src/data/chapter.ts` | 《傲慢与偏见》第七章公版节选、词条、全书出现位置、复习卡、AI 模板 |
 | `site/src/data/sections.ts` | 章节 id / label，导航与进度条共用 |
 | `site/src/data/shots.ts` | 截图清单读取；按 `import.meta.env.BASE_URL` 解析，适配子路径部署 |

@@ -11,16 +11,18 @@ import BookContextMenu, { GroupContextMenu, GroupPickerMenu } from '../component
 import BookDetailModal from '../components/BookDetailModal'
 import BookExportModal from '../components/BookExportModal'
 import GroupNameModal from '../components/GroupNameModal'
-import SettingsDialog from '../components/SettingsDialog'
+import SettingsDialog, { type SettingsTab } from '../components/SettingsDialog'
 import { Wordmark } from '../components/Brand'
 import { Icon } from '../components/Icon'
 import { SlidingThumb } from '../components/SlidingThumb'
 import type { BookOpenOrigin } from '../components/BookOpening'
 import type { ReviewEntryOrigin } from '../components/ReviewTransition'
 import { useAppearance } from '../lib/appearance'
+import { useCloseGuard } from '../lib/close-guard'
 import { isInteractiveInputFocused } from '../lib/dom-utils'
 import { prefersReducedMotion } from '../lib/reduced-motion'
 import { useSlidingThumb } from '../lib/use-sliding-thumb'
+import { getShell } from '../platform'
 import '../styles/library.css'
 
 type BookFilter = 'all' | 'reading' | 'unread' | 'done'
@@ -42,6 +44,11 @@ const BOOK_SORTS: { id: BookSort; label: string }[] = [
 ]
 
 const SORT_STORAGE_KEY = 'glide.library.sort'
+const FILTER_STORAGE_KEY = 'glide.library.filter'
+const GROUP_STORAGE_KEY = 'glide.library.active-group'
+const SCROLL_STORAGE_KEY = 'glide.library.scroll-top'
+const BACKUP_FIRST_SEEN_KEY = 'glide.backup.first-seen'
+const BACKUP_REMIND_DISMISSED_KEY = 'glide.backup.remind-dismissed-at'
 
 function readSavedSort(): BookSort {
   try {
@@ -55,7 +62,38 @@ function readSavedSort(): BookSort {
   return 'recent'
 }
 
+function readSavedFilter(): BookFilter {
+  try {
+    const saved = localStorage.getItem(FILTER_STORAGE_KEY)
+    if (saved === 'all' || saved === 'reading' || saved === 'unread' || saved === 'done') {
+      return saved
+    }
+  } catch {
+    // 忽略
+  }
+  return 'all'
+}
+
+function readSavedGroupId(): string | null {
+  try {
+    const saved = localStorage.getItem(GROUP_STORAGE_KEY)
+    return saved && saved.trim() ? saved.trim() : null
+  } catch {
+    return null
+  }
+}
+
+function readSavedScrollTop(): number {
+  try {
+    const raw = Number(localStorage.getItem(SCROLL_STORAGE_KEY))
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0
+  } catch {
+    return 0
+  }
+}
+
 let lastSortBy: BookSort = readSavedSort()
+let lastFilterBy: BookFilter = readSavedFilter()
 
 function sortBooksList(list: Book[], sortBy: BookSort): Book[] {
   if (sortBy === 'recent') return list
@@ -159,10 +197,10 @@ function reconcileById<T extends { id: string }>(
   return allSame ? prev : merged
 }
 
-/** 从阅读器回来时恢复书架滚动位置与所处分组：关书动画要飞回用户离开时看到的那一格 */
-let lastMainScrollTop = 0
+/** 从阅读器回来及冷重启时恢复书架滚动位置与所处分组 */
+let lastMainScrollTop = readSavedScrollTop()
 let lastGroupScrollTop = 0
-let lastActiveGroupId: string | null = null
+let lastActiveGroupId: string | null = readSavedGroupId()
 
 /** 缓存最近一次书库与分组列表：从阅读器返回时首帧就能渲染书卡，关书动画无需等异步查库即可量到目标格 */
 let lastBooksCache: Book[] = []
@@ -253,6 +291,8 @@ export default function Library({
   const [message, setMessage] = useState<ImportMessage | null>(null)
   const [version, setVersion] = useState(lastAppVersion)
   const [showSettings, setShowSettings] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('appearance')
+  const [backupOverdueDays, setBackupOverdueDays] = useState<number | null>(null)
   const [ctxMenu, setCtxMenu] = useState<{ book: Book; x: number; y: number } | null>(null)
   const [groupCtxMenu, setGroupCtxMenu] = useState<{
     group: BookGroup
@@ -274,8 +314,9 @@ export default function Library({
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [selectMode, setSelectMode] = useState(false)
   const [query, setQuery] = useState('')
-  const [filterBy, setFilterBy] = useState<BookFilter>('all')
+  const [filterBy, setFilterBy] = useState<BookFilter>(() => lastFilterBy)
   const [sortBy, setSortBy] = useState<BookSort>(() => lastSortBy)
+  useCloseGuard(busy, '正在导入电子书')
   const [cardIntroDone, setCardIntroDone] = useState(() => returning)
   const handleFilterChange = useCallback((next: BookFilter) => {
     setCardIntroDone(true)
@@ -441,6 +482,76 @@ export default function Library({
       // 忽略写入失败
     }
   }, [sortBy])
+
+  useEffect(() => {
+    lastFilterBy = filterBy
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, filterBy)
+    } catch {
+      // 忽略写入失败
+    }
+  }, [filterBy])
+
+  useEffect(() => {
+    try {
+      if (activeGroupId) localStorage.setItem(GROUP_STORAGE_KEY, activeGroupId)
+      else localStorage.removeItem(GROUP_STORAGE_KEY)
+    } catch {
+      // 忽略写入失败
+    }
+  }, [activeGroupId])
+
+  // 响应全局 Ctrl+, 快捷开关设置弹窗
+  useEffect(() => {
+    const onToggle = (): void => {
+      setSettingsTab('appearance')
+      setShowSettings((open) => !open)
+    }
+    window.addEventListener('glide:toggle-settings', onToggle)
+    return () => window.removeEventListener('glide:toggle-settings', onToggle)
+  }, [])
+
+  // 超期未备份柔和提醒（仅桌面版；首次使用先记录首见日期，避免首日打扰）
+  useEffect(() => {
+    if (deferSync || getShell() !== 'electron') return
+    let cancelled = false
+    void window.api.backup
+      .getAutoConfig()
+      .then((cfg) => {
+        if (cancelled) return
+        if (!cfg.remindDays || cfg.remindDays <= 0) {
+          setBackupOverdueDays(null)
+          return
+        }
+        const now = Date.now()
+        const dayMs = 24 * 60 * 60 * 1000
+        try {
+          const dismissedAt = Number(localStorage.getItem(BACKUP_REMIND_DISMISSED_KEY) || '0')
+          if (dismissedAt > 0 && now - dismissedAt < 3 * dayMs) {
+            setBackupOverdueDays(null)
+            return
+          }
+          let baseline = cfg.lastBackupAt
+          if (!baseline) {
+            const firstSeen = Number(localStorage.getItem(BACKUP_FIRST_SEEN_KEY) || '0')
+            if (!firstSeen) {
+              localStorage.setItem(BACKUP_FIRST_SEEN_KEY, String(now))
+              setBackupOverdueDays(null)
+              return
+            }
+            baseline = firstSeen
+          }
+          const elapsedDays = Math.floor((now - baseline) / dayMs)
+          setBackupOverdueDays(elapsedDays >= cfg.remindDays ? elapsedDays : null)
+        } catch {
+          setBackupOverdueDays(null)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [deferSync, showSettings])
 
   // 非错误的导入反馈在完成后自动淡出，不永久占着书架上方空间
   useEffect(() => {
@@ -736,7 +847,7 @@ export default function Library({
       const ok = await confirm({
         title: '移除图书',
         message: `确定从书库删除《${book.title}》吗？`,
-        detail: '本地书籍文件与阅读记录将一并清理，操作无法撤销。',
+        detail: '阅读记录与笔记将从书库移除，原书文件将移至系统回收站。',
         confirmLabel: '确认删除',
         cancelLabel: '保留',
         tone: 'danger'
@@ -996,7 +1107,14 @@ export default function Library({
         </div>
 
         <div className="library__header-actions">
-          <button className="btn btn--ghost" onClick={() => setShowSettings(true)}>
+          <button
+            className="btn btn--ghost"
+            title="设置（Ctrl + ,）"
+            onClick={() => {
+              setSettingsTab('appearance')
+              setShowSettings(true)
+            }}
+          >
             <Icon name="settings" size={15} />
             设置
           </button>
@@ -1265,6 +1383,41 @@ export default function Library({
         </div>
       )}
 
+      {backupOverdueDays !== null && !message && (
+        <div className="library__message library__message--info" role="status">
+          <Icon name="clock" size={14} />
+          <span className="library__message-text">
+            已超过 {backupOverdueDays} 天未备份书库与笔记，建议定期导出本地快照以防数据意外丢失。
+          </span>
+          <button
+            type="button"
+            className="btn btn--ghost btn--small"
+            onClick={() => {
+              setSettingsTab('backup')
+              setShowSettings(true)
+            }}
+          >
+            立即备份
+          </button>
+          <button
+            type="button"
+            className="library__message-close"
+            onClick={() => {
+              setBackupOverdueDays(null)
+              try {
+                localStorage.setItem(BACKUP_REMIND_DISMISSED_KEY, String(Date.now()))
+              } catch {
+                // 忽略
+              }
+            }}
+            aria-label="稍后提醒"
+            title="3 天内不再提醒"
+          >
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      )}
+
       {message && (
         <div className={`library__message library__message--${message.kind}`} role="status">
           <Icon
@@ -1363,6 +1516,13 @@ export default function Library({
               scrollIdleTimerRef.current = null
               isScrollingRef.current = false
               gridRef.current?.classList.remove('is-scrolling')
+              if (!activeGroupId) {
+                try {
+                  localStorage.setItem(SCROLL_STORAGE_KEY, String(Math.round(lastMainScrollTop)))
+                } catch {
+                  // 忽略
+                }
+              }
             }, 110)
           }}
         >
@@ -1552,7 +1712,9 @@ export default function Library({
           onClose={() => setExportModal(null)}
         />
       )}
-      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
+      {showSettings && (
+        <SettingsDialog initialTab={settingsTab} onClose={() => setShowSettings(false)} />
+      )}
       {confirmDialog}
     </div>
   )

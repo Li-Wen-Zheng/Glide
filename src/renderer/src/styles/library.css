@@ -570,7 +570,6 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
-  outline-offset: 4px;
 }
 
 .book-card__frame {
@@ -609,6 +608,10 @@
 .book-card__open:active .book-card__frame {
   transform: translateY(-2px);
   transition-duration: 90ms;
+}
+
+.book-card__open:focus-visible {
+  outline: none;
 }
 
 .book-card__open:focus-visible .book-card__frame {
@@ -1049,7 +1052,6 @@
   color: inherit;
   text-align: left;
   cursor: pointer;
-  outline-offset: 4px;
 }
 
 .book-group-card__frame {
@@ -1085,6 +1087,10 @@
 .book-group-card__open:active .book-group-card__frame {
   transform: translateY(-2px);
   transition-duration: 90ms;
+}
+
+.book-group-card__open:focus-visible {
+  outline: none;
 }
 
 .book-group-card__open:focus-visible .book-group-card__frame {

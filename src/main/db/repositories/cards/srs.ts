@@ -7,7 +7,9 @@ import type {
 import type { QueueRow } from '@core/srs/queue'
 import {
   createEncounterMatcher,
+  inflectionLemmaCandidates,
   matchEncounterPhrasesInText,
+  normalizeEncounterWord,
   parseEncounterPhrase,
   type EncounterMatcher
 } from '@core/text/encounter'
@@ -377,6 +379,101 @@ let phraseCacheDb: unknown = null
 let phraseCacheRevision = -1
 let phraseCacheMatcher: EncounterMatcher | null = null
 
+export type EncounterInflectionResolver = (word: string) => string | null
+
+interface ActiveWordIndex {
+  /** 库内所有未毕业单词的原始 lemma（小写） */
+  exact: Set<string>
+  /** 归一后的词形 → 库内原始 lemma 列表（处理弯/直撇号变体） */
+  byNorm: Map<string, string[]>
+  /** 词形族原形（base）→ 库内属于该词形族的未毕业单词 lemma 集合 */
+  byBase: Map<string, Set<string>>
+}
+
+let wordIndexCacheDb: unknown = null
+let wordIndexCacheRevision = -1
+let wordIndexCacheResolver: EncounterInflectionResolver | undefined = undefined
+let wordIndexCache: ActiveWordIndex | null = null
+
+function addToSetMap(map: Map<string, Set<string>>, key: string, value: string): void {
+  if (!key) return
+  let bucket = map.get(key)
+  if (!bucket) {
+    bucket = new Set()
+    map.set(key, bucket)
+  }
+  bucket.add(value)
+}
+
+function collectWordBases(word: string, resolveBase?: EncounterInflectionResolver): string[] {
+  const norm = normalizeEncounterWord(word)
+  if (!norm) return []
+  const bases = new Set<string>([norm])
+  if (resolveBase) {
+    const resolved = resolveBase(norm)
+    if (resolved) bases.add(normalizeEncounterWord(resolved))
+  } else {
+    for (const cand of inflectionLemmaCandidates(norm)) {
+      bases.add(cand.lemma)
+    }
+  }
+  return [...bases]
+}
+
+/** 缓存当前库内所有未毕业单词及其屈折词形族索引，随 wordKnowledgeRevision 同步失效 */
+function getActiveWordIndex(resolveBase?: EncounterInflectionResolver): ActiveWordIndex {
+  const db = getDb()
+  const rev = getWordKnowledgeRevision()
+  if (
+    wordIndexCache &&
+    wordIndexCacheDb === db &&
+    wordIndexCacheRevision === rev &&
+    wordIndexCacheResolver === resolveBase
+  ) {
+    return wordIndexCache
+  }
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT c.lemma
+         FROM cards c
+         JOIN cards_srs s ON s.card_id = c.id
+        WHERE c.kind = 'word'
+          AND c.lemma IS NOT NULL
+          AND instr(c.lemma, ' ') = 0
+          AND s.mastered = 0`
+    )
+    .all() as unknown as Array<{ lemma: string | null }>
+
+  const exact = new Set<string>()
+  const byNorm = new Map<string, string[]>()
+  const byBase = new Map<string, Set<string>>()
+
+  for (const row of rows) {
+    if (typeof row.lemma !== 'string') continue
+    const raw = row.lemma.trim().toLowerCase()
+    if (!raw) continue
+    exact.add(raw)
+    const norm = normalizeEncounterWord(raw)
+    if (norm) {
+      let list = byNorm.get(norm)
+      if (!list) {
+        list = []
+        byNorm.set(norm, list)
+      }
+      if (!list.includes(raw)) list.push(raw)
+      for (const base of collectWordBases(norm, resolveBase)) {
+        addToSetMap(byBase, base, raw)
+      }
+    }
+  }
+
+  wordIndexCache = { exact, byNorm, byBase }
+  wordIndexCacheDb = db
+  wordIndexCacheRevision = rev
+  wordIndexCacheResolver = resolveBase
+  return wordIndexCache
+}
+
 /** 缓存当前库内所有未毕业的多词词组匹配器，随 wordKnowledgeRevision 同步失效 */
 function getActivePhraseMatcher(): EncounterMatcher {
   const db = getDb()
@@ -408,32 +505,68 @@ function getActivePhraseMatcher(): EncounterMatcher {
 }
 
 /**
- * 「再遇见」单次查询：合并取出所有在学卡片（含单词与多词词组，用于今日提示词形集合），
+ * 「再遇见」单次查询：合并取出所有在学卡片（含单词、屈折词形与多词词组，用于今日提示词形集合），
  * 并在内存中拆出今日尚未加成过的活卡集合（走 idx_cards_lemma 部分索引）。
  */
 export function findEncounterByLemmas(
   lemmas: string[],
-  pageText?: string
+  pageText?: string,
+  resolveBase?: EncounterInflectionResolver
 ): {
   activeCards: CardWithContexts[]
   learningLemmas: string[]
 } {
   const lookupSet = new Set<string>()
+  const learningLemmas: string[] = []
+  const seenLearning = new Set<string>()
+  const pushLearning = (entry: string): void => {
+    if (!entry || seenLearning.has(entry) || learningLemmas.length >= 200) return
+    seenLearning.add(entry)
+    learningLemmas.push(entry)
+  }
+
+  const wordIndex = lemmas.length > 0 ? getActiveWordIndex(resolveBase) : null
+
   for (const raw of lemmas) {
-    const lemma = raw.trim().toLowerCase()
-    if (!lemma) continue
-    lookupSet.add(lemma)
-    // 兼容历史库里带弯撇号（reader’s）或直撇号（reader's）的词形
-    if (lemma.includes("'")) lookupSet.add(lemma.replace(/'/g, '\u2019'))
-    if (lemma.includes('\u2019') || lemma.includes('\u2018')) {
-      lookupSet.add(lemma.replace(/[\u2018\u2019]/g, "'"))
+    const word = raw.trim().toLowerCase()
+    if (!word) continue
+    const norm = normalizeEncounterWord(word)
+    if (!norm) continue
+
+    let matchedDirect = false
+    if (wordIndex) {
+      const directMatches = wordIndex.byNorm.get(norm)
+      if (directMatches?.length) {
+        matchedDirect = true
+        for (const dbLemma of directMatches) {
+          lookupSet.add(dbLemma)
+          pushLearning(dbLemma)
+        }
+      }
+
+      // 屈折词形族双向匹配：生词本里的 drench 命中正文 drenched，生词本里的 drenched 也命中正文 drench/drenching
+      let matchedInflection = false
+      for (const base of collectWordBases(norm, resolveBase)) {
+        const family = wordIndex.byBase.get(base)
+        if (!family) continue
+        for (const dbLemma of family) {
+          lookupSet.add(dbLemma)
+          matchedInflection = true
+        }
+      }
+      if (matchedInflection && !matchedDirect) {
+        // 把正文实际出现的屈折词形返回给渲染层，使书页里的 drenched 直接画上虚线下划线
+        pushLearning(norm)
+      }
     }
   }
+
   if (pageText) {
     const phraseMatcher = getActivePhraseMatcher()
     if (phraseMatcher.hasPhrases) {
       for (const hit of matchEncounterPhrasesInText(pageText, phraseMatcher, 200)) {
         lookupSet.add(hit)
+        pushLearning(hit)
       }
     }
   }
@@ -452,15 +585,8 @@ export function findEncounterByLemmas(
     .all(...normalized) as unknown as Array<CardWithContexts['card'] extends never ? never : Record<string, unknown>>
 
   const activeCards: CardWithContexts[] = []
-  const learningLemmas: string[] = []
-  const seen = new Set<string>()
   for (const row of rows) {
     const joined = row as unknown as Record<string, unknown> & { lemma: string | null; srs_updated_at: number | null }
-    const lemma = typeof joined.lemma === 'string' ? joined.lemma.trim().toLowerCase() : ''
-    if (lemma && !seen.has(lemma) && learningLemmas.length < 200) {
-      seen.add(lemma)
-      learningLemmas.push(lemma)
-    }
     const srsUpdatedAt = joined.srs_updated_at
     if (srsUpdatedAt === null || srsUpdatedAt === undefined || srsUpdatedAt < startOfDay) {
       const srs = toSrs({
@@ -509,12 +635,20 @@ export function findEncounterByLemmas(
   return { activeCards, learningLemmas }
 }
 
-export function findActiveByLemmas(lemmas: string[], pageText?: string): CardWithContexts[] {
-  return findEncounterByLemmas(lemmas, pageText).activeCards
+export function findActiveByLemmas(
+  lemmas: string[],
+  pageText?: string,
+  resolveBase?: EncounterInflectionResolver
+): CardWithContexts[] {
+  return findEncounterByLemmas(lemmas, pageText, resolveBase).activeCards
 }
 
-export function findLearningLemmas(lemmas: string[], pageText?: string): string[] {
-  return findEncounterByLemmas(lemmas, pageText).learningLemmas
+export function findLearningLemmas(
+  lemmas: string[],
+  pageText?: string,
+  resolveBase?: EncounterInflectionResolver
+): string[] {
+  return findEncounterByLemmas(lemmas, pageText, resolveBase).learningLemmas
 }
 
 /**

@@ -9,6 +9,7 @@ import type {
 import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES } from '@core/types'
 import { Icon } from './Icon'
 import { SlidingThumb } from './SlidingThumb'
+import { useCloseGuard } from '../lib/close-guard'
 import { useSlidingThumb } from '../lib/use-sliding-thumb'
 import '../styles/notes.css'
 
@@ -90,6 +91,7 @@ export default function NotesPanel(props: NotesPanelProps): React.JSX.Element {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [saving, setSaving] = useState(false)
+  useCloseGuard(editingId !== null, '有正在编辑的笔记尚未保存')
   const [filterMode, setFilterMode] = useState<NoteFilterMode>('all')
   const [pendingDelete, setPendingDelete] = useState<Highlight | null>(null)
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null)

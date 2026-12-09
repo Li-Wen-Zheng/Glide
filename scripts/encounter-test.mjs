@@ -14,6 +14,7 @@ import {
   createEncounterMatcher,
   extractEncounterWordsFromText,
   findEncounterSpansInBlock,
+  inflectionLemmaCandidates,
   matchEncounterPhrasesInText,
   mergeEncounterIntervals,
   normalizeEncounterWord,
@@ -62,7 +63,7 @@ const {
   findEncounterMatchAtPoint,
   paintEncounterMatches
 } = await import('../src/renderer/src/lib/encounter.ts')
-const { closeDb } = await import('../src/main/db/connection.ts')
+const { closeDb, getDb } = await import('../src/main/db/connection.ts')
 const { createCard, editCard } = await import('../src/main/db/repositories/cards/crud.ts')
 const { findEncounterByLemmas, writeSrs } = await import('../src/main/db/repositories/cards/srs.ts')
 
@@ -563,9 +564,84 @@ check('SQLite 仓库集成：新建/编辑/毕业多词词组卡后 findEncounte
       'a sweet orchestral cover version of the Beatles'
     )
     assert.deepEqual(hit5.learningLemmas, ['cover version'])
+
+    // 6. 屈折词形双向匹配：生词本加了 drench / freeze / hope，正文出现 drenched / drenching / frozen / hoped 全部命中并划整词；
+    //    且 hoped 归到 hope 不误撞 hop；生词本加了 strapped，正文出现 strap 也能反向命中
+    const drenchCard = createCard(
+      {
+        kind: 'word',
+        surface: 'drench',
+        lemma: 'drench',
+        gloss: '使湿透',
+        context: 'Rain will drench the earth.'
+      },
+      'main',
+      now
+    )
+    const freezeCard = createCard(
+      {
+        kind: 'word',
+        surface: 'freeze',
+        lemma: 'freeze',
+        gloss: '冻结',
+        context: 'Water will freeze.'
+      },
+      'main',
+      now
+    )
+    const hopCard = createCard(
+      {
+        kind: 'word',
+        surface: 'hop',
+        lemma: 'hop',
+        gloss: '单脚跳',
+        context: 'A rabbit can hop.'
+      },
+      'main',
+      now
+    )
+    assert.ok(drenchCard.created && freezeCard.created && hopCard.created)
+    // 把 drench 卡的 updated_at 拨回昨天，模拟次日再遇见 drenched 时触发稳定度加成
+    getDb()
+      .prepare('UPDATE cards_srs SET updated_at = ?, stability = 5 WHERE card_id = ?')
+      .run(now - 2 * 86_400_000, drenchCard.card.id)
+
+    const pageInflect = 'Cold November rains drenched the earth under a dome of frozen blue. She hoped to strap the bag.'
+    const hitInflect = findEncounterByLemmas(extractEncounterWordsFromText(pageInflect, 200), pageInflect)
+    assert.ok(hitInflect.learningLemmas.includes('drenched'), 'drench 卡片应命中正文 drenched')
+    assert.ok(hitInflect.learningLemmas.includes('frozen'), 'freeze 卡片应命中正文 frozen')
+    assert.ok(hitInflect.learningLemmas.includes('strap'), 'strapped 卡片应反向命中正文 strap')
+    assert.ok(!hitInflect.learningLemmas.includes('hoped'), 'CVC 保护：hop 卡片不应误命中 hoped')
+    assert.ok(
+      hitInflect.activeCards.some((item) => item.card.lemma === 'drench'),
+      'drenched 命中应同步给 drench 卡片触发再遇见加成'
+    )
+
+    // 标记 drench 毕业后，drenched 立即不再命中
+    writeSrs(drenchCard.card.id, { mastered: 1 })
+    const hitAfterMaster = findEncounterByLemmas(['drenched'], 'Cold rains drenched the earth.')
+    assert.ok(!hitAfterMaster.learningLemmas.includes('drenched'))
   } finally {
     closeDb()
   }
+})
+
+check('inflectionLemmaCandidates 覆盖常见屈折并避开 CVC 假碰撞', () => {
+  const lemmasOf = (w) => inflectionLemmaCandidates(w).map((c) => c.lemma)
+  assert.ok(lemmasOf('drenched').includes('drench'))
+  assert.ok(lemmasOf('drenching').includes('drench'))
+  assert.ok(lemmasOf('drenches').includes('drench'))
+  assert.ok(lemmasOf('studied').includes('study'))
+  assert.ok(lemmasOf('running').includes('run'))
+  assert.ok(lemmasOf('frozen').includes('freeze'))
+  assert.ok(lemmasOf('went').includes('go'))
+  assert.ok(lemmasOf("reader's").includes('reader'))
+  assert.ok(lemmasOf('hoped').includes('hope'))
+  assert.ok(!lemmasOf('hoped').includes('hop'), 'hoped 不应拆成 hop')
+  assert.ok(!lemmasOf('stared').includes('star'), 'stared 不应拆成 star')
+  // 不做宽泛派生词（-ly / -ness）
+  assert.equal(lemmasOf('actually').length, 0)
+  assert.equal(lemmasOf('happiness').length, 0)
 })
 
 console.log(`\nencounter-test: ${passed} passed, ${failures.length} failed`)

@@ -123,11 +123,14 @@ interface GlossRow {
   context: string
   updated_at: number
   book_title: string | null
+  lemma: string | null
+  surface: string | null
 }
 
 /** 个人释义的公共 SELECT：来源优先级写进 ORDER BY，LIMIT 1 直接拿最高优先级 */
 function personalGlossQuery(condition: string): string {
-  return `SELECT c.gloss, c.gloss_source, c.context, c.updated_at, b.title AS book_title
+  return `SELECT c.gloss, c.gloss_source, c.context, c.updated_at, b.title AS book_title,
+                 c.lemma, c.surface
             FROM cards c
             LEFT JOIN books b ON b.id = c.book_id
            WHERE c.kind IN ('word', 'phrase')
@@ -180,6 +183,7 @@ function queryPersonalGloss(normalized: string[]): PersonalGloss | null {
     source: best.gloss_source,
     bookTitle: best.book_title ?? null,
     context: (best.context ?? '').trim() || null,
+    lemma: (best.lemma ?? best.surface ?? '').trim() || null,
     updatedAt: best.updated_at
   }
 }

@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react'
 import { computePosition, flip, offset, shift } from '@floating-ui/dom'
 import type { VirtualElement } from '@floating-ui/dom'
 import type { DictLookupResult } from '@core/types'
+import { normalizeEncounterWord } from '@core/text/encounter'
 
 /**
  * Alt 悬停微型释义气泡（docs/可优化项 1）。
@@ -38,6 +39,8 @@ interface HoverGlossProps {
 interface GlossState {
   key: string
   word: string
+  /** 命中的生词本词条原形与当前悬停词形不同时展示（如 drenched → drench） */
+  cardLemma: string | null
   text: string
 }
 
@@ -83,9 +86,16 @@ export default function HoverGloss({ target }: HoverGlossProps): React.JSX.Eleme
           return
         }
         const text = glossTextFrom(result)
+        const rawCardLemma = result.personalGloss?.lemma?.trim() || null
+        const cardLemma =
+          rawCardLemma &&
+          normalizeEncounterWord(rawCardLemma) !== normalizeEncounterWord(targetWord)
+            ? rawCardLemma
+            : null
         setGloss({
           key: targetKey,
           word: targetWord,
+          cardLemma,
           text: text || (result.found ? '暂无释义' : '词库未收录')
         })
       } catch {
@@ -149,6 +159,9 @@ export default function HoverGloss({ target }: HoverGlossProps): React.JSX.Eleme
       aria-hidden="true"
     >
       <span className="hover-gloss__word">{gloss.word}</span>
+      {gloss.cardLemma && (
+        <span className="hover-gloss__form">→ {gloss.cardLemma}</span>
+      )}
       <span className="hover-gloss__gloss" title={gloss.text}>
         {gloss.text}
       </span>

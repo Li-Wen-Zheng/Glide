@@ -35,11 +35,13 @@ import {
 } from '@core/shortcuts'
 import {
   setAppearanceDictCardTilt,
+  setAppearanceFollowSystemTheme,
   setAppearanceLibraryCardFloat,
   setAppearanceMotion,
   setAppearanceNoteColor,
   setAppearanceNoteStyle,
   setAppearancePinPanels,
+  setAppearanceReopenLastBook,
   setAppearanceTheme,
   useAppearance
 } from '../../lib/appearance'
@@ -207,6 +209,24 @@ export default function SettingsAppearanceTab({
     }
   }
 
+  const changeFollowSystemTheme = async (): Promise<void> => {
+    setThemeError(null)
+    try {
+      await setAppearanceFollowSystemTheme(true)
+    } catch {
+      setThemeError('没能开启跟随系统主题，已恢复上一个选择。')
+    }
+  }
+
+  const changeReopenLastBook = async (enabled: boolean): Promise<void> => {
+    setPinPanelsError(null)
+    try {
+      await setAppearanceReopenLastBook(enabled)
+    } catch {
+      setPinPanelsError('没能保存启动恢复设置，已恢复上一个选择。')
+    }
+  }
+
   const changeNoteStyle = async (style: HighlightStyle): Promise<void> => {
     setNoteStyleError(null)
     try {
@@ -276,11 +296,11 @@ export default function SettingsAppearanceTab({
           主题
         </h3>
         <p className="settings-hint">
-          三档配色同时作用于书库、设置页和阅读器，选中后立即保存。
+          三档配色同时作用于书库、设置页和阅读器，也支持跟随系统深浅色自动切换。
         </p>
         <div className="settings-modifiers" role="group" aria-label="全局主题">
           {THEMES.map((item) => {
-            const active = appearance.theme === item.key
+            const active = !appearance.followSystemTheme && appearance.theme === item.key
             return (
               <button
                 key={item.key}
@@ -299,6 +319,22 @@ export default function SettingsAppearanceTab({
               </button>
             )
           })}
+          <button
+            type="button"
+            className={`settings-theme-option${appearance.followSystemTheme ? ' is-active' : ''}`}
+            data-theme-option="system"
+            aria-pressed={appearance.followSystemTheme}
+            onClick={() => void changeFollowSystemTheme()}
+          >
+            <span
+              className="settings-theme-option__swatch settings-theme-option__swatch--system"
+              aria-hidden="true"
+            />
+            跟随系统
+            {appearance.followSystemTheme
+              ? `（当前${appearance.theme === 'dark' ? '夜间' : '纸白'}）`
+              : ''}
+          </button>
         </div>
         {themeError && (
           <div className="notice notice--bad" role="alert">
@@ -395,6 +431,26 @@ export default function SettingsAppearanceTab({
             点一下停靠到右侧分栏（同一时间只停靠一个面板），再点「取消固定」回到浮窗。
             <br />
             停靠时正文页收窄、翻页与页码按收窄后的版心计算，分栏不参与翻页截图。
+          </span>
+        </div>
+
+        <div className="field" data-setting="reopenLastBook">
+          <span className="field__label">启动时恢复上次阅读的书</span>
+          <div className="settings-modifiers" role="group" aria-label="启动时恢复上次阅读的书">
+            {[true, false].map((enabled) => (
+              <button
+                key={String(enabled)}
+                type="button"
+                className={`btn btn--small${appearance.reopenLastBook === enabled ? ' is-active' : ''}`}
+                aria-pressed={appearance.reopenLastBook === enabled}
+                onClick={() => void changeReopenLastBook(enabled)}
+              >
+                {enabled ? '开' : '关'}
+              </button>
+            ))}
+          </div>
+          <span className="field__hint">
+            默认开。如果关闭软件时正在阅读某本书，下次启动会直接回到那本书；先退回书库再关闭，则下次停在书库。
           </span>
         </div>
 

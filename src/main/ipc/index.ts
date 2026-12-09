@@ -1,7 +1,8 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
-import { unlinkSync } from 'node:fs'
+import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { mkdirSync, unlinkSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import type {
+  AppCacheTarget,
   AppearanceSettings,
   BookMeta,
   BookPageMap,
@@ -45,6 +46,21 @@ import { registerReviewIpc } from './review'
 import { registerTranslateIpc } from './translate'
 import { registerTtsIpc } from './tts'
 import { titleBarOverlay, usesCustomChrome, type TitleBarTone } from '../window-chrome'
+import { dataDir } from '../paths'
+import { refreshWindowsJumpList } from '../jump-list'
+import {
+  consumeLaunchIntents,
+  setCloseGuard,
+  setKeepAwake
+} from '../app-runtime'
+import {
+  checkForAppUpdate,
+  clearCacheTarget,
+  exportDiagnosticsBundle,
+  getAppInfo,
+  getStorageStats,
+  logsDir
+} from '../services/maintenance'
 import log from '../logger'
 
 const READER_STYLE_KEY = 'reader_style'
@@ -156,6 +172,73 @@ function readShortcuts(): ShortcutMap {
 export function registerIpc(): void {
   ipcMain.handle('app:get-version', () => app.getVersion())
   ipcMain.handle('app:get-data-dir', () => app.getPath('userData'))
+  ipcMain.handle('app:get-info', () => getAppInfo())
+
+  ipcMain.handle('app:open-data-dir', async () => {
+    await shell.openPath(dataDir())
+  })
+
+  ipcMain.handle('app:open-logs-dir', async () => {
+    const dir = logsDir()
+    mkdirSync(dir, { recursive: true })
+    await shell.openPath(dir)
+  })
+
+  ipcMain.handle('app:open-external', async (_event, url: unknown) => {
+    if (typeof url !== 'string') return
+    if (!/^https?:\/\//i.test(url)) return
+    await shell.openExternal(url)
+  })
+
+  ipcMain.handle('app:get-system-theme', () =>
+    nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+  )
+
+  ipcMain.handle('app:is-fullscreen', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return win && !win.isDestroyed() ? win.isFullScreen() : false
+  })
+
+  ipcMain.handle('app:set-fullscreen', (event, flag: unknown) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed()) return false
+    const next = Boolean(flag)
+    win.setFullScreen(next)
+    return win.isFullScreen()
+  })
+
+  ipcMain.handle('app:toggle-fullscreen', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    if (!win || win.isDestroyed()) return false
+    win.setFullScreen(!win.isFullScreen())
+    return win.isFullScreen()
+  })
+
+  ipcMain.on('app:set-keep-awake', (_event, active: unknown) => {
+    setKeepAwake(Boolean(active))
+  })
+
+  ipcMain.on('app:set-close-guard', (_event, reason: unknown) => {
+    setCloseGuard(typeof reason === 'string' ? reason : null)
+  })
+
+  ipcMain.handle('app:consume-launch-intents', () => consumeLaunchIntents())
+
+  ipcMain.handle('app:get-storage-stats', () => getStorageStats())
+
+  ipcMain.handle('app:clear-cache', (_event, target: unknown) => {
+    if (target !== 'covers' && target !== 'tts' && target !== 'logs') {
+      return getStorageStats()
+    }
+    return clearCacheTarget(target as AppCacheTarget)
+  })
+
+  ipcMain.handle('app:check-update', () => checkForAppUpdate())
+
+  ipcMain.handle('app:export-diagnostics', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    return exportDiagnosticsBundle(win)
+  })
 
   /**
    * 隐藏系统标题栏后，原生窗口按钮是直接压在页面上的：夜间阅读时纸底变深，
@@ -174,7 +257,11 @@ export function registerIpc(): void {
     return booksRepo.listBooks()
   })
 
-  ipcMain.handle('books:import', (_e, name: string, bytes: Uint8Array) => importBook(name, bytes))
+  ipcMain.handle('books:import', async (_e, name: string, bytes: Uint8Array) => {
+    const result = await importBook(name, bytes)
+    refreshWindowsJumpList()
+    return result
+  })
 
   // 开书是用户点了就等着的事：异步读，别让大 PDF / CBZ 把主线程整块卡住
   ipcMain.handle('books:read', async (_e, id: string) => {
@@ -197,7 +284,10 @@ export function registerIpc(): void {
     }
   )
 
-  ipcMain.handle('books:touch', (_e, id: string) => booksRepo.markOpened(id))
+  ipcMain.handle('books:touch', (_e, id: string) => {
+    booksRepo.markOpened(id)
+    refreshWindowsJumpList()
+  })
 
   ipcMain.handle('books:reorder', (_e, orderedIds: string[]) => {
     if (!Array.isArray(orderedIds)) return
@@ -233,19 +323,31 @@ export function registerIpc(): void {
     booksRepo.assignBooksToGroup(cleanIds, cleanGroup)
   })
 
-  ipcMain.handle('books:remove', (_e, id: string) => {
+  ipcMain.handle('books:remove', async (_e, id: string) => {
     const files = booksRepo.deleteBook(id)
     dropCoverThumb(id)
     // 书没了，页数缓存也跟着清掉，别在 settings 里留孤儿
     settingsRepo.deleteSetting(PAGE_MAP_PREFIX + id)
-    for (const file of [files.file, files.cover]) {
-      if (!file) continue
+    // 原书文件优先移至系统回收站，降低误删不可挽回的风险；失败时再回落 unlinkSync
+    if (files.file) {
       try {
-        unlinkSync(file)
+        await shell.trashItem(files.file)
       } catch {
-        // 文件可能已被用户删除，或仍被占用；记录已清掉就算完成
+        try {
+          unlinkSync(files.file)
+        } catch {
+          // 文件可能已被用户删除，或仍被占用；记录已清掉就算完成
+        }
       }
     }
+    if (files.cover) {
+      try {
+        unlinkSync(files.cover)
+      } catch {
+        // 封面删除失败不影响主流程
+      }
+    }
+    refreshWindowsJumpList()
   })
 
   ipcMain.handle('progress:get', (_e, bookId: string) => progressRepo.getProgress(bookId))

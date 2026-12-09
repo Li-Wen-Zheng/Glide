@@ -21,15 +21,17 @@ import { SlidingThumb } from './SlidingThumb'
 import { useSlidingThumb } from '../lib/use-sliding-thumb'
 import { useReducedMotion } from '../lib/reduced-motion'
 import { useBackdropDismiss } from '../lib/use-modal-close'
+import { useCloseGuard } from '../lib/close-guard'
 import { withTimeout } from './settings/SettingsShared'
 import SettingsAppearanceTab from './settings/SettingsAppearanceTab'
 import SettingsDictionaryTab from './settings/SettingsDictionaryTab'
 import SettingsModelTab from './settings/SettingsModelTab'
 import SettingsTtsTab from './settings/SettingsTtsTab'
 import SettingsBackupTab from './settings/SettingsBackupTab'
+import SettingsAboutTab from './settings/SettingsAboutTab'
 import '../styles/settings.css'
 
-export type SettingsTab = 'appearance' | 'model' | 'dictionary' | 'tts' | 'backup'
+export type SettingsTab = 'appearance' | 'model' | 'dictionary' | 'tts' | 'backup' | 'about'
 
 interface SettingsDialogProps {
   onClose: () => void
@@ -47,7 +49,8 @@ const TABS: Array<{ id: SettingsTab; label: string; hint: string; icon: IconName
   { id: 'dictionary', label: '词典配置', hint: '快捷查词与词库', icon: 'dict' },
   { id: 'tts', label: '朗读', hint: 'Edge', icon: 'speaker' },
   // 备份/恢复只有 Electron 桌面版有（主进程 + 系统对话框），浏览器不显示
-  { id: 'backup', label: '备份 / 恢复', hint: '导出与还原', icon: 'upload' }
+  { id: 'backup', label: '备份 / 恢复', hint: '快照与存储', icon: 'upload' },
+  { id: 'about', label: '关于', hint: '版本 · 更新 · 诊断', icon: 'info' }
 ]
 
 function toPromptDrafts(prompts: AiPromptOverrides): AiPromptOverrides {
@@ -99,6 +102,7 @@ export default function SettingsDialog({
   const [ttsCache, setTtsCache] = useState<TtsCacheInfo>({ files: 0, bytes: 0 })
   const [closing, setClosing] = useState(false)
   const [confirmClose, setConfirmClose] = useState(false)
+  const [copiedPath, setCopiedPath] = useState(false)
   /** 右栏二级菜单里当前高亮的分组 */
   const [activeSection, setActiveSection] = useState('')
 
@@ -205,6 +209,8 @@ export default function SettingsDialog({
       thinking !== initialAi.thinking ||
       apiKey.trim().length > 0 ||
       promptsDirty)
+
+  useCloseGuard(aiDirty, '设置页里的模型配置还有未保存的修改')
 
   const updatePromptDraft = (kind: AiPromptKind, value: string): void => {
     setPromptSavedNotice(null)
@@ -382,7 +388,19 @@ export default function SettingsDialog({
       ]
     }
     if (activeTab === 'backup') {
-      return [{ id: 'settings-sec-backup', label: '备份 / 恢复' }]
+      return [
+        { id: 'settings-sec-backup', label: '备份 / 恢复' },
+        { id: 'settings-sec-auto-backup', label: '自动备份与提醒' },
+        { id: 'settings-sec-storage', label: '存储与缓存' }
+      ]
+    }
+    if (activeTab === 'about') {
+      return shell === 'electron'
+        ? [
+            { id: 'settings-sec-about-version', label: '版本与更新' },
+            { id: 'settings-sec-about-diag', label: '诊断与排障' }
+          ]
+        : [{ id: 'settings-sec-about-version', label: '版本与更新' }]
     }
     return [
       { id: 'settings-sec-tts-engine', label: '朗读引擎' },
@@ -703,6 +721,7 @@ export default function SettingsDialog({
                   />
                 )}
                 {activeTab === 'backup' && <SettingsBackupTab />}
+                {activeTab === 'about' && <SettingsAboutTab shell={shell} />}
               </div>
             </div>
 
@@ -730,10 +749,42 @@ export default function SettingsDialog({
               </div>
             )}
 
-            <p className="settings-meta">
-              数据目录：
-              <code title={dataDir}>{dataDir || '读取中…'}</code>
-            </p>
+            <div className="settings-meta">
+              <span className="settings-meta__path">
+                数据目录：
+                <code title={dataDir}>{dataDir || '读取中…'}</code>
+              </span>
+              {shell === 'electron' && dataDir && (
+                <div className="settings-meta__actions">
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small"
+                    onClick={() => void window.api.app.openDataDir()}
+                  >
+                    打开目录
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(dataDir).then(() => {
+                        setCopiedPath(true)
+                        window.setTimeout(() => setCopiedPath(false), 1800)
+                      })
+                    }}
+                  >
+                    {copiedPath ? '已复制' : '复制路径'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--small"
+                    onClick={() => void window.api.app.openLogsDir()}
+                  >
+                    日志目录
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>

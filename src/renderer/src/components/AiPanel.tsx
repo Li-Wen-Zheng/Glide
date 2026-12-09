@@ -327,6 +327,8 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
 
   const [nonce, setNonce] = useState(0)
   const [copied, setCopied] = useState(false)
+  const [fontMenuOpen, setFontMenuOpen] = useState(false)
+  const fontWrapRef = useRef<HTMLDivElement | null>(null)
   /** 独立伴读窗内的右键快捷菜单（主窗口走 Reader 的 SelectionMenu，外窗自备轻量菜单） */
   const [localMenu, setLocalMenu] = useState<{
     x: number
@@ -675,6 +677,28 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     if (next !== fontSize) onFontSize(next)
   }
 
+  useEffect(() => {
+    if (!fontMenuOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      const target = event.target as Node | null
+      if (fontWrapRef.current && target && fontWrapRef.current.contains(target)) return
+      setFontMenuOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setFontMenuOpen(false)
+      }
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [fontMenuOpen])
+
   /**
    * 右键取词 / 取词组。自动把词条联动匹配到本次查询的文章原句（而非 AI 解释 Markdown 行）；
    * 主窗口交给阅读器 SelectionMenu，独立伴读窗则在面板内弹出轻量菜单（支持加入复习 / 查词 / 复制）。
@@ -834,7 +858,6 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
               </button>
             </div>
           )}
-          {meta.model && <span className="ai-panel__model">{meta.model}</span>}
           <div className="ai-panel__right">
             {detached && companionHeaderControls}
             {!detached && detachable && onDetach && (
@@ -862,6 +885,73 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
                 {pinned ? '取消固定' : '固定到右侧'}
               </button>
             )}
+            <div
+              className="ai-panel__font-wrap"
+              ref={fontWrapRef}
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className={`ai-panel__tool-btn ai-panel__font-trigger${fontMenuOpen ? ' is-active' : ''}`}
+                onClick={() => setFontMenuOpen((open) => !open)}
+                aria-expanded={fontMenuOpen}
+                aria-label="调整字号"
+                title={`调整解释字号（当前 ${fontSize}px）`}
+              >
+                Aa
+              </button>
+              <div
+                className={`ai-panel__font-popover${fontMenuOpen ? ' is-open' : ''}`}
+                role="group"
+                aria-label="解释字号"
+                aria-hidden={!fontMenuOpen}
+              >
+                <div className="ai-panel__font">
+                  <button
+                    type="button"
+                    className="ai-panel__font-btn"
+                    tabIndex={fontMenuOpen ? 0 : -1}
+                    onClick={() => changeFont(-1)}
+                    disabled={fontSize <= AI_FONT_SIZE_MIN}
+                    title="字号减小"
+                    aria-label="字号减小"
+                  >
+                    A−
+                  </button>
+                  <span className="ai-panel__font-value" aria-label="当前字号">
+                    {fontSize}
+                  </span>
+                  <button
+                    type="button"
+                    className="ai-panel__font-btn"
+                    tabIndex={fontMenuOpen ? 0 : -1}
+                    onClick={() => changeFont(1)}
+                    disabled={fontSize >= AI_FONT_SIZE_MAX}
+                    title="字号增大"
+                    aria-label="字号增大"
+                  >
+                    A+
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn btn--ghost btn--small ai-panel__close"
+              onClick={onClose}
+              title="关闭（Esc）"
+              aria-label="关闭"
+            >
+              <Icon name="close" size={14} />
+              <span className="ai-panel__sr-only">关闭</span>
+            </button>
+          </div>
+        </header>
+
+      {/* 顶部固定区：答案里不再复述原文，原文只在这里展示一次；右侧直接提供原文朗读与快捷键提示 */}
+      <div className="ai-panel__quote" ref={quoteWrapRef}>
+        <div className="ai-panel__quote-head">
+          <span className="ai-panel__quote-label">原文</span>
           <button
             type="button"
             className={speakClass}
@@ -873,41 +963,18 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
             {speech.phase === 'loading' ? (
               <span className="ai-panel__speak-spin" aria-hidden="true" />
             ) : (
-              <Icon name={speech.phase === 'playing' ? 'pause' : 'speaker'} size={14} />
+              <Icon name={speech.phase === 'playing' ? 'pause' : 'speaker'} size={13} />
             )}
-          </button>
-          <div className="ai-panel__font" role="group" aria-label="解释字号">
-            <button
-              className="ai-panel__font-btn"
-              onClick={() => changeFont(-1)}
-              disabled={fontSize <= AI_FONT_SIZE_MIN}
-              title="字号减小"
-              aria-label="字号减小"
-            >
-              A−
-            </button>
-            <span className="ai-panel__font-value" aria-label="当前字号">
-              {fontSize}
+            <span className="ai-panel__speak-text">
+              {speech.phase === 'playing'
+                ? '暂停'
+                : speech.phase === 'paused'
+                  ? '继续'
+                  : '朗读'}
             </span>
-            <button
-              className="ai-panel__font-btn"
-              onClick={() => changeFont(1)}
-              disabled={fontSize >= AI_FONT_SIZE_MAX}
-              title="字号增大"
-              aria-label="字号增大"
-            >
-              A+
-            </button>
-          </div>
-          <button className="btn btn--ghost btn--small" onClick={onClose} title="关闭">
-            关闭
+            {speakKey && <kbd className="ai-panel__speak-kbd">{speakKey}</kbd>}
           </button>
         </div>
-      </header>
-
-      {/* 顶部固定区：答案里不再复述原文，原文只在这里展示一次；底部手柄支持上下调节高度 */}
-      <div className="ai-panel__quote" ref={quoteWrapRef}>
-        <span className="ai-panel__quote-label">原文</span>
         <div
           ref={quoteSelectionRef}
           className="ai-panel__selection"
@@ -1192,11 +1259,13 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
       )}
 
       <footer className="ai-panel__footer">
-        <span className="ai-panel__meta">
+        <span className="ai-panel__meta" title={meta.model || undefined}>
           {isTranslate && phase === 'loading' && '正在翻译…'}
           {!isTranslate && backbone && '主干拆解 · '}
-          {meta.fromCache && '来自缓存 · '}
-          {typeof meta.latencyMs === 'number' && !meta.fromCache && `${(meta.latencyMs / 1000).toFixed(1)}s · `}
+          {meta.model && `${meta.model}${meta.fromCache || typeof meta.latencyMs === 'number' || meta.outputTokens ? ' · ' : ''}`}
+          {meta.fromCache && '来自缓存'}
+          {meta.fromCache && meta.outputTokens ? ' · ' : ''}
+          {typeof meta.latencyMs === 'number' && !meta.fromCache && `${(meta.latencyMs / 1000).toFixed(1)}s${meta.outputTokens ? ' · ' : ''}`}
           {meta.outputTokens ? `${meta.outputTokens} tokens` : ''}
           {meta.aborted ? ' · 已取消' : ''}
         </span>

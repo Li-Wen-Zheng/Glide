@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { CardCatalogCard, CardEditInput, CardKind } from '@core/types'
 import { Icon } from '../Icon'
 import { useAnimatedHeight } from '../../lib/use-animated-height'
+import { useCloseGuard } from '../../lib/close-guard'
 import { useModalClose } from '../../lib/use-modal-close'
 
 export interface EditableCardTarget {
@@ -42,6 +43,13 @@ export default function CardEditModal({
   const [chapterLabel, setChapterLabel] = useState(card.chapterLabel)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const isDirty =
+    surface !== card.surface ||
+    gloss !== card.gloss ||
+    context !== card.context ||
+    contextTranslation !== card.contextTranslation ||
+    chapterLabel !== card.chapterLabel
+  useCloseGuard(isDirty, '卡片修改尚未保存')
   const { closing, beginClose } = useModalClose(onClose, saving)
   const modalRef = useRef<HTMLDivElement | null>(null)
 

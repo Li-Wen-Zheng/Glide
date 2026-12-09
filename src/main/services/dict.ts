@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
+import { inflectionLemmaCandidates, normalizeEncounterWord } from '@core/text/encounter'
 import { morphCandidates, type MorphCandidate, type MorphPos } from '@core/text/morphology'
 import type {
   DictCognate,
@@ -43,6 +44,8 @@ interface DictHandle {
 
 let handle: DictHandle | null = null
 let failed: string | null = null
+const INFLECTION_CACHE_LIMIT = 8192
+const inflectionBaseCache = new Map<string, string | null>()
 
 function open(): DictHandle | null {
   if (handle) return handle
@@ -567,6 +570,45 @@ function findCognate(h: DictHandle, query: string, entryLemma: string | null): D
 }
 
 /**
+ * 屈折词形归并到词库原形（供「再遇见」词形族匹配与查词关联生词本用）。
+ *
+ * 与 findEntryRow 不同：像 `drenched` / `studied` / `running` / `frozen` 这类分词形容词在词库里有独立词条，
+ * findEntryRow 会直接返回它自己；这里显式先查 dict_form，再拿纯屈折候选回查 dict_entry
+ * （动词后缀要求词根带动词义项，避免 thing→the、morning→morn 这类误归并）。
+ */
+export function resolveInflectionBase(raw: string): string | null {
+  const word = normalizeEncounterWord(raw)
+  if (!word || !/^[a-z]{2,32}(?:'s)?$/.test(word)) return null
+  if (inflectionBaseCache.has(word)) return inflectionBaseCache.get(word) ?? null
+
+  const h = open()
+  if (!h) return null
+
+  let resolved: string | null = null
+  const fromForm = findLemmaByForm(h, word)
+  if (fromForm) {
+    const row = resolveFormRow(h, word, fromForm)
+    if (row && row.lemma !== word) resolved = row.lemma
+  }
+
+  if (!resolved) {
+    for (const cand of inflectionLemmaCandidates(word)) {
+      const row = findByLemma(h, cand.lemma)
+      if (!row || row.lemma === word) continue
+      if (cand.kind === 'verb' && !hasVerbSense(row)) continue
+      resolved = row.lemma
+      break
+    }
+  }
+
+  if (inflectionBaseCache.size >= INFLECTION_CACHE_LIMIT) {
+    inflectionBaseCache.clear()
+  }
+  inflectionBaseCache.set(word, resolved)
+  return resolved
+}
+
+/**
  * 给查词结果补上个人释义与同源词。
  *
  * bestGloss 是对外承诺的「卡片上直接显示的那一行」：个人释义优先，否则词库首义，
@@ -574,7 +616,8 @@ function findCognate(h: DictHandle, query: string, entryLemma: string | null): D
  */
 function decorate(h: DictHandle, result: DictLookupResult): DictLookupResult {
   const entryLemma = result.entry?.lemma ?? null
-  const personalGloss = readPersonalGloss([result.query, entryLemma ?? ''])
+  const inflectionBase = resolveInflectionBase(result.query)
+  const personalGloss = readPersonalGloss([result.query, entryLemma ?? '', inflectionBase ?? ''])
   const bestGloss = personalGloss?.text ?? (result.entry ? firstGloss(result.entry) : '')
   let cognate: DictCognate | null = null
   try {
@@ -630,4 +673,5 @@ export function closeDict(): void {
   handle?.db.close()
   handle = null
   failed = null
+  inflectionBaseCache.clear()
 }

@@ -20,11 +20,14 @@ import { dirname, join, resolve } from 'node:path'
 import { Unzip, UnzipInflate, Zip, ZipDeflate, ZipPassThrough } from 'fflate'
 import type { UnzipDecoderConstructor } from 'fflate'
 import type {
+  AutoBackupConfig,
+  AutoBackupRunResult,
   BackupFileEntry,
   BackupManifest,
   BackupPreview,
   BackupRestoreOutcome
 } from '@core/types'
+import { DEFAULT_AUTO_BACKUP, normalizeAutoBackupConfig } from '@core/types'
 import { booksDir, coverCacheDir, coversDir, dataDir, dbFile } from '../paths'
 import { closeDb, getDb } from '../db/connection'
 import { invalidateWordKnowledgeCache } from '../db/repositories/wordKnowledge'
@@ -51,6 +54,16 @@ const DB_ENTRY = 'glide.db'
 const LIBRARY_PREFIX = 'library/'
 const DEVICE_ID_KEY = 'device_id'
 const BACKUP_DIR_KEY = 'backup_dir'
+const AUTO_BACKUP_CONFIG_KEY = 'auto_backup_config'
+const AUTO_BACKUP_PREFIX = 'Glide-auto-'
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** 备份 / 恢复进行中的引用计数：用于关闭窗口前保护，避免半途退出写坏快照 */
+let backupBusyCount = 0
+
+export function isBackupBusy(): boolean {
+  return backupBusyCount > 0
+}
 const MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 /** fflate 写 zip 不支持 ZIP64，超过这个量级直接拒绝，别生成坏备份 */
 const MAX_ENTRY_COUNT = 65535
@@ -286,6 +299,7 @@ export async function createBackup(targetPath: string): Promise<CreateBackupSumm
 
   const tmp = `${target}.tmp-${randomUUID()}`
   const snapshot = join(dataDir(), `.backup-snapshot-${randomUUID()}.db`)
+  backupBusyCount += 1
 
   try {
     // 1. 一致性快照；不复制使用中的 db/wal
@@ -325,9 +339,11 @@ export async function createBackup(targetPath: string): Promise<CreateBackupSumm
     renameOrCopy(tmp, target)
 
     const size = statSync(target).size
+    recordBackupTimestamp(Date.now())
     log.info('backup created', { target, bytes: size, files: files.length })
     return { path: target, bytes: size, fileCount: files.length, createdAt: manifest.createdAt }
   } finally {
+    backupBusyCount = Math.max(0, backupBusyCount - 1)
     rmSync(snapshot, { force: true })
     rmSync(tmp, { force: true })
   }
@@ -663,6 +679,7 @@ function clearCoverThumbCache(): void {
  */
 export async function restoreBackup(zipPath: string): Promise<BackupRestoreOutcome> {
   let tempDir: string | null = null
+  backupBusyCount += 1
   try {
     const target = resolve(zipPath)
     const preview = await inspectBackup(target)
@@ -744,6 +761,112 @@ export async function restoreBackup(zipPath: string): Promise<BackupRestoreOutco
     log.warn('backup restore failed', { zipPath, message })
     return { ok: false, error: message }
   } finally {
+    backupBusyCount = Math.max(0, backupBusyCount - 1)
     if (tempDir) rmSync(tempDir, { recursive: true, force: true })
+  }
+}
+
+// ---------------------------------------------------------------- 自动定期备份与提醒
+
+export function getAutoBackupConfig(): AutoBackupConfig {
+  try {
+    const raw = readSetting(AUTO_BACKUP_CONFIG_KEY)
+    if (!raw) return { ...DEFAULT_AUTO_BACKUP }
+    return normalizeAutoBackupConfig(JSON.parse(raw))
+  } catch {
+    return { ...DEFAULT_AUTO_BACKUP }
+  }
+}
+
+export function saveAutoBackupConfig(patch: Partial<AutoBackupConfig>): AutoBackupConfig {
+  const current = getAutoBackupConfig()
+  const next = normalizeAutoBackupConfig({ ...current, ...patch })
+  writeSetting(AUTO_BACKUP_CONFIG_KEY, JSON.stringify(next))
+  return next
+}
+
+export function recordBackupTimestamp(timestamp = Date.now()): void {
+  try {
+    const current = getAutoBackupConfig()
+    writeSetting(
+      AUTO_BACKUP_CONFIG_KEY,
+      JSON.stringify({ ...current, lastBackupAt: Math.round(timestamp) })
+    )
+  } catch (error) {
+    log.warn('recordBackupTimestamp failed', error)
+  }
+}
+
+function autoBackupFileName(): string {
+  const now = new Date()
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return `${AUTO_BACKUP_PREFIX}${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.zip`
+}
+
+function pruneOldAutoBackups(dir: string, keepCount: number): number {
+  if (!existsSync(dir)) return 0
+  const files: Array<{ path: string; mtimeMs: number }> = []
+  try {
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(AUTO_BACKUP_PREFIX) || !name.endsWith('.zip')) continue
+      const full = join(dir, name)
+      try {
+        const st = statSync(full)
+        if (st.isFile()) files.push({ path: full, mtimeMs: st.mtimeMs })
+      } catch {
+        // 忽略不可读文件
+      }
+    }
+  } catch {
+    return 0
+  }
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  let pruned = 0
+  for (const stale of files.slice(Math.max(1, keepCount))) {
+    try {
+      rmSync(stale.path, { force: true })
+      pruned += 1
+    } catch {
+      // 文件被占用时下次再清
+    }
+  }
+  return pruned
+}
+
+/**
+ * 执行自动备份：`force = false` 时仅在已开启且距上次备份超过 intervalDays 时执行；
+ * `force = true` 为用户点击「立即执行一次」。
+ */
+export async function runAutoBackup(force = false): Promise<AutoBackupRunResult> {
+  const cfg = getAutoBackupConfig()
+  if (!cfg.dir) {
+    return force
+      ? { ok: false, error: '请先选择自动备份存放目录' }
+      : { ok: true, skipped: true }
+  }
+  if (!force) {
+    if (!cfg.enabled) return { ok: true, skipped: true }
+    const elapsed = cfg.lastBackupAt ? Date.now() - cfg.lastBackupAt : Number.POSITIVE_INFINITY
+    if (elapsed < cfg.intervalDays * DAY_MS) {
+      return { ok: true, skipped: true }
+    }
+  }
+
+  try {
+    mkdirSync(cfg.dir, { recursive: true })
+    const target = join(cfg.dir, autoBackupFileName())
+    const summary = await createBackup(target)
+    const prunedCount = pruneOldAutoBackups(cfg.dir, cfg.keepCount)
+    log.info('auto backup finished', { target: summary.path, bytes: summary.bytes, prunedCount })
+    return {
+      ok: true,
+      path: summary.path,
+      bytes: summary.bytes,
+      prunedCount
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    log.warn('auto backup failed', message)
+    return { ok: false, error: message }
   }
 }

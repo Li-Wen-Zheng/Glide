@@ -7,6 +7,8 @@ import { Icon } from './Icon'
 interface SearchPanelProps {
   view: FoliateViewElement | null
   onClose: () => void
+  /** 即将跳转到命中位置前回调（供阅读器记录跳转前出发位） */
+  onBeforeJump?: () => void
   /** 跳转成功后由阅读器收起面板（搜索是"找一处就走"，不像目录要连着点） */
   onJumped?: () => void
 }
@@ -38,7 +40,12 @@ type Status = 'indexing' | 'ready' | 'error' | 'no-view'
  * 跳转不自己算 CFI，交给 lib/book-search 的 jump()：重新打开该章、按段内偏移建 Range、
  * 再由 foliate 转 CFI——这样和书签/进度用的是同一套定位。
  */
-export default function SearchPanel({ view, onClose, onJumped }: SearchPanelProps): React.JSX.Element {
+export default function SearchPanel({
+  view,
+  onClose,
+  onBeforeJump,
+  onJumped
+}: SearchPanelProps): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [hits, setHits] = useState<SearchHit[]>([])
   const [activeIdx, setActiveIdx] = useState(-1)
@@ -95,6 +102,7 @@ export default function SearchPanel({ view, onClose, onJumped }: SearchPanelProp
     setJumping(true)
     setJumpError(null)
     try {
+      onBeforeJump?.()
       await index.jump(hit, query)
       onJumped?.()
     } catch (error) {

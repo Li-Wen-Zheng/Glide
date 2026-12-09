@@ -42,6 +42,28 @@ win:
         - x64
   artifactName: ${productName}-${version}-setup.${ext}
 
+fileAssociations:
+  - ext: epub
+    name: EPUB 电子书
+    description: EPUB E-Book
+    role: Viewer
+  - ext: mobi
+    name: MOBI 电子书
+    description: MOBI E-Book
+    role: Viewer
+  - ext: azw3
+    name: AZW3 电子书
+    description: Kindle AZW3 E-Book
+    role: Viewer
+  - ext: fb2
+    name: FB2 电子书
+    description: FictionBook 2
+    role: Viewer
+  - ext: cbz
+    name: CBZ 漫画书
+    description: Comic Book ZIP Archive
+    role: Viewer
+
 nsis:
   oneClick: false
   perMachine: false

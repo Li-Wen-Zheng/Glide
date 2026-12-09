@@ -648,6 +648,16 @@
   color: var(--reader-ink);
 }
 
+.hover-gloss__form {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
 .hover-gloss__gloss {
   flex: 0 1 auto;
   min-width: 0;

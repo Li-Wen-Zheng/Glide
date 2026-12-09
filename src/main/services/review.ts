@@ -81,6 +81,7 @@ import { formatReviewCardsExport } from '@core/export/reviewCards'
 import { withTx } from '../db/tx'
 import { readSetting, writeSetting } from '../db/repositories/settings'
 import { dictGloss, generateCardContent } from './cardContent'
+import { resolveInflectionBase } from './dict'
 import log from '../logger'
 
 /**
@@ -712,10 +713,11 @@ export function encounter(lemmas: string[], pageText?: string): EncounterResult 
   ]
   const cleanPageText = typeof pageText === 'string' && pageText.trim() ? pageText : undefined
   if (!cleaned.length && !cleanPageText) return { added: 0, lemmas: [] }
-  // 单次查询同时取出今日需提示的在学词形（含多词词组）与今日可加成的活卡
+  // 单次查询同时取出今日需提示的在学词形（含屈折变形与多词词组）与今日可加成的活卡
   const { activeCards: cards, learningLemmas: hitLemmas } = findEncounterByLemmas(
     cleaned,
-    cleanPageText
+    cleanPageText,
+    resolveInflectionBase
   )
   if (!cards.length) return { added: 0, lemmas: hitLemmas }
 

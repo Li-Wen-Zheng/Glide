@@ -20,7 +20,8 @@ import type {
   HighlightColor,
   HighlightStyle,
   ReaderTheme,
-  ReviewAutoPlayMode
+  ReviewAutoPlayMode,
+  SystemTheme
 } from '@core/types'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@core/types'
 
@@ -28,6 +29,8 @@ import { DEFAULT_APPEARANCE, normalizeAppearance } from '@core/types'
 const BOOT_THEME_KEY = 'glide.boot-theme'
 
 let state: AppearanceSettings = DEFAULT_APPEARANCE
+let systemTheme: SystemTheme = 'light'
+let systemThemeSubscribed = false
 let hydrated = false
 let hydrating: Promise<void> | null = null
 /** 保存序号：只让最后一次保存的响应落到 store 上，防止旧响应覆盖新选择 */
@@ -35,6 +38,29 @@ let saveVersion = 0
 /** 保存串行队列：两次快速点击（先 night 再 sepia）按顺序写盘，不会乱序 */
 let saveQueue: Promise<void> = Promise.resolve()
 const listeners = new Set<() => void>()
+
+function resolveEffectiveTheme(appearance: AppearanceSettings, sysTheme: SystemTheme): ReaderTheme {
+  return appearance.followSystemTheme ? sysTheme : appearance.theme
+}
+
+function ensureSystemThemeSubscription(): void {
+  if (systemThemeSubscribed) return
+  systemThemeSubscribed = true
+  try {
+    window.api?.app?.onSystemThemeChange?.((nextSys) => {
+      systemTheme = nextSys === 'dark' ? 'dark' : 'light'
+      if (!state.followSystemTheme) return
+      const effective = resolveEffectiveTheme(state, systemTheme)
+      if (effective !== state.theme) {
+        state = { ...state, theme: effective }
+        applyTheme(effective)
+        emit()
+      }
+    })
+  } catch {
+    // 忽略非桌面环境差异
+  }
+}
 
 function emit(): void {
   for (const listener of listeners) listener()
@@ -81,9 +107,17 @@ export function hydrateAppearance(): Promise<void> {
   if (hydrated) return Promise.resolve()
   if (hydrating) return hydrating
   hydrating = (async () => {
+    ensureSystemThemeSubscription()
     try {
-      const saved = await window.api.settings.getAppearance()
-      state = normalizeAppearance(saved)
+      const [saved, detectedSys] = await Promise.all([
+        window.api.settings.getAppearance(),
+        window.api.app?.getSystemTheme?.().catch(() => 'light' as SystemTheme) ??
+          Promise.resolve('light' as SystemTheme)
+      ])
+      systemTheme = detectedSys === 'dark' ? 'dark' : 'light'
+      const normalized = normalizeAppearance(saved)
+      const effectiveTheme = resolveEffectiveTheme(normalized, systemTheme)
+      state = { ...normalized, theme: effectiveTheme }
       hydrated = true
       applyTheme(state.theme)
       emit()
@@ -118,6 +152,8 @@ async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void
   if (
     next.motion === state.motion &&
     next.theme === state.theme &&
+    next.followSystemTheme === state.followSystemTheme &&
+    next.reopenLastBook === state.reopenLastBook &&
     next.noteStyle === state.noteStyle &&
     next.noteColor === state.noteColor &&
     next.dictCardTilt === state.dictCardTilt &&
@@ -131,7 +167,7 @@ async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void
 
   state = next
   // 主题是纯前端表现：先切根节点，保存是否成功不影响这一帧的观感
-  if (patch.theme) applyTheme(next.theme)
+  if (patch.theme !== undefined || patch.followSystemTheme !== undefined) applyTheme(next.theme)
   emit()
 
   const version = ++saveVersion
@@ -141,7 +177,8 @@ async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void
     try {
       const saved = await window.api.settings.saveAppearance(state)
       if (version !== saveVersion) return
-      state = normalizeAppearance(saved)
+      const normalized = normalizeAppearance(saved)
+      state = { ...normalized, theme: resolveEffectiveTheme(normalized, systemTheme) }
       applyTheme(state.theme)
       emit()
     } catch (error) {
@@ -166,9 +203,30 @@ export async function setAppearanceMotion(motion: BookMotion): Promise<void> {
   await patchAppearance({ motion })
 }
 
-/** 切全局主题：书库 / 设置 / 阅读器一起换，并写 boot key 供下次启动首屏用 */
+/** 切全局主题：书库 / 设置 / 阅读器一起换，关闭跟随系统，并写 boot key 供下次启动首屏用 */
 export async function setAppearanceTheme(theme: ReaderTheme): Promise<void> {
-  await patchAppearance({ theme })
+  await patchAppearance({ theme, followSystemTheme: false })
+}
+
+/** 开启「跟随系统深浅色」：立即同步当前系统明暗并监听后续变化 */
+export async function setAppearanceFollowSystemTheme(enabled: boolean): Promise<void> {
+  ensureSystemThemeSubscription()
+  if (enabled) {
+    try {
+      const detected = await window.api.app?.getSystemTheme?.()
+      if (detected === 'dark' || detected === 'light') systemTheme = detected
+    } catch {
+      // 使用现有 systemTheme
+    }
+    await patchAppearance({ followSystemTheme: true, theme: systemTheme })
+  } else {
+    await patchAppearance({ followSystemTheme: false })
+  }
+}
+
+/** 启动时是否自动恢复上次关闭前正在阅读的书 */
+export async function setAppearanceReopenLastBook(enabled: boolean): Promise<void> {
+  await patchAppearance({ reopenLastBook: enabled })
 }
 
 /**

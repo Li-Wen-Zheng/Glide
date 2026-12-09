@@ -18,12 +18,15 @@ import {
   type CompanionWindowState
 } from '@core/types'
 import { cleanAiTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
+import { bindingFromEvent, sameBinding } from '@core/shortcuts'
 import DictPanel from '../components/DictPanel'
 import AiPanel, { type AiWordHit } from '../components/AiPanel'
 import BookPreviewPane from '../components/BookPreviewPane'
 import type { AiLookupAnchor, AiReviewTermRequest } from '../components/AiMarkdownView'
 import { Icon } from '../components/Icon'
 import { isInteractiveInputFocused } from '../lib/dom-utils'
+import { useShortcuts } from '../lib/shortcuts-store'
+import { useModalFocusTrap } from '../lib/use-focus-trap'
 import type { BookOccurrences, DictOccurrence } from '../lib/dict-occurrences'
 import '../styles/companion.css'
 
@@ -45,6 +48,7 @@ function toBookOccurrencesAdapter(
 }
 
 export default function CompanionWindow(): React.JSX.Element {
+  useModalFocusTrap()
   const [payload, setPayload] = useState<CompanionPayload | null>(null)
   const [winState, setWinState] = useState<CompanionWindowState>({
     open: false,
@@ -68,6 +72,35 @@ export default function CompanionWindow(): React.JSX.Element {
   const resizePointerRef = useRef<number | null>(null)
   const moveRafRef = useRef<number | null>(null)
   const resizeRafRef = useRef<number | null>(null)
+  const dictSpeechRef = useRef<{ speakWord: () => void } | null>(null)
+  const popupDictSpeechRef = useRef<{ speakWord: () => void } | null>(null)
+  const aiSpeechRef = useRef<{ speakWord: () => void; speakSentence: () => void } | null>(null)
+  const shortcuts = useShortcuts()
+  const shortcutsRef = useRef(shortcuts)
+  shortcutsRef.current = shortcuts
+
+  const triggerCompanionSpeech = useCallback((kind: 'word' | 'sentence'): boolean => {
+    if (popupDictSpeechRef.current) {
+      if (kind === 'word') {
+        popupDictSpeechRef.current.speakWord()
+        return true
+      }
+      return false
+    }
+    if (dictSpeechRef.current) {
+      if (kind === 'word') {
+        dictSpeechRef.current.speakWord()
+        return true
+      }
+      return false
+    }
+    if (aiSpeechRef.current) {
+      if (kind === 'word') aiSpeechRef.current.speakWord()
+      else aiSpeechRef.current.speakSentence()
+      return true
+    }
+    return false
+  }, [])
 
   useEffect(() => {
     let active = true
@@ -82,12 +115,20 @@ export default function CompanionWindow(): React.JSX.Element {
     const offState = window.api.companion.onStateChange((next) => {
       setWinState(next)
     })
+    const offCommand = window.api.companion.onCommand((command) => {
+      if (command.type === 'speak-word') {
+        triggerCompanionSpeech('word')
+      } else if (command.type === 'speak-sentence') {
+        triggerCompanionSpeech('sentence')
+      }
+    })
     return () => {
       active = false
       offPayload()
       offState()
+      offCommand()
     }
-  }, [])
+  }, [triggerCompanionSpeech])
 
   // 主题跟随主阅读器实时同步，确保纸墨底色与 token 完全一致
   const theme = payload?.theme ?? 'light'
@@ -137,12 +178,27 @@ export default function CompanionWindow(): React.JSX.Element {
         window.api.companion.dispatchAction({ type: 'close' })
         return
       }
+      const inputFocused = isInteractiveInputFocused(event.target as Element | null)
+      if (!inputFocused) {
+        const binding = bindingFromEvent(event)
+        if (binding) {
+          const speakWord = sameBinding(shortcutsRef.current.reviewSpeakWord, binding)
+          const speakSentence =
+            !speakWord && sameBinding(shortcutsRef.current.reviewSpeakSentence, binding)
+          if (speakWord || speakSentence) {
+            if (triggerCompanionSpeech(speakWord ? 'word' : 'sentence')) {
+              event.preventDefault()
+              return
+            }
+          }
+        }
+      }
       if (
         event.altKey &&
         !event.ctrlKey &&
         !event.metaKey &&
         !event.shiftKey &&
-        !isInteractiveInputFocused(event.target as Element | null)
+        !inputFocused
       ) {
         if (event.key === 'ArrowLeft') {
           event.preventDefault()
@@ -155,7 +211,7 @@ export default function CompanionWindow(): React.JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [triggerCompanionSpeech])
 
   useEffect(() => {
     return () => {
@@ -431,6 +487,7 @@ export default function CompanionWindow(): React.JSX.Element {
             onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
             onLookupTerm={handleLookupTerm}
             historyNav={historyNav}
+            speechRef={dictSpeechRef}
             occurrences={occurrencesAdapter}
             position={payload.position}
             onJump={handleJumpOccurrence}
@@ -471,6 +528,7 @@ export default function CompanionWindow(): React.JSX.Element {
             onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
             onLookupTerm={payload.dictReady !== false ? handleAiLookupPopup : undefined}
             historyNav={historyNav}
+            speechRef={aiSpeechRef}
             onClose={closePanel}
             onOpenSettings={() => window.api.companion.dispatchAction({ type: 'open-settings' })}
             detached
@@ -555,6 +613,7 @@ export default function CompanionWindow(): React.JSX.Element {
           }
           onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
           onLookupTerm={payload.dictReady !== false ? handleAiLookupPopup : undefined}
+          speechRef={popupDictSpeechRef}
           overlay
         />
       )}

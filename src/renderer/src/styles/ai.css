@@ -100,10 +100,12 @@
 }
 
 .ai-panel__header {
+  position: relative;
+  z-index: 4;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border-bottom: 1px solid var(--ai-line);
   flex: 0 0 auto;
   cursor: grab;
@@ -206,12 +208,12 @@
   box-shadow: none;
 }
 
-/* 右侧工具组：字号 + 关闭。整组靠右，关闭按钮不再自己抢 auto 边距 */
+/* 右侧工具组：窗口控制 + 字号浮层 + 关闭。整组靠右，给顶栏留出干净拖动空白区 */
 .ai-panel__right {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 0 0 auto;
 }
 
@@ -219,17 +221,82 @@
   margin-left: 0;
 }
 
-/* 原文朗读：图标按钮。合成中转圈，播放中点亮，失败时染成告警色 */
-.ai-panel__speak {
+.ai-panel__close {
   display: grid;
   place-items: center;
-  width: 26px;
+  width: 24px;
   height: 24px;
   padding: 0;
+  border-radius: 6px;
+}
+
+.ai-panel__sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.ai-panel__font-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.ai-panel__font-trigger {
+  width: auto;
+  min-width: 26px;
+  padding: 0 5px;
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.ai-panel__font-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  padding: 4px;
+  border: 1px solid var(--ai-line);
+  border-radius: 10px;
+  background: var(--ai-bg);
+  box-shadow:
+    0 12px 28px -12px rgba(33, 24, 14, 0.36),
+    0 2px 6px rgba(33, 24, 14, 0.08);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity 130ms ease, transform 130ms ease;
+}
+
+.ai-panel__font-popover.is-open {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+
+/* 原文朗读：放在「原文」标签同行右侧的紧凑胶囊按钮（含快捷键提示），不挤占顶栏 */
+.ai-panel__speak {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
   color: var(--ai-soft);
   background: var(--ai-sunken);
   border: 1px solid transparent;
-  border-radius: 7px;
+  border-radius: 999px;
   cursor: pointer;
   flex: 0 0 auto;
   transition:
@@ -238,9 +305,36 @@
     border-color 140ms ease;
 }
 
+.ai-panel__speak-text {
+  font-weight: 500;
+}
+
+.ai-panel__speak-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3.5px;
+  font-family: var(--font-sans);
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--ai-faint);
+  background: color-mix(in srgb, var(--ai-bg) 78%, transparent);
+  border: 1px solid var(--ai-line);
+  border-radius: 4px;
+}
+
 .ai-panel__speak:hover:not(:disabled) {
   color: var(--ai-accent);
   background: var(--ai-accent-soft);
+}
+
+.ai-panel__speak:hover:not(:disabled) .ai-panel__speak-kbd,
+.ai-panel__speak.is-active .ai-panel__speak-kbd {
+  color: var(--ai-accent);
+  border-color: color-mix(in srgb, var(--ai-accent) 28%, transparent);
 }
 
 .ai-panel__speak.is-active {
@@ -330,17 +424,25 @@
   color: var(--ai-soft);
 }
 
-/* 顶部固定区：原文标签 + 选区文本。标签放在滚动容器之外，长段落滚读时不会被带走 */
+/* 顶部固定区：原文标签 + 朗读按钮 + 选区文本。标签放在滚动容器之外，长段落滚读时不会被带走 */
 .ai-panel__quote {
   position: relative;
   flex: 0 0 auto;
-  margin: 12px 14px 0;
+  margin: 10px 14px 0;
+}
+
+.ai-panel__quote-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px 1px;
 }
 
 .ai-panel__quote-label {
   display: block;
   width: fit-content;
-  margin: 0 0 5px 1px;
+  margin: 0;
   padding: 1px 5px;
   font-size: clamp(9px, calc(var(--ai-fs) - 3px), 10.5px);
   font-weight: 600;
@@ -1237,6 +1339,7 @@
 
   .ai-panel__pin,
   .ai-panel__tool-btn,
+  .ai-panel__font-popover,
   .ai-panel__history-btn,
   .ai-term-add,
   .ai-selection-bar__btn,

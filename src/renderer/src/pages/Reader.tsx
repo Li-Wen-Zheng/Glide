@@ -27,6 +27,14 @@ import {
   stepPanelHistory,
   type PanelHistoryState
 } from '@core/panel-history'
+import {
+  createReadingHistory,
+  getReadingHistoryNavInfo,
+  recordReadingJump,
+  stepReadingHistory,
+  type ReadingHistoryEntry,
+  type ReadingHistoryState
+} from '@core/readingHistory'
 import { classifyMainCardKind, classifySelectionKind } from '@core/text/cardKind'
 import { ensureParentLatinFont } from '../lib/reader-fonts'
 import { getAppearanceSnapshot, useAppearance } from '../lib/appearance'
@@ -226,6 +234,20 @@ export default function Reader({
   const [showSearch, setShowSearch] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   const [showAiSettings, setShowAiSettings] = useState(false)
+  const [isFullScreen, setIsFullScreen] = useState(false)
+  const isFullScreenRef = useRef(false)
+  isFullScreenRef.current = isFullScreen
+  const [readingHistory, setReadingHistory] = useState<ReadingHistoryState>(() =>
+    createReadingHistory()
+  )
+  const readingHistoryRef = useRef(readingHistory)
+  readingHistoryRef.current = readingHistory
+  /** 发起目录/搜索/书签/高亮/链接等非顺序跳转前暂存的出发位，等 relocate 落地后压入跳转历史 */
+  const pendingJumpFromRef = useRef<ReadingHistoryEntry | null>(null)
+  /** 正在执行跳转历史的前进/后退，避免 relocate 把此次跳转再当成新跳转入栈 */
+  const navigatingReadingHistoryRef = useRef(false)
+  const navigateReadingHistoryRef = useRef<(delta: -1 | 1) => boolean>(() => false)
+  const adjustFontSizeRef = useRef<(delta: number | 'reset') => void>(() => {})
   // ---- 高亮 / 笔记 ----
   const [showNotes, setShowNotes] = useState(false)
   const [highlights, setHighlights] = useState<Highlight[]>([])
@@ -824,8 +846,17 @@ export default function Reader({
    * 滚动模式下每章保持独立，仅当滑到章首/章尾继续推动时才跨章。
    */
   const handleWheel = useCallback((event: WheelEvent): boolean => {
-    // 捏合缩放（Ctrl/⌘+滚轮）与浮层滚动的优先级高于翻页
-    if (event.ctrlKey || overlayRef.current) return false
+    // Ctrl/⌘ + 滚轮：调节书页正文字号（主进程已锁死 Chromium 整窗缩放，不扭曲界面）
+    if (event.ctrlKey || event.metaKey) {
+      if (event.deltaY !== 0) {
+        event.preventDefault()
+        adjustFontSizeRef.current(event.deltaY < 0 ? 1 : -1)
+        return true
+      }
+      return false
+    }
+    // 浮层滚动的优先级高于翻页
+    if (overlayRef.current) return false
     if (styleRef.current.flow !== 'paginated') {
       if (styleRef.current.flow !== 'scrolled') return false
       // 横向为主的手势留给宽表格/代码块滚动，不误触上下跨章
@@ -897,7 +928,27 @@ export default function Reader({
       return
     }
 
-    // 侧边固定分栏或独立伴读窗开启时，支持 Alt+← / Alt+→ 前后回看查词/AI 历史（含书页 iframe 焦点）
+    // Ctrl/Cmd + '=' / '+' / '-' / '0'：调节书页正文字号（支持书页 iframe 获得焦点时触发）
+    if ((keyEvent.ctrlKey || keyEvent.metaKey) && !keyEvent.altKey) {
+      if (keyEvent.key === '=' || keyEvent.key === '+') {
+        event.preventDefault()
+        adjustFontSizeRef.current(1)
+        return
+      }
+      if (keyEvent.key === '-' || keyEvent.key === '_') {
+        event.preventDefault()
+        adjustFontSizeRef.current(-1)
+        return
+      }
+      if (keyEvent.key === '0') {
+        event.preventDefault()
+        adjustFontSizeRef.current('reset')
+        return
+      }
+    }
+
+    // 侧边固定分栏或独立伴读窗开启时，支持 Alt+← / Alt+→ 前后回看查词/AI 历史；
+    // 否则回落到正文阅读跳转历史（目录/搜索/书签/脚注跳转后返回原位）
     if (
       keyEvent.altKey &&
       !keyEvent.ctrlKey &&
@@ -905,7 +956,8 @@ export default function Reader({
       !keyEvent.shiftKey &&
       (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowRight')
     ) {
-      if (navigatePanelHistoryRef.current(keyEvent.key === 'ArrowLeft' ? -1 : 1)) {
+      const delta: -1 | 1 = keyEvent.key === 'ArrowLeft' ? -1 : 1
+      if (navigatePanelHistoryRef.current(delta) || navigateReadingHistoryRef.current(delta)) {
         event.preventDefault()
         return
       }
@@ -933,6 +985,16 @@ export default function Reader({
           if (speakWord) aiSpeechRef.current.speakWord()
           else aiSpeechRef.current.speakSentence()
           return
+        }
+        if (companionDetachedRef.current && companionKindRef.current) {
+          const kind = companionKindRef.current
+          if (kind === 'ai' || (kind === 'dict' && speakWord)) {
+            event.preventDefault()
+            window.api.companion.sendCommand({
+              type: speakWord ? 'speak-word' : 'speak-sentence'
+            })
+            return
+          }
         }
         if (
           speakSentence &&
@@ -1003,6 +1065,11 @@ export default function Reader({
       // 下一次才回书库。查词面板开着时它自己的 Esc 监听会先接管。
       if (bookJumpRef.current) {
         returnJumpRef.current()
+        return
+      }
+      // 处于 F11 全屏沉浸阅读时，Esc 先退出全屏，再按一次才返回书库
+      if (isFullScreenRef.current) {
+        void window.api.app?.setFullScreen?.(false)
         return
       }
       requestBackRef.current()
@@ -2458,6 +2525,22 @@ export default function Reader({
             chapterLabel: chapterLabel || (sameSection ? chapterLabelRef.current : ''),
             fraction: frac
           }
+          // 落地后把本次非顺序跳转记入阅读位置历史栈（供 Alt+←/→、鼠标侧键与顶栏回退按钮使用）
+          if (!layoutOnly && nextCfi) {
+            if (navigatingReadingHistoryRef.current) {
+              navigatingReadingHistoryRef.current = false
+              pendingJumpFromRef.current = null
+            } else if (pendingJumpFromRef.current) {
+              const fromEntry = pendingJumpFromRef.current
+              pendingJumpFromRef.current = null
+              const nextHistory = recordReadingJump(readingHistoryRef.current, fromEntry, {
+                cfi: nextCfi,
+                label: locationRef.current.chapterLabel || undefined
+              })
+              readingHistoryRef.current = nextHistory
+              setReadingHistory(nextHistory)
+            }
+          }
           // 页右上角的书签丝带：记下当前页 Range，再按"书签是否落在这一页"重算
           if (detail.range) {
             const pageDoc =
@@ -2958,6 +3041,32 @@ export default function Reader({
             refreshHoverTone()
           })
 
+          // 书页内鼠标前进/后退侧键（button 3 / 4）与书内超链接/脚注点击（记录跳转前位置）
+          doc.addEventListener('mouseup', (e) => {
+            const mouse = e as MouseEvent
+            if (mouse.button === 3) {
+              if (navigateReadingHistoryRef.current(-1)) mouse.preventDefault()
+            } else if (mouse.button === 4) {
+              if (navigateReadingHistoryRef.current(1)) mouse.preventDefault()
+            }
+          })
+          doc.addEventListener(
+            'click',
+            (e) => {
+              const anchor = (e.target as Element | null)?.closest?.('a[href]')
+              if (!anchor) return
+              const href = anchor.getAttribute('href') ?? ''
+              if (!href || /^https?:\/\//i.test(href) || /^mailto:/i.test(href)) return
+              if (locationRef.current.cfi) {
+                pendingJumpFromRef.current = {
+                  cfi: locationRef.current.cfi,
+                  label: locationRef.current.chapterLabel || undefined
+                }
+              }
+            },
+            true
+          )
+
           // 翻页模式下滚轮 / 触控板两指滑动 = 上一页 / 下一页。
           // 横向、纵向都认（两指左右滑只发 deltaX），累计与上锁都在 handleWheel 里。
           doc.addEventListener(
@@ -3208,7 +3317,12 @@ export default function Reader({
               }
             }
             if (!inBlock) {
-              const canMarginTurn = !hadBlockedAtDown && !menuOpenRef.current && !overlayRef.current
+              // 启用左右翻页按钮时禁用点击书页边缘翻页，避免与按钮区域误触；点空白仍正常关闭浮层/菜单
+              const canMarginTurn =
+                !hadBlockedAtDown &&
+                !menuOpenRef.current &&
+                !overlayRef.current &&
+                !styleRef.current.pageButtons
               if (menuOpenRef.current) closeMenu()
               closeOverlaysRef.current()
               if (canMarginTurn && styleRef.current.flow === 'paginated') {
@@ -4632,6 +4746,7 @@ export default function Reader({
           if (
             wasClickUp &&
             options.allowMarginClick &&
+            !styleRef.current.pageButtons &&
             !overlayRef.current &&
             !menuOpenRef.current &&
             Math.hypot(lastX - startX, lastY - startY) <= 4
@@ -4737,8 +4852,100 @@ export default function Reader({
     startStageGestureRef.current = startStageGesture
   }, [startStageGesture])
 
+  const markJumpDeparture = useCallback((label?: string) => {
+    const cfi = locationRef.current.cfi
+    if (!cfi) return
+    pendingJumpFromRef.current = {
+      cfi,
+      label: label ?? (locationRef.current.chapterLabel || undefined)
+    }
+  }, [])
+
+  const navigateReadingHistory = useCallback(
+    (delta: -1 | 1): boolean => {
+      const view = viewRef.current
+      if (!view) return false
+      const stepped = stepReadingHistory(
+        readingHistoryRef.current,
+        delta,
+        locationRef.current.cfi
+      )
+      if (!stepped.entry) return false
+      readingHistoryRef.current = stepped.state
+      setReadingHistory(stepped.state)
+      navigatingReadingHistoryRef.current = true
+      pendingJumpFromRef.current = null
+      pinReflowPendingRef.current = 0
+      scrollNavBusyRef.current = false
+      resetScrollBoundaryState(scrollEdgeRef.current)
+      void view.goTo(stepped.entry.cfi).catch(() => {
+        navigatingReadingHistoryRef.current = false
+      })
+      return true
+    },
+    []
+  )
+  navigateReadingHistoryRef.current = navigateReadingHistory
+
+  const adjustFontSize = useCallback(
+    (delta: number | 'reset') => {
+      const current = styleRef.current.fontSize
+      const next =
+        delta === 'reset'
+          ? DEFAULT_READER_STYLE.fontSize
+          : clamp(current + delta, 12, 32)
+      if (next === current) {
+        showToast(
+          delta === 'reset'
+            ? `已是默认字号 ${next}px`
+            : next >= 32
+              ? '已是最大字号 32px'
+              : '已是最小字号 12px',
+          'info'
+        )
+        return
+      }
+      setStyle((prev) => ({ ...prev, fontSize: next }))
+      showToast(delta === 'reset' ? `字号已重置 ${next}px` : `字号 ${next}px`, 'info')
+    },
+    [showToast]
+  )
+  adjustFontSizeRef.current = adjustFontSize
+
+  // 全屏状态同步、Windows 鼠标侧键、全局 Ctrl+, 设置开关、浏览器侧键 mouseup
+  useEffect(() => {
+    void window.api.app
+      ?.isFullScreen?.()
+      .then((flag) => setIsFullScreen(Boolean(flag)))
+      .catch(() => {})
+    const offFs = window.api.app?.onFullScreenChange?.((flag) => setIsFullScreen(flag))
+    const offNav = window.api.app?.onNavCommand?.((dir) => {
+      navigateReadingHistoryRef.current(dir === 'back' ? -1 : 1)
+    })
+    const onToggleSettings = (): void => {
+      setSettingsTab('appearance')
+      setShowAiSettings((open) => !open)
+    }
+    const onMouseUp = (event: MouseEvent): void => {
+      if (event.button === 3) {
+        if (navigateReadingHistoryRef.current(-1)) event.preventDefault()
+      } else if (event.button === 4) {
+        if (navigateReadingHistoryRef.current(1)) event.preventDefault()
+      }
+    }
+    window.addEventListener('glide:toggle-settings', onToggleSettings)
+    window.addEventListener('mouseup', onMouseUp)
+    return () => {
+      offFs?.()
+      offNav?.()
+      window.removeEventListener('glide:toggle-settings', onToggleSettings)
+      window.removeEventListener('mouseup', onMouseUp)
+    }
+  }, [])
+
   const jumpTo = useCallback(
     (fractionValue: number) => {
+      markJumpDeparture()
       // 滑块 / 目录这类主动跳转同样作废停靠切换的重排保护：跳完该收的面板要收
       pinReflowPendingRef.current = 0
       scrollNavBusyRef.current = false
@@ -4746,7 +4953,7 @@ export default function Reader({
       progressStore.patch({ fraction: fractionValue })
       void viewRef.current?.goToFraction(fractionValue)
     },
-    [progressStore]
+    [markJumpDeparture, progressStore]
   )
 
   useEffect(() => {
@@ -4768,6 +4975,7 @@ export default function Reader({
 
   const openTocEntry = useCallback(
     (href: string) => {
+      markJumpDeparture()
       // 主动跳章：停靠切换留下的重排保护作废，跳完该收的浮窗要收
       pinReflowPendingRef.current = 0
       scrollNavBusyRef.current = false
@@ -4782,7 +4990,7 @@ export default function Reader({
         }
       })()
     },
-    [playSettle, showToast]
+    [markJumpDeparture, playSettle, showToast]
   )
 
   const step = (delta: number, grabY?: number): void => {
@@ -5014,6 +5222,11 @@ export default function Reader({
     bookJumpRef.current = null
     occurrenceNavRef.current = false
     occurrenceJumpingRef.current = false
+    pendingJumpFromRef.current = null
+    navigatingReadingHistoryRef.current = false
+    const emptyHistory = createReadingHistory()
+    readingHistoryRef.current = emptyHistory
+    setReadingHistory(emptyHistory)
   }, [bookId])
 
   /**
@@ -5480,6 +5693,7 @@ export default function Reader({
       const view = viewRef.current
       if (!view || occurrenceJumpingRef.current) return
       // goTo 之后 locationRef 就被 relocate 改掉了，原位必须在跳之前记
+      markJumpDeparture()
       const previous = {
         cfi: locationRef.current.cfi,
         fraction: locationRef.current.fraction
@@ -5626,6 +5840,7 @@ export default function Reader({
     async (item: Highlight): Promise<void> => {
       const view = viewRef.current
       if (!view) return
+      markJumpDeparture()
       // 主动跳转：作废停靠切换的重排保护
       pinReflowPendingRef.current = 0
       try {
@@ -5634,7 +5849,7 @@ export default function Reader({
         showToast('这条高亮的位置已经在书里找不到了', 'bad')
       }
     },
-    [showToast]
+    [markJumpDeparture, showToast]
   )
 
   // ---- 书签动作 ----
@@ -5714,6 +5929,7 @@ export default function Reader({
     async (item: Bookmark): Promise<void> => {
       const view = viewRef.current
       if (!view) return
+      markJumpDeparture()
       // 主动跳转：作废停靠切换的重排保护
       pinReflowPendingRef.current = 0
       try {
@@ -5723,7 +5939,7 @@ export default function Reader({
         showToast('这条书签的位置已经在书里找不到了', 'bad')
       }
     },
-    [playSettle, showToast]
+    [markJumpDeparture, playSettle, showToast]
   )
 
   /** 划词菜单里点「高亮」：把菜单里的精确锚点存库（kind 固定 note），再画到书上。
@@ -6358,8 +6574,22 @@ export default function Reader({
         showSettings={showSettings}
         highlightCount={highlights.length}
         bookmarkCount={bookmarks.length}
+        canHistoryBack={getReadingHistoryNavInfo(readingHistory).canBack}
+        canHistoryForward={getReadingHistoryNavInfo(readingHistory).canForward}
+        historyBackLabel={getReadingHistoryNavInfo(readingHistory).backLabel}
+        historyForwardLabel={getReadingHistoryNavInfo(readingHistory).forwardLabel}
+        isFullScreen={isFullScreen}
         withKey={withKey}
         onBack={requestBack}
+        onHistoryBack={() => {
+          navigateReadingHistory(-1)
+        }}
+        onHistoryForward={() => {
+          navigateReadingHistory(1)
+        }}
+        onToggleFullScreen={() => {
+          void window.api.app?.toggleFullScreen?.()
+        }}
         onTogglePanel={toggleReaderPanel}
         onOpenSettings={() => openSettings()}
       />
@@ -6385,7 +6615,7 @@ export default function Reader({
               target: el,
               clientX: e.clientX,
               clientY: e.clientY,
-              allowMarginClick: true
+              allowMarginClick: !styleRef.current.pageButtons
             })
           }}
         />
@@ -6520,6 +6750,7 @@ export default function Reader({
           <SearchPanel
             view={viewRef.current}
             onClose={() => setShowSearch(false)}
+            onBeforeJump={() => markJumpDeparture()}
             onJumped={() => setShowSearch(false)}
           />
         )}

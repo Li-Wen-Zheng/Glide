@@ -62,6 +62,267 @@ export interface EncounterBlockSpan {
   end: number
 }
 
+export interface InflectionCandidate {
+  lemma: string
+  kind: 'irregular' | 'verb' | 'noun'
+}
+
+/** 常见不规则屈折变形表（涵盖自带独立词条导致词形表未收录的高频过去式/分词/复数） */
+const IRREGULAR_INFLECTIONS: Readonly<Record<string, string>> = {
+  ate: 'eat',
+  awoken: 'awake',
+  became: 'become',
+  been: 'be',
+  began: 'begin',
+  begun: 'begin',
+  being: 'be',
+  bent: 'bend',
+  bitten: 'bite',
+  bled: 'bleed',
+  blew: 'blow',
+  blown: 'blow',
+  born: 'bear',
+  bought: 'buy',
+  bound: 'bind',
+  bred: 'breed',
+  broke: 'break',
+  broken: 'break',
+  brought: 'bring',
+  built: 'build',
+  burnt: 'burn',
+  came: 'come',
+  caught: 'catch',
+  children: 'child',
+  chose: 'choose',
+  chosen: 'choose',
+  clung: 'cling',
+  dealt: 'deal',
+  done: 'do',
+  drank: 'drink',
+  drawn: 'draw',
+  dreamt: 'dream',
+  drew: 'draw',
+  driven: 'drive',
+  drove: 'drive',
+  drunk: 'drink',
+  dug: 'dig',
+  eaten: 'eat',
+  fallen: 'fall',
+  fed: 'feed',
+  feet: 'foot',
+  fell: 'fall',
+  felt: 'feel',
+  fled: 'flee',
+  flew: 'fly',
+  flown: 'fly',
+  flung: 'fling',
+  forgot: 'forget',
+  forgotten: 'forget',
+  forgave: 'forgive',
+  forgiven: 'forgive',
+  fought: 'fight',
+  found: 'find',
+  froze: 'freeze',
+  frozen: 'freeze',
+  gave: 'give',
+  geese: 'goose',
+  given: 'give',
+  gone: 'go',
+  gotten: 'get',
+  grew: 'grow',
+  grown: 'grow',
+  halves: 'half',
+  heard: 'hear',
+  held: 'hold',
+  hid: 'hide',
+  hidden: 'hide',
+  hung: 'hang',
+  kept: 'keep',
+  knew: 'know',
+  knives: 'knife',
+  known: 'know',
+  laid: 'lay',
+  learnt: 'learn',
+  leaves: 'leaf',
+  led: 'lead',
+  left: 'leave',
+  lent: 'lend',
+  lit: 'light',
+  lives: 'life',
+  loaves: 'loaf',
+  lost: 'lose',
+  made: 'make',
+  meant: 'mean',
+  men: 'man',
+  met: 'meet',
+  mice: 'mouse',
+  paid: 'pay',
+  ran: 'run',
+  rang: 'ring',
+  ridden: 'ride',
+  risen: 'rise',
+  rode: 'ride',
+  rose: 'rise',
+  rung: 'ring',
+  said: 'say',
+  sang: 'sing',
+  sank: 'sink',
+  sat: 'sit',
+  saw: 'see',
+  seen: 'see',
+  sent: 'send',
+  shaken: 'shake',
+  shelves: 'shelf',
+  shook: 'shake',
+  shot: 'shoot',
+  shown: 'show',
+  shrunk: 'shrink',
+  slept: 'sleep',
+  sold: 'sell',
+  sought: 'seek',
+  sped: 'speed',
+  spent: 'spend',
+  spoke: 'speak',
+  spoken: 'speak',
+  spun: 'spin',
+  stole: 'steal',
+  stolen: 'steal',
+  stood: 'stand',
+  struck: 'strike',
+  stuck: 'stick',
+  stung: 'sting',
+  sung: 'sing',
+  sunk: 'sink',
+  swam: 'swim',
+  swept: 'sweep',
+  swollen: 'swell',
+  swore: 'swear',
+  sworn: 'swear',
+  swum: 'swim',
+  swung: 'swing',
+  taken: 'take',
+  taught: 'teach',
+  teeth: 'tooth',
+  thieves: 'thief',
+  thought: 'think',
+  threw: 'throw',
+  thrown: 'throw',
+  told: 'tell',
+  took: 'take',
+  tore: 'tear',
+  torn: 'tear',
+  understood: 'understand',
+  went: 'go',
+  wept: 'weep',
+  wives: 'wife',
+  woke: 'wake',
+  woken: 'wake',
+  wolves: 'wolf',
+  women: 'woman',
+  won: 'win',
+  wore: 'wear',
+  worn: 'wear',
+  written: 'write',
+  wrote: 'write',
+  wrung: 'wring'
+}
+
+/** 单音节闭音节 CVC 词干（hop / star / car 等），加 -ed/-ing 时会双写辅音；单写形式应归到 -e 词干（hope / stare / care） */
+const SHORT_CVC_STEM = /^[bcdfghjklmnpqrstvwxyz]+[aeiou][bdgklmnprt]$/
+
+const SINGLE_INFLECT_WORD_RE = /^[a-z]{2,32}(?:'s)?$/
+
+/**
+ * 为单个英文词生成纯屈折原形候选（单复数、所有格、过去式/分词、进行时、不规则屈折），
+ * 不做宽泛派生拆解（不拆 -ly / -ness / 前缀等），保证再遇见下划线克制准确。
+ */
+export function inflectionLemmaCandidates(raw: string): InflectionCandidate[] {
+  const word = normalizeEncounterWord(raw)
+  if (!SINGLE_INFLECT_WORD_RE.test(word)) return []
+
+  const out: InflectionCandidate[] = []
+  const seen = new Set<string>()
+  const push = (lemma: string, kind: InflectionCandidate['kind']): void => {
+    if (!lemma || lemma === word || lemma.length < 2 || seen.has(lemma)) return
+    seen.add(lemma)
+    out.push({ lemma, kind })
+  }
+
+  if (word.endsWith("'s")) {
+    const base = word.slice(0, -2)
+    if (base.length >= 2) push(base, 'noun')
+    return out
+  }
+
+  const irregular = IRREGULAR_INFLECTIONS[word]
+  if (irregular) push(irregular, 'irregular')
+
+  // 双写辅音还原（stopped → stop、running → run、strapped → strap）
+  const dbl = word.match(/^(.*?)([bdgklmnprt])\2(ed|ing)$/)
+  if (dbl && dbl[1].length + 1 >= 3) {
+    push(dbl[1] + dbl[2], 'verb')
+  }
+
+  if (word.endsWith('ied') && word.length > 4) {
+    push(word.slice(0, -3) + 'y', 'verb')
+  }
+  if (word.endsWith('ies') && word.length > 4) {
+    push(word.slice(0, -3) + 'y', 'noun')
+  }
+  if (word.endsWith('ves') && word.length > 4) {
+    push(word.slice(0, -3) + 'f', 'noun')
+    push(word.slice(0, -3) + 'fe', 'noun')
+  }
+  if (word.endsWith('cked') && word.length > 5) {
+    push(word.slice(0, -3), 'verb')
+  }
+  if (word.endsWith('cking') && word.length > 6) {
+    push(word.slice(0, -4), 'verb')
+  }
+  if (word.endsWith('ying') && word.length >= 5) {
+    push(word.slice(0, -4) + 'ie', 'verb')
+  }
+  if (word.endsWith('ed') && word.length >= 4) {
+    const stem = word.slice(0, -2)
+    if (SHORT_CVC_STEM.test(stem)) {
+      push(`${stem}e`, 'verb')
+    } else {
+      if (stem.length >= 3) push(stem, 'verb')
+      if (stem.length >= 2) push(`${stem}e`, 'verb')
+    }
+  }
+  if (word.endsWith('ing') && word.length >= 5) {
+    const stem = word.slice(0, -3)
+    if (SHORT_CVC_STEM.test(stem)) {
+      push(`${stem}e`, 'verb')
+    } else {
+      if (stem.length >= 3) push(stem, 'verb')
+      if (stem.length >= 2) push(`${stem}e`, 'verb')
+    }
+  }
+  if (word.endsWith('es') && word.length >= 4) {
+    const stem = word.slice(0, -2)
+    if (/(?:s|x|z|ch|sh|o)$/.test(stem)) {
+      push(stem, 'noun')
+      push(word.slice(0, -1), 'noun')
+    } else {
+      push(word.slice(0, -1), 'noun')
+      if (stem.length >= 3) push(stem, 'noun')
+    }
+  }
+  if (
+    word.endsWith('s') &&
+    !word.endsWith('ss') &&
+    !word.endsWith('us') &&
+    !word.endsWith('is') &&
+    word.length >= 4
+  ) {
+    push(word.slice(0, -1), 'noun')
+  }
+
+  return out
+}
+
 /**
  * 词形 / 词条归一：
  * - 弯撇号（’/‘/ʼ）统一为 ASCII `'`，特殊连字符（‐/‑）统一为 `-`；

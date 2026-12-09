@@ -35,12 +35,14 @@ import {
 } from '@core/companion'
 import type {
   CompanionAction,
+  CompanionCommand,
   CompanionOpenOptions,
   CompanionPayload,
   CompanionWindowState,
   ReaderTheme
 } from '@core/types'
 import * as settingsRepo from '../db/repositories/settings'
+import { installContextMenu } from '../context-menu'
 import log from '../logger'
 
 const COMPANION_PREF_KEY = 'companion_window_pref'
@@ -321,6 +323,7 @@ function ensureCompanionWindow(theme: ReaderTheme = 'light'): BrowserWindow {
     win.removeMenu()
   }
   lockCompanionZoom(win)
+  installContextMenu(win)
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
@@ -936,6 +939,12 @@ export function endCompanionWindowResize(): CompanionWindowState {
   savePref()
   broadcastState()
   return getStateSnapshot()
+}
+
+/** 将主窗口的快捷指令（如发音快捷键）转发到正在打开的伴读窗 */
+export function forwardCompanionCommand(command: CompanionCommand): void {
+  if (!state.open || !companionWindow || companionWindow.isDestroyed()) return
+  companionWindow.webContents.send('companion:command', command)
 }
 
 /** 将伴读窗的用户交互动作转发给主窗口阅读器 */

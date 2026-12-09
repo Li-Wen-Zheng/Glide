@@ -31,6 +31,37 @@ export interface AppApi {
      * 浏览器预览没有主进程，实现为空；只用于排障，不保证送达。
      */
     logError(message: string): void
+    /** 版本与运行环境摘要（「关于」页展示） */
+    getInfo(): Promise<AppInfo>
+    /** 用系统资源管理器打开数据目录 / 日志目录 */
+    openDataDir(): Promise<void>
+    openLogsDir(): Promise<void>
+    /** 用系统浏览器打开外部 https/http 链接 */
+    openExternal(url: string): Promise<void>
+    /** 获取与监听操作系统深浅色（用于「跟随系统深浅色」主题） */
+    getSystemTheme(): Promise<SystemTheme>
+    onSystemThemeChange(listener: (theme: SystemTheme) => void): () => void
+    /** F11 沉浸全屏控制与状态订阅 */
+    isFullScreen(): Promise<boolean>
+    setFullScreen(flag: boolean): Promise<boolean>
+    toggleFullScreen(): Promise<boolean>
+    onFullScreenChange(listener: (fullScreen: boolean) => void): () => void
+    /** 朗读期间防息屏/防休眠开关（Electron powerSaveBlocker） */
+    setKeepAwake(active: boolean): void
+    /** 告诉主进程当前是否有未保存编辑或进行中的导入任务，关闭窗口前弹出确认 */
+    setCloseGuard(reason: string | null): void
+    /** 订阅主进程转发的鼠标前进/后退侧键命令（Windows app-command） */
+    onNavCommand(listener: (dir: 'back' | 'forward') => void): () => void
+    /** 启动参数 / 文件关联 / Windows Jump List 待处理意图 */
+    consumeLaunchIntents(): Promise<LaunchIntent[]>
+    onLaunchIntent(listener: (intent: LaunchIntent) => void): () => void
+    /** 本地磁盘存储与可重建缓存占用统计、清理 */
+    getStorageStats(): Promise<AppStorageStats>
+    clearCache(target: AppCacheTarget): Promise<AppStorageStats>
+    /** 手动检查 GitHub Releases 最新版本 */
+    checkUpdate(): Promise<AppUpdateCheckResult>
+    /** 导出脱敏诊断日志包（含 main.log 与环境信息，绝不含 API Key 与书文件） */
+    exportDiagnostics(): Promise<DiagnosticsExportResult>
   }
   books: {
     list(): Promise<Book[]>
@@ -181,6 +212,12 @@ export interface AppApi {
     inspect(path?: string): Promise<BackupInspectResult>
     /** 用户二次确认后真正覆盖恢复；失败不动现场数据 */
     restore(path: string): Promise<BackupRestoreOutcome>
+    /** 自动定期备份与提醒配置 */
+    getAutoConfig(): Promise<AutoBackupConfig>
+    saveAutoConfig(patch: Partial<AutoBackupConfig>): Promise<AutoBackupConfig>
+    pickAutoDir(): Promise<{ canceled: boolean; dir?: string }>
+    openAutoDir(): Promise<void>
+    runAutoNow(): Promise<AutoBackupRunResult>
   }
   /**
    * 高亮 / 笔记。
@@ -302,6 +339,10 @@ export interface AppApi {
     onStateChange(listener: (state: CompanionWindowState) => void): () => void
     /** 外窗订阅主窗口推送的最新展示载荷 */
     onPayloadChange(listener: (payload: CompanionPayload | null) => void): () => void
+    /** 主窗口向独立伴读窗发送快捷指令（如全局单词/整句发音快捷键透传） */
+    sendCommand(command: CompanionCommand): void
+    /** 外窗订阅主窗口发来的快捷指令 */
+    onCommand(listener: (command: CompanionCommand) => void): () => void
     /** 主窗口订阅外窗发来的交互动作 */
     onAction(listener: (action: CompanionAction) => void): () => void
   }
@@ -482,6 +523,10 @@ export function isReviewAutoPlayMode(value: unknown): value is ReviewAutoPlayMod
 export interface AppearanceSettings {
   motion: BookMotion
   theme: ReaderTheme
+  /** 主题是否跟随操作系统深浅色（开启后系统深色自动切夜间、浅色切纸白） */
+  followSystemTheme: boolean
+  /** 启动时自动恢复上次关闭前正在阅读的那本书（默认开启；回书库后再关闭则停在书库） */
+  reopenLastBook: boolean
   /** 新建笔记的默认显示样式（每条笔记可以在笔记面板里单独覆盖，见 HighlightStyle） */
   noteStyle: HighlightStyle
   /** 新建笔记的默认颜色（六色之一，见 HighlightColor） */
@@ -505,6 +550,8 @@ export interface AppearanceSettings {
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   motion: 'paper',
   theme: 'light',
+  followSystemTheme: false,
+  reopenLastBook: true,
   noteStyle: 'underline',
   noteColor: 'amber',
   dictCardTilt: false,
@@ -544,6 +591,8 @@ export function normalizeAppearance(
     closeMotion?: unknown
     bookMotion?: unknown
     theme?: unknown
+    followSystemTheme?: unknown
+    reopenLastBook?: unknown
     noteStyle?: unknown
     noteColor?: unknown
     dictCardTilt?: unknown
@@ -570,6 +619,8 @@ export function normalizeAppearance(
   return {
     motion,
     theme: isReaderTheme(raw.theme) ? raw.theme : fallbackTheme,
+    followSystemTheme: raw.followSystemTheme === true,
+    reopenLastBook: raw.reopenLastBook !== false,
     // 老外观数据没有这两项 → 用默认下划线 + 琥珀色
     noteStyle: isHighlightStyle(raw.noteStyle) ? raw.noteStyle : DEFAULT_APPEARANCE.noteStyle,
     noteColor: isHighlightColor(raw.noteColor) ? raw.noteColor : DEFAULT_APPEARANCE.noteColor,
@@ -949,6 +1000,8 @@ export interface PersonalGloss {
   bookTitle?: string | null
   /** 当时的原句：再遇见/复习时给「当初是在这句里遇到的」这层上下文 */
   context?: string | null
+  /** 命中的生词本词条原形（查询屈折变形如 drenched 关联到生词本 drench 时标注） */
+  lemma?: string | null
   /** 最后一次编辑时间（毫秒）；同一词有多条时用它挑最新的一条 */
   updatedAt: number
 }
@@ -1223,6 +1276,107 @@ export interface BackupRestoreOutcome {
     /** 旧版本备份恢复时被自动迁移的版本号；没迁移就没有这个字段 */
     migratedFrom?: number
   }
+}
+
+export interface AutoBackupConfig {
+  enabled: boolean
+  dir: string
+  /** 自动备份周期（天），如 1 / 3 / 7 / 14 / 30 */
+  intervalDays: number
+  /** 自动备份保留份数，超出自动清理最旧的 glide-auto-*.zip */
+  keepCount: number
+  /** 最近一次备份时间（手动或自动），毫秒时间戳 */
+  lastBackupAt: number | null
+  /** 距离上次备份超过多少天提醒（0 = 关闭提醒） */
+  remindDays: number
+}
+
+export const DEFAULT_AUTO_BACKUP: AutoBackupConfig = {
+  enabled: false,
+  dir: '',
+  intervalDays: 7,
+  keepCount: 5,
+  lastBackupAt: null,
+  remindDays: 14
+}
+
+export function normalizeAutoBackupConfig(input: unknown): AutoBackupConfig {
+  const raw = (input ?? {}) as Partial<AutoBackupConfig>
+  const numOr = (v: unknown, min: number, max: number, fallback: number): number => {
+    const n = typeof v === 'number' ? v : Number(v)
+    return Number.isFinite(n) ? Math.round(Math.min(max, Math.max(min, n))) : fallback
+  }
+  const lastBackupAt =
+    typeof raw.lastBackupAt === 'number' && Number.isFinite(raw.lastBackupAt) && raw.lastBackupAt > 0
+      ? Math.round(raw.lastBackupAt)
+      : null
+  return {
+    enabled: raw.enabled === true,
+    dir: typeof raw.dir === 'string' ? raw.dir.trim() : '',
+    intervalDays: numOr(raw.intervalDays, 1, 365, DEFAULT_AUTO_BACKUP.intervalDays),
+    keepCount: numOr(raw.keepCount, 1, 50, DEFAULT_AUTO_BACKUP.keepCount),
+    lastBackupAt,
+    remindDays: numOr(raw.remindDays, 0, 365, DEFAULT_AUTO_BACKUP.remindDays)
+  }
+}
+
+export interface AutoBackupRunResult {
+  ok: boolean
+  skipped?: boolean
+  path?: string
+  bytes?: number
+  prunedCount?: number
+  error?: string
+}
+
+// ---------------------------------------------------------------- 应用系统集成 / 维护
+
+export type SystemTheme = 'light' | 'dark'
+
+export type LaunchIntent =
+  | { kind: 'open-book'; bookId: string }
+  | { kind: 'open-review' }
+  | { kind: 'open-library' }
+  | { kind: 'open-files'; bookIds: string[]; errors: string[] }
+
+export interface AppInfo {
+  version: string
+  electron: string
+  chromium: string
+  node: string
+  platform: string
+  dataDir: string
+  logsDir: string
+}
+
+export type AppCacheTarget = 'covers' | 'tts' | 'logs'
+
+export interface AppStorageStats {
+  dbBytes: number
+  booksBytes: number
+  coversBytes: number
+  coverCacheBytes: number
+  ttsCacheBytes: number
+  logsBytes: number
+  totalBytes: number
+}
+
+export interface AppUpdateCheckResult {
+  ok: boolean
+  currentVersion: string
+  latestVersion?: string
+  hasUpdate?: boolean
+  releaseUrl?: string
+  releaseNotes?: string
+  publishedAt?: string
+  error?: string
+}
+
+export interface DiagnosticsExportResult {
+  canceled?: boolean
+  path?: string
+  bytes?: number
+  error?: string
 }
 
 // ---------------------------------------------------------------- 高亮 / 笔记
@@ -1919,3 +2073,6 @@ export type CompanionAction =
   | { type: 'return-occurrence' }
   | { type: 'lookup-word'; word: string; sentence: string }
   | { type: 'history-nav'; delta: -1 | 1 }
+
+/** 主窗口转发到独立伴读窗的快捷指令 */
+export type CompanionCommand = { type: 'speak-word' } | { type: 'speak-sentence' }
