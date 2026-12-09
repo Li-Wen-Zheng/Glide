@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PointerEvent as ReactPointerEvent } from 'react'
 import type {
   CardCatalogCard,
   CardKind,
+  CompanionBookPreviewPayload,
+  ReviewAutoPlayMode,
   ReviewOrder,
   ReviewQueueItem,
   ReviewQueueSnapshot,
@@ -11,6 +14,7 @@ import { formatDurationChinese } from '@core/reading-time'
 import { DEFAULT_BUDGET_MINUTES, DEFAULT_REVIEW_ORDER } from '@core/srs/queue'
 import { formatBinding } from '@core/shortcuts'
 import type { ReviewJumpTarget } from '../lib/review-jump'
+import BookPreviewPane from '../components/BookPreviewPane'
 import Toast from '../components/Toast'
 import type { ToastKind, ToastState } from '../components/Toast'
 import ReviewCard from '../components/review/Card'
@@ -23,6 +27,7 @@ import CardEditModal from '../components/review/CardEditModal'
 import { Icon } from '../components/Icon'
 import type { IconName } from '../components/Icon'
 import { SlidingThumb } from '../components/SlidingThumb'
+import { setAppearanceReviewAutoPlay, useAppearance } from '../lib/appearance'
 import { useShortcuts } from '../lib/shortcuts-store'
 import { useSlidingThumb } from '../lib/use-sliding-thumb'
 import '../styles/review.css'
@@ -70,6 +75,43 @@ const ORDER_LABEL: Record<ReviewOrder, string> = {
   alpha: '字母表',
   due: '记忆到期'
 }
+
+const AUTO_PLAY_OPTIONS: Array<{
+  value: ReviewAutoPlayMode
+  label: string
+  shortLabel: string
+  desc: string
+}> = [
+  {
+    value: 'sentence',
+    label: '默认读原句',
+    shortLabel: '读原句',
+    desc: '进入新卡自动朗读原句（无原句的裸词卡读单词）'
+  },
+  {
+    value: 'word',
+    label: '默认读单词',
+    shortLabel: '读单词',
+    desc: '进入新卡自动朗读单词 / 词组'
+  },
+  {
+    value: 'off',
+    label: '关闭自动读',
+    shortLabel: '关自动读',
+    desc: '不自动朗读，仅按键或点击喇叭时播放'
+  }
+]
+
+const AUTO_PLAY_SHORT_LABEL: Record<ReviewAutoPlayMode, string> = {
+  sentence: '读原句',
+  word: '读单词',
+  off: '关自动读'
+}
+
+const PREVIEW_WIDTH_KEY = 'glide.review.preview-width'
+const PREVIEW_MIN_WIDTH = 360
+const PREVIEW_MAX_WIDTH = 700
+const PREVIEW_DEFAULT_WIDTH = 480
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -134,6 +176,41 @@ export default function Review({
   const orderOpenRef = useRef(orderOpen)
   orderOpenRef.current = orderOpen
   const orderWrapRef = useRef<HTMLDivElement | null>(null)
+  const [autoPlayOpen, setAutoPlayOpen] = useState(false)
+  const autoPlayOpenRef = useRef(autoPlayOpen)
+  autoPlayOpenRef.current = autoPlayOpen
+  const autoPlayWrapRef = useRef<HTMLDivElement | null>(null)
+  const appearance = useAppearance()
+  const appearanceThemeRef = useRef(appearance.theme)
+  appearanceThemeRef.current = appearance.theme
+  const companionSupported = Boolean(window.api.companion?.isSupported?.())
+  /** 内嵌在复习页右侧的原书浏览磁贴（主窗口两侧无足够外展空间或浏览器预览时自动启用） */
+  const [embeddedPreview, setEmbeddedPreview] = useState<ReviewJumpTarget | null>(null)
+  const embeddedPreviewRef = useRef<ReviewJumpTarget | null>(null)
+  embeddedPreviewRef.current = embeddedPreview
+  /** 独立磁贴外窗当前展示的原书定位目标（贴合主窗口右/左外边缘或悬浮置顶） */
+  const [externalPreview, setExternalPreview] = useState<ReviewJumpTarget | null>(null)
+  const externalPreviewRef = useRef<ReviewJumpTarget | null>(null)
+  externalPreviewRef.current = externalPreview
+  const reattachingRef = useRef(false)
+  const [previewWidth, setPreviewWidth] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem(PREVIEW_WIDTH_KEY)
+      const n = raw ? Number(raw) : NaN
+      return Number.isFinite(n) && n >= PREVIEW_MIN_WIDTH && n <= PREVIEW_MAX_WIDTH
+        ? Math.round(n)
+        : PREVIEW_DEFAULT_WIDTH
+    } catch {
+      return PREVIEW_DEFAULT_WIDTH
+    }
+  })
+  const [previewResizing, setPreviewResizing] = useState(false)
+  const previewResizeRef = useRef<{
+    pointerId: number
+    startX: number
+    startWidth: number
+    maxWidth: number
+  } | null>(null)
   const queueSeqRef = useRef(0)
   /** 全局发音键位（与设置页 / 阅读器 / 全部卡片实时同步） */
   const shortcuts = useShortcuts()
@@ -216,6 +293,159 @@ export default function Review({
   }, [orderOpen])
 
   useEffect(() => {
+    if (!autoPlayOpen) return
+    const onPointerDown = (event: PointerEvent): void => {
+      if (autoPlayWrapRef.current?.contains(event.target as Node)) return
+      setAutoPlayOpen(false)
+    }
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => window.removeEventListener('pointerdown', onPointerDown)
+  }, [autoPlayOpen])
+
+  const selectAutoPlayMode = useCallback(
+    async (nextMode: ReviewAutoPlayMode) => {
+      setAutoPlayOpen(false)
+      if (nextMode === appearance.reviewAutoPlay) return
+      try {
+        await setAppearanceReviewAutoPlay(nextMode)
+      } catch (err) {
+        showToast(`切换默认读音失败：${formatError(err)}`, 'bad')
+      }
+    },
+    [appearance.reviewAutoPlay, showToast]
+  )
+
+  const buildBookPreviewPayload = useCallback(
+    (target: ReviewJumpTarget): CompanionBookPreviewPayload => ({
+      kind: 'book-preview',
+      theme: appearanceThemeRef.current,
+      target
+    }),
+    []
+  )
+
+  // 监听独立磁贴外窗的收回/关闭动作与状态变化
+  useEffect(() => {
+    if (!companionSupported) return
+    const offAction = window.api.companion.onAction((action) => {
+      if (action.type === 'reattach') {
+        const currentTarget = externalPreviewRef.current
+        if (!currentTarget) return
+        reattachingRef.current = true
+        setExternalPreview(null)
+        setEmbeddedPreview(currentTarget)
+        window.setTimeout(() => {
+          reattachingRef.current = false
+        }, 120)
+      } else if (action.type === 'close') {
+        setExternalPreview(null)
+      }
+    })
+    const offState = window.api.companion.onStateChange((next) => {
+      if (!next.open && externalPreviewRef.current && !reattachingRef.current) {
+        setExternalPreview(null)
+      }
+    })
+    return () => {
+      offAction()
+      offState()
+    }
+  }, [companionSupported])
+
+  // 主题变化时实时同步到独立原书浏览磁贴窗
+  useEffect(() => {
+    if (!companionSupported || !externalPreview) return
+    void window.api.companion.sync({
+      kind: 'book-preview',
+      theme: appearance.theme,
+      target: externalPreview
+    })
+  }, [appearance.theme, companionSupported, externalPreview])
+
+  // 离开复习页时自动收起原书浏览磁贴外窗
+  useEffect(() => {
+    return () => {
+      if (companionSupported && externalPreviewRef.current) {
+        void window.api.companion.close()
+      }
+    }
+  }, [companionSupported])
+
+  const detachEmbeddedPreview = useCallback(async () => {
+    const target = embeddedPreviewRef.current
+    if (!target || !companionSupported) return
+    const payload = buildBookPreviewPayload(target)
+    setEmbeddedPreview(null)
+    setExternalPreview(target)
+    try {
+      const res = await window.api.companion.open(payload, {
+        preferEmbeddedWhenTight: false,
+        width: previewWidth
+      })
+      if (!res.open) {
+        setExternalPreview(null)
+        setEmbeddedPreview(target)
+      }
+    } catch {
+      setExternalPreview(null)
+      setEmbeddedPreview(target)
+    }
+  }, [buildBookPreviewPayload, companionSupported, previewWidth])
+
+  const onSplitterPointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (event.pointerType === 'mouse' && event.button !== 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch {
+        // ignore
+      }
+      const maxW = Math.min(PREVIEW_MAX_WIDTH, Math.max(PREVIEW_MIN_WIDTH, Math.floor(window.innerWidth * 0.6)))
+      previewResizeRef.current = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startWidth: previewWidth,
+        maxWidth: maxW
+      }
+      setPreviewResizing(true)
+    },
+    [previewWidth]
+  )
+
+  const onSplitterPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = previewResizeRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    const nextWidth = Math.round(
+      Math.min(drag.maxWidth, Math.max(PREVIEW_MIN_WIDTH, drag.startWidth + (drag.startX - event.clientX)))
+    )
+    setPreviewWidth(nextWidth)
+  }, [])
+
+  const onSplitterPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = previewResizeRef.current
+    if (!drag || drag.pointerId !== event.pointerId) return
+    previewResizeRef.current = null
+    setPreviewResizing(false)
+    try {
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      }
+    } catch {
+      // ignore
+    }
+    const finalWidth = Math.round(
+      Math.min(drag.maxWidth, Math.max(PREVIEW_MIN_WIDTH, drag.startWidth + (drag.startX - event.clientX)))
+    )
+    try {
+      localStorage.setItem(PREVIEW_WIDTH_KEY, String(finalWidth))
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  useEffect(() => {
     void loadQueue()
   }, [loadQueue])
 
@@ -235,6 +465,16 @@ export default function Review({
       if (orderOpenRef.current) {
         event.preventDefault()
         setOrderOpen(false)
+        return
+      }
+      if (autoPlayOpenRef.current) {
+        event.preventDefault()
+        setAutoPlayOpen(false)
+        return
+      }
+      if (embeddedPreviewRef.current) {
+        event.preventDefault()
+        setEmbeddedPreview(null)
         return
       }
       // 「全部卡片」视图自己处理 Esc（先清搜索、再收展开行、最后回来）
@@ -441,6 +681,7 @@ export default function Review({
   const handleJumpFromCard = useCallback(
     (card: {
       bookId: string | null
+      bookTitle?: string | null
       cfi: string | null
       surface: string
       kind: CardKind
@@ -449,25 +690,82 @@ export default function Review({
       hitEnd?: number
       chapterLabel?: string
     }) => {
-      if (!card.bookId || !card.cfi || !onJumpToBook) {
+      if (!card.bookId || !card.cfi) {
         showToast('这张卡片没有记录原书位置，暂无法跳转', 'info')
         return
       }
-      void onJumpToBook({
-        bookId: card.bookId,
-        cfi: card.cfi,
-        surface: card.surface,
-        kind: card.kind,
-        context: card.context,
-        hitStart: card.hitStart,
-        hitEnd: card.hitEnd,
-        chapterLabel: card.chapterLabel,
-        returnToReview: true
-      }).then((ok) => {
-        if (!ok) showToast('原书已不在书库里，无法定位原位', 'bad')
-      })
+      const bookId = card.bookId
+      const cfi = card.cfi
+      void (async () => {
+        try {
+          const detail = await window.api.books.detail(bookId)
+          const book =
+            detail?.book ?? (await window.api.books.list()).find((b) => b.id === bookId) ?? null
+          if (!book) {
+            showToast('原书已不在书库里，无法定位原位', 'bad')
+            return
+          }
+          const target: ReviewJumpTarget = {
+            bookId: book.id,
+            bookTitle: book.title || card.bookTitle || null,
+            cfi,
+            surface: card.surface,
+            kind: card.kind,
+            context: card.context,
+            hitStart: card.hitStart,
+            hitEnd: card.hitEnd,
+            chapterLabel: card.chapterLabel,
+            returnToReview: true
+          }
+
+          // 若内嵌预览已展开：直接原地刷新到新位置
+          if (embeddedPreviewRef.current) {
+            setEmbeddedPreview(target)
+            return
+          }
+          // 若独立磁贴外窗已打开：保持外窗并即时切换到新位置
+          if (externalPreviewRef.current && companionSupported) {
+            setExternalPreview(target)
+            const res = await window.api.companion.open(buildBookPreviewPayload(target))
+            if (!res.open) {
+              setExternalPreview(null)
+              setEmbeddedPreview(target)
+            }
+            return
+          }
+          // 首次打开：桌面版优先贴主窗右侧外缘，右侧无空间则贴左侧，两侧皆无空间则回退为内嵌右侧磁贴栏
+          if (companionSupported) {
+            const res = await window.api.companion.open(buildBookPreviewPayload(target), {
+              preferEmbeddedWhenTight: true
+            })
+            if (res.open) {
+              setExternalPreview(target)
+              return
+            }
+          }
+          setEmbeddedPreview(target)
+        } catch {
+          if (onJumpToBook) {
+            const ok = await onJumpToBook({
+              bookId,
+              bookTitle: card.bookTitle ?? null,
+              cfi,
+              surface: card.surface,
+              kind: card.kind,
+              context: card.context,
+              hitStart: card.hitStart,
+              hitEnd: card.hitEnd,
+              chapterLabel: card.chapterLabel,
+              returnToReview: true
+            })
+            if (!ok) showToast('原书已不在书库里，无法定位原位', 'bad')
+          } else {
+            showToast('无法打开原书浏览窗口', 'bad')
+          }
+        }
+      })()
     },
-    [onJumpToBook, showToast]
+    [buildBookPreviewPayload, companionSupported, onJumpToBook, showToast]
   )
 
   const handlePracticeExit = useCallback(() => {
@@ -552,6 +850,8 @@ export default function Review({
         : enteredFromTransition
           ? ' review--entering'
           : ''
+  }${embeddedPreview ? ' review--has-preview' : ''}${
+    previewResizing ? ' review--preview-resizing' : ''
   }`
 
   return (
@@ -561,6 +861,7 @@ export default function Review({
         mode === 'preloading' ? 'preloading' : available === false ? 'unavailable' : 'active'
       }
     >
+      <div className="review__main">
       <div className={`review__frame${view === 'catalog' ? ' review__frame--catalog' : ''}`}>
         {view === 'catalog' ? (
           <ReviewCatalog
@@ -570,7 +871,7 @@ export default function Review({
               catalogDirtyRef.current = true
             }}
             onStartPractice={handleStartPractice}
-            onJumpToBook={onJumpToBook ? handleJumpFromCard : undefined}
+            onJumpToBook={handleJumpFromCard}
           />
         ) : view === 'practice' && practiceLaunch ? (
           <GroupPractice
@@ -580,7 +881,7 @@ export default function Review({
             onMutate={() => {
               catalogDirtyRef.current = true
             }}
-            onJumpToBook={onJumpToBook ? handleJumpFromCard : undefined}
+            onJumpToBook={handleJumpFromCard}
           />
         ) : (
           <>
@@ -648,6 +949,54 @@ export default function Review({
                     </button>
                   ))}
                 </div>
+                <div className="review__order-wrap" ref={autoPlayWrapRef}>
+                  <button
+                    type="button"
+                    className={`review__action review__order-btn${autoPlayOpen ? ' is-open' : ''}`}
+                    data-review-autoplay
+                    aria-haspopup="menu"
+                    aria-expanded={autoPlayOpen}
+                    disabled={loading}
+                    onClick={(event) => {
+                      event.currentTarget.blur()
+                      setOrderOpen(false)
+                      setAutoPlayOpen((prev) => !prev)
+                    }}
+                    title="切换进入新卡片时的默认读音（读原句 / 读单词 / 关闭）"
+                  >
+                    <Icon name="speaker" size={14} />
+                    <span>{AUTO_PLAY_SHORT_LABEL[appearance.reviewAutoPlay]}</span>
+                  </button>
+                  {autoPlayOpen && (
+                    <div
+                      className="review__order-menu"
+                      role="menu"
+                      aria-label="新卡默认读音"
+                      data-review-autoplay-menu
+                    >
+                      {AUTO_PLAY_OPTIONS.map((opt) => {
+                        const active = appearance.reviewAutoPlay === opt.value
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={active}
+                            className={`review__order-item${active ? ' is-on' : ''}`}
+                            data-review-autoplay-option={opt.value}
+                            onClick={() => void selectAutoPlayMode(opt.value)}
+                          >
+                            <span className="review__order-item-head">
+                              <span className="review__order-item-label">{opt.label}</span>
+                              {active && <Icon name="check" size={13} />}
+                            </span>
+                            <span className="review__order-item-desc">{opt.desc}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
                 <div className="review__order-wrap" ref={orderWrapRef}>
                   <button
                     type="button"
@@ -658,6 +1007,7 @@ export default function Review({
                     disabled={loading || busy}
                     onClick={(event) => {
                       event.currentTarget.blur()
+                      setAutoPlayOpen(false)
                       setOrderOpen((prev) => !prev)
                     }}
                     title="切换复习出词顺序（加入时间 / 随机 / 字母表 / 记忆到期）"
@@ -806,7 +1156,14 @@ export default function Review({
                 <ReviewCard
                   key={`${tab}:${current.card.id}:${cardTurn}`}
                   item={current}
-                  active={isActive && !showGuide && !editingItem && !orderOpen && view === 'session'}
+                  active={
+                    isActive &&
+                    !showGuide &&
+                    !editingItem &&
+                    !orderOpen &&
+                    !autoPlayOpen &&
+                    view === 'session'
+                  }
                   entranceMotion={
                     enteredFromTransition && cardTurn <= 1 && tab === 'main' ? 'transition' : 'default'
                   }
@@ -816,7 +1173,7 @@ export default function Review({
                   onUndo={() => void undoLast()}
                   onEdit={() => setEditingItem(current)}
                   onContentFilled={handleCardContentFilled}
-                  onJumpToBook={onJumpToBook ? handleJumpFromCard : undefined}
+                  onJumpToBook={handleJumpFromCard}
                   onNotify={(text) => showToast(text, 'bad')}
                 />
               ) : otherCount > 0 ? (
@@ -1047,6 +1404,33 @@ export default function Review({
           </>
         )}
       </div>
+      </div>
+
+      {embeddedPreview && (
+        <aside
+          className="review__preview-dock"
+          style={{ width: `${previewWidth}px` }}
+          data-review-preview-dock
+        >
+          <div
+            className="review__preview-splitter"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖动调节原书浏览侧栏宽度"
+            onPointerDown={onSplitterPointerDown}
+            onPointerMove={onSplitterPointerMove}
+            onPointerUp={onSplitterPointerUp}
+            onPointerCancel={onSplitterPointerUp}
+          />
+          <BookPreviewPane
+            target={embeddedPreview}
+            theme={appearance.theme}
+            detachable={companionSupported}
+            onDetach={() => void detachEmbeddedPreview()}
+            onClose={() => setEmbeddedPreview(null)}
+          />
+        </aside>
+      )}
 
       {showGuide && <ReviewGuideModal onClose={() => setShowGuide(false)} />}
       {editingItem && (

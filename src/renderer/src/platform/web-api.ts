@@ -1068,7 +1068,8 @@ export function createWebApi(): AppApi {
         dockSide: null,
         pinnedToScreen: false,
         bounds: null,
-        reattachHint: false
+        reattachHint: false,
+        placement: 'embedded' as const
       }),
       sync: async () => {},
       close: async () => {},

@@ -11,13 +11,115 @@
 /* ---------------- 页面骨架 ---------------- */
 
 .review {
+  position: relative;
   height: 100%;
   display: flex;
+  flex-direction: row;
   background: var(--paper);
   color: var(--ink);
   overflow: hidden;
   /* 顶部让开原生窗口按钮那一条（同书库）；浏览器 上 --titlebar-h 是 0 */
   padding: calc(var(--titlebar-h) + 18px) 28px 12px;
+}
+
+.review--has-preview {
+  padding-right: 0;
+  padding-bottom: 0;
+}
+
+.review--preview-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.review--preview-resizing .book-preview__stage {
+  pointer-events: none;
+}
+
+.review__main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.review--has-preview .review__main {
+  padding-right: 22px;
+  padding-bottom: 12px;
+}
+
+.review__preview-dock {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 340px;
+  max-width: 62vw;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line-strong);
+  border-top-left-radius: 10px;
+  background: var(--paper);
+  box-shadow: -8px 0 24px -18px rgba(33, 24, 14, 0.25);
+  z-index: 25;
+}
+
+.review__preview-dock .book-preview__header {
+  border-top-left-radius: 9px;
+}
+
+.review__preview-splitter {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -4px;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 30;
+  touch-action: none;
+}
+
+.review__preview-splitter::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 140ms ease;
+}
+
+.review__preview-splitter:hover::after,
+.review--preview-resizing .review__preview-splitter::after {
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+@media (max-width: 960px) {
+  .review--has-preview {
+    padding-right: 28px;
+    padding-bottom: 12px;
+  }
+
+  .review--has-preview .review__main {
+    padding-right: 0;
+    padding-bottom: 0;
+  }
+
+  .review__preview-dock {
+    position: absolute;
+    top: var(--titlebar-h);
+    right: 0;
+    bottom: 0;
+    width: min(88vw, 480px) !important;
+    max-width: 92vw;
+    box-shadow: -16px 0 40px -12px rgba(20, 14, 8, 0.36);
+  }
+
+  .review__preview-splitter {
+    display: none;
+  }
 }
 
 .review--preloading {

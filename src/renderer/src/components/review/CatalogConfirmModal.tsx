@@ -22,7 +22,7 @@ export default function CatalogConfirmModal({
   onCancel,
   onConfirm
 }: CatalogConfirmModalProps): React.JSX.Element {
-  const { closing, beginClose } = useModalClose(onCancel, busy)
+  const { closing, beginClose, backdropProps } = useModalClose(onCancel, busy)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -71,9 +71,7 @@ export default function CatalogConfirmModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="catalog-confirm-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) beginClose()
-      }}
+      {...backdropProps}
     >
       <div className="modal catalog-confirm-modal">
         <header className="modal__header">

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import type { ReviewCard as ReviewCardData, ReviewQueueItem } from '@core/types'
 import { DAILY_PASS_SCORE } from '@core/srs/grade'
 import type { RevealStage } from '@core/srs/grade'
@@ -8,7 +8,7 @@ import { Icon } from '../Icon'
 import SoundButton from '../SoundButton'
 import { useAppearance } from '../../lib/appearance'
 import { useShortcuts } from '../../lib/shortcuts-store'
-import { splitContext } from '../../lib/review-context'
+import { splitContextSegments } from '../../lib/review-context'
 import { prefersReducedMotion, useCardTilt } from '../../lib/use-card-tilt'
 import { useTtsSlot } from '../../lib/use-tts-slot'
 import '../../styles/review.css'
@@ -138,7 +138,7 @@ export default function ReviewCard({
 }: ReviewCardProps): React.JSX.Element {
   const card = item.card
   const isSentence = card.kind === 'sentence'
-  const { reviewAutoPlayWord } = useAppearance()
+  const { reviewAutoPlay } = useAppearance()
   const storeShortcuts = useShortcuts()
   const activeShortcuts = shortcuts ?? storeShortcuts
   const wordBinding = activeShortcuts.reviewSpeakWord
@@ -190,7 +190,7 @@ export default function ReviewCard({
 
   const hasContext = Boolean(card.context && card.context.trim())
   const bareWord = !isSentence && !hasContext
-  const contextParts = hasContext ? splitContext(card) : null
+  const contextParts = hasContext ? splitContextSegments(card) : null
   const effectiveGloss = card.gloss.trim()
     ? card.gloss
     : filledContent?.key === contentKey
@@ -226,6 +226,8 @@ export default function ReviewCard({
   wordPlayRef.current = wordSlot.play
   const sentenceToggleRef = useRef(sentenceSlot.toggle)
   sentenceToggleRef.current = sentenceSlot.toggle
+  const sentencePlayRef = useRef(sentenceSlot.play)
+  sentencePlayRef.current = sentenceSlot.play
   const wordStopRef = useRef(wordSlot.stop)
   wordStopRef.current = wordSlot.stop
   const sentenceStopRef = useRef(sentenceSlot.stop)
@@ -419,30 +421,50 @@ export default function ReviewCard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [active, chooseOnFront, sentenceText, submitVerdict, wordText])
 
-  // 进入新单词 / 词组卡默认自动朗读一次（句子卡保持手动；设置中可关闭，失败静默不打扰）
-  const autoPlayedWordKeyRef = useRef<string | null>(null)
+  // 进入新复习卡的默认自动朗读（三档：sentence 默认读原句 / word 读单词 / off 关闭；失败静默不打扰）
+  const autoPlayedKeyRef = useRef<string | null>(null)
+  const autoPlayTargetKind: 'sentence' | 'word' | null =
+    reviewAutoPlay === 'off'
+      ? null
+      : reviewAutoPlay === 'sentence'
+        ? sentenceText
+          ? 'sentence'
+          : !isSentence && wordText
+            ? 'word'
+            : null
+        : !isSentence && wordText
+          ? 'word'
+          : null
+
   useEffect(() => {
-    if (!active || !reviewAutoPlayWord || isSentence || !wordText) return
-    const key = `${card.id}\u0000${wordText}`
-    if (autoPlayedWordKeyRef.current === key) return
+    if (!active || !autoPlayTargetKind || phaseRef.current !== 'front') return
+    const targetText = autoPlayTargetKind === 'sentence' ? sentenceText : wordText
+    if (!targetText) return
+    const key = `${card.id}\u0000${autoPlayTargetKind}\u0000${targetText}`
+    if (autoPlayedKeyRef.current === key) return
     const timer = window.setTimeout(() => {
-      if (document.querySelector('.modal-backdrop')) return
-      autoPlayedWordKeyRef.current = key
-      void wordPlayRef.current({ silentError: true })
+      if (phaseRef.current !== 'front' || document.querySelector('.modal-backdrop')) return
+      autoPlayedKeyRef.current = key
+      if (autoPlayTargetKind === 'sentence') {
+        void sentencePlayRef.current({ silentError: true })
+      } else {
+        void wordPlayRef.current({ silentError: true })
+      }
     }, 70)
     return () => window.clearTimeout(timer)
-  }, [active, reviewAutoPlayWord, isSentence, card.id, wordText])
+  }, [active, autoPlayTargetKind, card.id, sentenceText, wordText])
 
-  // 停留过的卡才预取：不开自动发音（或尚未激活）时提前合成；整句在出现后 900ms 合成
+  // 停留过的卡才预取：未在自动播放的那一格提前合成，点击时零等待
   useEffect(() => {
     if (!wordText) return
-    if (active && reviewAutoPlayWord && !isSentence) return
+    if (active && autoPlayTargetKind === 'word') return
     wordPrefetchRef.current(600)
-  }, [active, isSentence, reviewAutoPlayWord, wordText])
+  }, [active, autoPlayTargetKind, wordText])
   useEffect(() => {
     if (!sentenceText) return
+    if (active && autoPlayTargetKind === 'sentence') return
     sentencePrefetchRef.current(900)
-  }, [sentenceText])
+  }, [active, autoPlayTargetKind, sentenceText])
 
   const runGenerateTranslation = useCallback(
     async (force = false): Promise<void> => {
@@ -599,14 +621,14 @@ export default function ReviewCard({
         {contextParts && (
           <div className="review-card__context-wrap">
             <p className="review-card__context">
-              {contextParts.hit === null ? (
-                contextParts.before
-              ) : (
-                <>
-                  {contextParts.before}
-                  <span className="review-card__hit">{contextParts.hit}</span>
-                  {contextParts.after}
-                </>
+              {contextParts.segments.map((seg, idx) =>
+                seg.hit ? (
+                  <span key={idx} className="review-card__hit">
+                    {seg.text}
+                  </span>
+                ) : (
+                  <Fragment key={idx}>{seg.text}</Fragment>
+                )
               )}
             </p>
             <div className="review-card__sounds" role="group" aria-label="发音控制">
@@ -720,7 +742,7 @@ export default function ReviewCard({
                   event.currentTarget.blur()
                   onJumpToBook(card)
                 }}
-                title="打开原书并定位高亮到这一处"
+                title="在侧边原书磁贴窗口中定位高亮这一处（仅浏览，不计入书库阅读进度）"
               >
                 <Icon name="book" size={11} />
                 回书中原位

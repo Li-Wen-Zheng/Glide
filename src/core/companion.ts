@@ -29,6 +29,21 @@ export const COMPANION_MAX_WIDTH = 760
 export const COMPANION_MIN_HEIGHT = 280
 export const COMPANION_DEFAULT_WIDTH = 396
 export const COMPANION_DEFAULT_HEIGHT = 580
+/** 复习「回书中原位」原书浏览磁贴窗默认宽度与最小外部停靠宽度 */
+export const BOOK_PREVIEW_DEFAULT_WIDTH = 480
+export const BOOK_PREVIEW_MIN_EXTERNAL_WIDTH = 360
+
+export type ExternalTilePlacement =
+  | {
+      mode: 'external'
+      dockSide: Exclude<CompanionDockSide, null>
+      bounds: ScreenRect
+    }
+  | {
+      mode: 'embedded'
+      dockSide: null
+      bounds: null
+    }
 
 /** 拖近主窗口左右边缘多少像素时触发磁吸 */
 export const COMPANION_SNAP_DISTANCE = 32
@@ -241,4 +256,44 @@ export function computeResizedBounds(
   }
 
   return clampRectToWorkArea({ x, y, width, height }, workArea)
+}
+
+/**
+ * 为磁贴式侧边窗口（如复习「回书中原位」原书浏览窗）选择最佳无遮挡落位：
+ * 1. 优先停靠在主窗口右侧外缘（若右侧可用空间介于最小外展宽度与期望宽度之间，则自适应收窄避免重叠主窗）；
+ * 2. 若右侧放不下，再尝试停靠主窗口左侧外缘；
+ * 3. 若两侧均放不下（例如主窗口最大化或占满屏幕宽度），返回 'embedded'，由主窗口以内嵌侧栏方式呈现，避免浮窗压挡复习卡片。
+ */
+export function resolveExternalTilePlacement(
+  mainBounds: ScreenRect,
+  desiredWidth: number,
+  workArea: ScreenRect,
+  minExternalWidth = BOOK_PREVIEW_MIN_EXTERNAL_WIDTH
+): ExternalTilePlacement {
+  const safeMin = clampCompanionWidth(minExternalWidth, Math.min(COMPANION_MAX_WIDTH, workArea.width))
+  const safeDesired = clampCompanionWidth(desiredWidth, Math.min(COMPANION_MAX_WIDTH, workArea.width))
+  const spaceRight = workArea.x + workArea.width - (mainBounds.x + mainBounds.width)
+  const spaceLeft = mainBounds.x - workArea.x
+
+  if (spaceRight >= safeMin) {
+    const fittedWidth = clampCompanionWidth(Math.min(safeDesired, spaceRight), Math.min(COMPANION_MAX_WIDTH, spaceRight))
+    return {
+      mode: 'external',
+      dockSide: 'right',
+      bounds: computeDockedBounds(mainBounds, 'right', fittedWidth, workArea)
+    }
+  }
+  if (spaceLeft >= safeMin) {
+    const fittedWidth = clampCompanionWidth(Math.min(safeDesired, spaceLeft), Math.min(COMPANION_MAX_WIDTH, spaceLeft))
+    return {
+      mode: 'external',
+      dockSide: 'left',
+      bounds: computeDockedBounds(mainBounds, 'left', fittedWidth, workArea)
+    }
+  }
+  return {
+    mode: 'embedded',
+    dockSide: null,
+    bounds: null
+  }
 }

@@ -95,9 +95,6 @@ export default function CardEditModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="card-edit-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) beginClose()
-      }}
     >
       <div ref={modalRef} className="modal card-edit-modal">
         <header className="modal__header">

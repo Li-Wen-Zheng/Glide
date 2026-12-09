@@ -112,7 +112,7 @@ export default function GroupStudyModal({
   onClose,
   onStart
 }: GroupStudyModalProps): React.JSX.Element {
-  const { closing, beginClose } = useModalClose(onClose)
+  const { closing, beginClose, backdropProps } = useModalClose(onClose)
   const [status, setStatus] = useState<CardCatalogStatusFilter>(() =>
     normalizeInitialScope(initialStatus)
   )
@@ -208,9 +208,7 @@ export default function GroupStudyModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="group-study-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) beginClose()
-      }}
+      {...backdropProps}
     >
       <div ref={modalRef} className="modal group-study-modal">
         <header className="modal__header">

@@ -461,6 +461,19 @@ export const BOOK_MOTIONS = ['paper', 'ink', 'dive'] as const
 export type BookMotion = (typeof BOOK_MOTIONS)[number]
 
 /**
+ * 复习进入新卡片时的默认自动朗读方式（三档调节）：
+ * - 'sentence'：默认朗读原句（无原句的纯裸词卡回落朗读单词）
+ * - 'word'：默认朗读单词 / 词组
+ * - 'off'：关闭自动朗读，仅在按键或点击喇叭按钮时播放
+ */
+export const REVIEW_AUTO_PLAY_MODES = ['sentence', 'word', 'off'] as const
+export type ReviewAutoPlayMode = (typeof REVIEW_AUTO_PLAY_MODES)[number]
+
+export function isReviewAutoPlayMode(value: unknown): value is ReviewAutoPlayMode {
+  return value === 'sentence' || value === 'word' || value === 'off'
+}
+
+/**
  * 界面外观设置：开合过场样式 + 全局主题。
  *
  * 主题是全局的（书库、设置、阅读器一起切），和 ReaderStyle.theme 分开：
@@ -479,8 +492,8 @@ export interface AppearanceSettings {
   libraryCardFloat: boolean
   /** 阅读中查词弹出释义卡片后自动播放单词音频（默认打开） */
   dictAutoPlay: boolean
-  /** 复习中进入新的单词 / 词组卡片时自动播放音频（默认打开） */
-  reviewAutoPlayWord: boolean
+  /** 复习进入新卡片时的默认自动朗读方式：sentence（默认读原句）/ word（读单词）/ off（关闭） */
+  reviewAutoPlay: ReviewAutoPlayMode
   /**
    * 大屏右侧固定分栏（Pin）：把查词 / AI / 笔记固定到右侧一栏，连续翻页或
    * 点词时原地刷新右侧内容，不遮挡正文。
@@ -497,7 +510,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   dictCardTilt: false,
   libraryCardFloat: true,
   dictAutoPlay: true,
-  reviewAutoPlayWord: true,
+  reviewAutoPlay: 'sentence',
   pinPanels: false
 }
 
@@ -536,6 +549,7 @@ export function normalizeAppearance(
     dictCardTilt?: unknown
     libraryCardFloat?: unknown
     dictAutoPlay?: unknown
+    reviewAutoPlay?: unknown
     reviewAutoPlayWord?: unknown
     pinPanels?: unknown
   }
@@ -548,6 +562,11 @@ export function normalizeAppearance(
     }
   }
   const fallbackTheme: ReaderTheme = isReaderTheme(legacyTheme) ? legacyTheme : 'light'
+  const reviewAutoPlay: ReviewAutoPlayMode = isReviewAutoPlayMode(raw.reviewAutoPlay)
+    ? raw.reviewAutoPlay
+    : raw.reviewAutoPlayWord === false
+      ? 'off'
+      : DEFAULT_APPEARANCE.reviewAutoPlay
   return {
     motion,
     theme: isReaderTheme(raw.theme) ? raw.theme : fallbackTheme,
@@ -557,7 +576,7 @@ export function normalizeAppearance(
     dictCardTilt: raw.dictCardTilt === true,
     libraryCardFloat: raw.libraryCardFloat !== false,
     dictAutoPlay: raw.dictAutoPlay !== false,
-    reviewAutoPlayWord: raw.reviewAutoPlayWord !== false,
+    reviewAutoPlay,
     // 老外观数据没有 pinPanels → 默认关（大屏分栏是显式选择，不自动替用户开）
     pinPanels: raw.pinPanels === true
   }
@@ -1809,6 +1828,10 @@ export interface CompanionAiPayload {
   bookTitle: string
   theme: ReaderTheme
   fontSize: number
+  /** 伴读窗内从 AI 精读查词弹出小窗时沿用的查词字号 */
+  dictFontSize?: number
+  /** 本地词库是否可用（控制 AI 精读内「查词」入口显隐） */
+  dictReady?: boolean
   cfi: string | null
   text: string
   word?: string
@@ -1820,7 +1843,32 @@ export interface CompanionAiPayload {
   history?: PanelHistoryNavInfo
 }
 
-export type CompanionPayload = CompanionDictPayload | CompanionAiPayload
+/**
+ * 复习卡片「回书中原位」跳转定位目标（供磁贴外窗与内嵌侧栏原书浏览共用）。
+ */
+export interface ReviewJumpTarget {
+  bookId: string
+  bookTitle?: string | null
+  cfi: string
+  surface: string
+  kind: CardKind
+  context: string
+  hitStart?: number
+  hitEnd?: number
+  chapterLabel?: string
+  returnToReview?: boolean
+}
+
+export interface CompanionBookPreviewPayload {
+  kind: 'book-preview'
+  theme: ReaderTheme
+  target: ReviewJumpTarget
+}
+
+export type CompanionPayload =
+  | CompanionDictPayload
+  | CompanionAiPayload
+  | CompanionBookPreviewPayload
 
 export interface CompanionOpenOptions {
   /** 指定吸附边；缺省时沿用上次记忆或自动选主窗右侧 */
@@ -1829,6 +1877,13 @@ export interface CompanionOpenOptions {
   width?: number
   /** 指定初始高度 */
   height?: number
+  /**
+   * 为 true 且外窗尚未打开时：若当前显示器主窗口左右外侧均无足够空间，
+   * 不强行弹出压挡主窗的浮窗，而是返回 placement='embedded' 由主窗口内嵌侧栏呈现。
+   */
+  preferEmbeddedWhenTight?: boolean
+  /** 配合 preferEmbeddedWhenTight 使用的最小外展宽度（px） */
+  minExternalWidth?: number
 }
 
 export interface CompanionWindowState {
@@ -1838,6 +1893,8 @@ export interface CompanionWindowState {
   bounds: ScreenRect | null
   /** 拖动外窗进入主窗口内部热区时为 true，供外窗展示「松手收回主窗口」提示 */
   reattachHint: boolean
+  /** 本次打开的落位结果：'external' 外部磁贴窗，'embedded' 建议回退到主窗内嵌分栏 */
+  placement?: 'external' | 'embedded'
 }
 
 export type CompanionAction =

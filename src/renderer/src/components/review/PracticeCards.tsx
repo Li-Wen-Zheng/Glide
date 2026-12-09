@@ -1,15 +1,15 @@
 /**
  * 分组专练三种交互卡片（极速速刷 / 听音辨义 / 语境拼写）与共用发音/倾斜 Hook。
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { ReviewQueueItem } from '@core/types'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
+import type { ReviewAutoPlayMode, ReviewQueueItem } from '@core/types'
 import { bindingFromEvent, formatBinding, sameBinding } from '@core/shortcuts'
 import { Icon } from '../Icon'
 import SoundButton from '../SoundButton'
 import { useAppearance } from '../../lib/appearance'
 import { isInteractiveInputFocused } from '../../lib/dom-utils'
 import { useShortcuts } from '../../lib/shortcuts-store'
-import { splitContext } from '../../lib/review-context'
+import { splitContextSegments, type ContextSegment } from '../../lib/review-context'
 import { useCardTilt } from '../../lib/use-card-tilt'
 import { useTtsSlot } from '../../lib/use-tts-slot'
 
@@ -27,6 +27,35 @@ function buildSpellMask(surface: string, showHint: boolean): string {
     .join('  ')
 }
 
+function renderHitSegments(segments: readonly ContextSegment[]): React.JSX.Element[] {
+  return segments.map((seg, idx) =>
+    seg.hit ? (
+      <span key={idx} className="review-card__hit">
+        {seg.text}
+      </span>
+    ) : (
+      <Fragment key={idx}>{seg.text}</Fragment>
+    )
+  )
+}
+
+function renderMaskedSegments(
+  segments: readonly ContextSegment[],
+  singleMask: string,
+  showHint: boolean
+): React.JSX.Element[] {
+  const hitCount = segments.filter((seg) => seg.hit).length
+  return segments.map((seg, idx) =>
+    seg.hit ? (
+      <span key={idx} className="practice__cloze-blank" aria-label="遮盖的目标词">
+        {hitCount === 1 ? singleMask : buildSpellMask(seg.text, showHint)}
+      </span>
+    ) : (
+      <Fragment key={idx}>{seg.text}</Fragment>
+    )
+  )
+}
+
 function normalizeSpellAnswer(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLowerCase()
 }
@@ -42,7 +71,7 @@ export interface PracticeSubCardProps {
 
 function usePracticeAudioAndTilt(
   card: ReviewQueueItem['card'],
-  opts: { active: boolean; autoPlayWord: boolean }
+  opts: { active: boolean; autoPlay: ReviewAutoPlayMode }
 ) {
   const isSentence = card.kind === 'sentence'
   const wordText = isSentence ? '' : card.surface.trim()
@@ -71,19 +100,21 @@ function usePracticeAudioAndTilt(
 
   const autoPlayedRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!opts.active || !opts.autoPlayWord) return
-    const target = isSentence ? sentenceText : wordText
+    if (!opts.active || opts.autoPlay === 'off') return
+    const playSentence = opts.autoPlay === 'sentence' && Boolean(sentenceText)
+    const target = playSentence ? sentenceText : !isSentence ? wordText : ''
     if (!target) return
-    const key = `${card.id}\u0000${target}`
+    const modeTag = playSentence ? 'sentence' : 'word'
+    const key = `${card.id}\u0000${modeTag}\u0000${target}`
     if (autoPlayedRef.current === key) return
     const timer = window.setTimeout(() => {
       if (document.querySelector('.modal-backdrop')) return
       autoPlayedRef.current = key
-      if (isSentence) void sentencePlayRef.current({ silentError: true })
+      if (playSentence) void sentencePlayRef.current({ silentError: true })
       else void wordPlayRef.current({ silentError: true })
     }, 70)
     return () => window.clearTimeout(timer)
-  }, [card.id, isSentence, opts.active, opts.autoPlayWord, sentenceText, wordText])
+  }, [card.id, isSentence, opts.active, opts.autoPlay, sentenceText, wordText])
 
   return {
     isSentence,
@@ -110,7 +141,7 @@ export function SpeedPracticeCard({
   onNotify
 }: PracticeSubCardProps): React.JSX.Element {
   const card = item.card
-  const { reviewAutoPlayWord } = useAppearance()
+  const { reviewAutoPlay } = useAppearance()
   const {
     isSentence,
     wordText,
@@ -124,7 +155,7 @@ export function SpeedPracticeCard({
     sceneRef,
     cardRef,
     pointerHandlers
-  } = usePracticeAudioAndTilt(card, { active, autoPlayWord: reviewAutoPlayWord })
+  } = usePracticeAudioAndTilt(card, { active, autoPlay: reviewAutoPlay })
 
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
@@ -181,7 +212,7 @@ export function SpeedPracticeCard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [active, sentenceText, sentenceToggleRef, stopAll, wordText, wordToggleRef])
 
-  const contextParts = card.context.trim() ? splitContext(card) : null
+  const contextParts = card.context.trim() ? splitContextSegments(card) : null
   const wordKeyLabel = shortcuts.reviewSpeakWord ? formatBinding(shortcuts.reviewSpeakWord) : null
   const sentenceKeyLabel = shortcuts.reviewSpeakSentence
     ? formatBinding(shortcuts.reviewSpeakSentence)
@@ -209,15 +240,7 @@ export function SpeedPracticeCard({
           {contextParts ? (
             <div className="review-card__context-wrap">
               <p className="review-card__context">
-                {contextParts.hit === null ? (
-                  contextParts.before
-                ) : (
-                  <>
-                    {contextParts.before}
-                    <span className="review-card__hit">{contextParts.hit}</span>
-                    {contextParts.after}
-                  </>
-                )}
+                {renderHitSegments(contextParts.segments)}
               </p>
               <div className="review-card__sounds">
                 {!isSentence && (
@@ -329,7 +352,10 @@ export function ListenPracticeCard({
     sceneRef,
     cardRef,
     pointerHandlers
-  } = usePracticeAudioAndTilt(card, { active, autoPlayWord: true })
+  } = usePracticeAudioAndTilt(card, {
+    active,
+    autoPlay: card.kind === 'sentence' ? 'sentence' : 'word'
+  })
 
   const [phase, setPhase] = useState<'front' | 'revealed'>('front')
   const [choice, setChoice] = useState<'dont-know' | 'know' | null>(null)
@@ -430,7 +456,7 @@ export function ListenPracticeCard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [active, finish, reveal, sentenceText, sentenceToggleRef, stopAll, wordText, wordToggleRef])
 
-  const contextParts = card.context.trim() ? splitContext(card) : null
+  const contextParts = card.context.trim() ? splitContextSegments(card) : null
   const wordKeyLabel = shortcuts.reviewSpeakWord ? formatBinding(shortcuts.reviewSpeakWord) : null
   const sentenceKeyLabel = shortcuts.reviewSpeakSentence
     ? formatBinding(shortcuts.reviewSpeakSentence)
@@ -487,16 +513,10 @@ export function ListenPracticeCard({
               </div>
               {contextParts && !isSentence && (
                 <p className="review-card__context practice-listen__masked-ctx">
-                  {contextParts.hit === null ? (
-                    contextParts.before
-                  ) : (
-                    <>
-                      {contextParts.before}
-                      <span className="practice__cloze-blank" aria-label="遮盖的目标词">
-                        {buildSpellMask(card.surface, false)}
-                      </span>
-                      {contextParts.after}
-                    </>
+                  {renderMaskedSegments(
+                    contextParts.segments,
+                    buildSpellMask(card.surface, false),
+                    false
                   )}
                 </p>
               )}
@@ -506,15 +526,7 @@ export function ListenPracticeCard({
               {contextParts ? (
                 <div className="review-card__context-wrap">
                   <p className="review-card__context">
-                    {contextParts.hit === null ? (
-                      contextParts.before
-                    ) : (
-                      <>
-                        {contextParts.before}
-                        <span className="review-card__hit">{contextParts.hit}</span>
-                        {contextParts.after}
-                      </>
-                    )}
+                    {renderHitSegments(contextParts.segments)}
                   </p>
                   <div className="review-card__sounds">
                     {!isSentence && (
@@ -650,7 +662,7 @@ export function SpellPracticeCard({
   onNotify
 }: PracticeSubCardProps): React.JSX.Element {
   const card = item.card
-  const { reviewAutoPlayWord } = useAppearance()
+  const { reviewAutoPlay } = useAppearance()
   const {
     wordText,
     sentenceText,
@@ -663,7 +675,7 @@ export function SpellPracticeCard({
     sceneRef,
     cardRef,
     pointerHandlers
-  } = usePracticeAudioAndTilt(card, { active, autoPlayWord: false })
+  } = usePracticeAudioAndTilt(card, { active, autoPlay: 'off' })
 
   const [answer, setAnswer] = useState('')
   const [hintShown, setHintShown] = useState(false)
@@ -676,6 +688,8 @@ export function SpellPracticeCard({
   correctRef.current = correct
   const wordPlayRef = useRef(wordSlot.play)
   wordPlayRef.current = wordSlot.play
+  const sentencePlayRef = useRef(sentenceSlot.play)
+  sentencePlayRef.current = sentenceSlot.play
 
   const onDoneRef = useRef(onDone)
   onDoneRef.current = onDone
@@ -710,11 +724,13 @@ export function SpellPracticeCard({
       setChecked(true)
       setCorrect(ok)
       inputRef.current?.blur()
-      if (reviewAutoPlayWord && wordText) {
+      if (reviewAutoPlay === 'sentence' && sentenceText) {
+        void sentencePlayRef.current({ silentError: true })
+      } else if (reviewAutoPlay !== 'off' && wordText) {
         void wordPlayRef.current({ silentError: true })
       }
     },
-    [answer, card.surface, reviewAutoPlayWord, wordText]
+    [answer, card.surface, reviewAutoPlay, sentenceText, wordText]
   )
 
   const finish = useCallback(
@@ -776,7 +792,7 @@ export function SpellPracticeCard({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [active, finish, sentenceText, sentenceToggleRef, stopAll, wordText, wordToggleRef])
 
-  const contextParts = card.context.trim() ? splitContext(card) : null
+  const contextParts = card.context.trim() ? splitContextSegments(card) : null
   const wordKeyLabel = shortcuts.reviewSpeakWord ? formatBinding(shortcuts.reviewSpeakWord) : null
   const sentenceKeyLabel = shortcuts.reviewSpeakSentence
     ? formatBinding(shortcuts.reviewSpeakSentence)
@@ -815,25 +831,13 @@ export function SpellPracticeCard({
 
           {contextParts && (
             <p className="review-card__context practice-spell__context">
-              {checked ? (
-                contextParts.hit === null ? (
-                  contextParts.before
-                ) : (
-                  <>
-                    {contextParts.before}
-                    <span className="review-card__hit">{contextParts.hit}</span>
-                    {contextParts.after}
-                  </>
-                )
-              ) : contextParts.hit === null ? (
-                contextParts.before
-              ) : (
-                <>
-                  {contextParts.before}
-                  <span className="practice__cloze-blank">{maskText}</span>
-                  {contextParts.after}
-                </>
-              )}
+              {checked
+                ? renderHitSegments(contextParts.segments)
+                : renderMaskedSegments(
+                    contextParts.segments,
+                    maskText,
+                    hintShown || !card.gloss.trim()
+                  )}
             </p>
           )}
 

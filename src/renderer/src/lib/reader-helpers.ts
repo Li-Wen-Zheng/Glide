@@ -81,6 +81,8 @@ export interface MenuState {
   /** 预先定位好的词条区间（如来自 AI 解释里的变形词/间隔固定搭配） */
   hitStart?: number
   hitEnd?: number
+  /** 菜单是否来自 AI 精读面板内右键：查词时保留 AI 面板并始终以悬浮小窗打开 */
+  fromAi?: boolean
 }
 
 export interface DictTarget {
@@ -96,6 +98,8 @@ export interface DictTarget {
   fromHover?: boolean
   /** 由侧边历史前后切换恢复：静默展示，不重复自动播报发音 */
   fromHistory?: boolean
+  /** 强制以悬浮小窗口展示（如在 AI 精读打开期间查词），不抢占右侧停靠分栏也不关闭 AI 精读 */
+  floatingOnly?: boolean
 }
 
 /** 大屏右侧固定分栏的最小窗口宽度 */

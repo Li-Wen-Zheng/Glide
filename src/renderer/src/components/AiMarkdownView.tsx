@@ -40,6 +40,11 @@ export interface AiReviewTermRequest {
   contextAfter?: string
 }
 
+export interface AiLookupAnchor {
+  x: number
+  y: number
+}
+
 interface AiMarkdownViewProps {
   content: string
   streaming: boolean
@@ -49,13 +54,16 @@ interface AiMarkdownViewProps {
   contextBefore?: string
   contextAfter?: string
   onAddTermToReview?: (req: AiReviewTermRequest) => void
-  onLookupTerm?: (word: string, sentence: string) => void
+  onLookupTerm?: (word: string, sentence: string, anchor?: AiLookupAnchor) => void
 }
 
 interface SelectionPillState {
   term: string
   left: number
   top: number
+  below: boolean
+  clientX: number
+  clientY: number
 }
 
 /** 提取 <li> 自身直接文本（跳过嵌套的 <ul> / <ol> 子列表，避免把子项拼到父项上） */
@@ -125,7 +133,7 @@ export default function AiMarkdownView({
   )
 
   const triggerLookupTerm = useCallback(
-    (rawTerm: string): void => {
+    (rawTerm: string, anchor?: AiLookupAnchor): void => {
       if (!onLookupTerm) return
       const term = cleanAiTerm(rawTerm)
       if (!term) return
@@ -133,7 +141,7 @@ export default function AiMarkdownView({
         contextBefore,
         contextAfter
       })
-      onLookupTerm(term, resolved.sentence)
+      onLookupTerm(term, resolved.sentence, anchor)
     },
     [onLookupTerm, sourceText, contextBefore, contextAfter]
   )
@@ -169,11 +177,15 @@ export default function AiMarkdownView({
     }
     const centerX = rect.left - wrapRect.left + rect.width / 2
     const topY = rect.top - wrapRect.top
+    const below = topY < 32
     const clampedLeft = Math.max(72, Math.min(Math.max(72, wrapRect.width - 72), centerX))
     setSelectionPill({
       term,
       left: Math.round(clampedLeft),
-      top: Math.round(topY)
+      top: Math.round(below ? rect.bottom - wrapRect.top : topY),
+      below,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.bottom)
     })
   }, [streaming, onAddTermToReview, onLookupTerm])
 
@@ -185,14 +197,19 @@ export default function AiMarkdownView({
       if (!sel || sel.isCollapsed) setSelectionPill(null)
     }
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setSelectionPill(null)
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        window.getSelection()?.removeAllRanges()
+        setSelectionPill(null)
+      }
     }
     document.addEventListener('selectionchange', onSelectionChange)
-    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('scroll', dismiss, true)
     return () => {
       document.removeEventListener('selectionchange', onSelectionChange)
-      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', dismiss, true)
     }
   }, [selectionPill])
@@ -277,7 +294,7 @@ export default function AiMarkdownView({
 
       {selectionPill && !streaming && (
         <div
-          className="ai-selection-bar"
+          className={`ai-selection-bar${selectionPill.below ? ' ai-selection-bar--below' : ''}`}
           role="toolbar"
           aria-label="选中词条操作"
           style={{
@@ -309,7 +326,10 @@ export default function AiMarkdownView({
               type="button"
               className="ai-selection-bar__btn"
               onClick={() => {
-                triggerLookupTerm(selectionPill.term)
+                triggerLookupTerm(selectionPill.term, {
+                  x: selectionPill.clientX,
+                  y: selectionPill.clientY
+                })
                 window.getSelection()?.removeAllRanges()
                 setSelectionPill(null)
               }}

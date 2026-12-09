@@ -13,7 +13,7 @@ interface ReviewGuideModalProps {
  * 说明「为什么有复习」「复习算法是什么」「作用是什么」，内容严格对应 core/srs/* 实现。
  */
 export default function ReviewGuideModal({ onClose }: ReviewGuideModalProps): React.JSX.Element {
-  const { closing, beginClose } = useModalClose(onClose)
+  const { closing, beginClose, backdropProps } = useModalClose(onClose)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -37,9 +37,7 @@ export default function ReviewGuideModal({ onClose }: ReviewGuideModalProps): Re
       role="dialog"
       aria-modal="true"
       aria-labelledby="review-guide-title"
-      onClick={(event) => {
-        if (event.target === event.currentTarget) beginClose()
-      }}
+      {...backdropProps}
     >
       <div className="modal review-guide-modal">
         <header className="modal__header">

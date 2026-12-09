@@ -22,7 +22,7 @@
 | `translate-lookup-test.mjs` | 免 Key 免费翻译解析/切块与快捷查词/放置查词默认配置纯函数单测 |
 | `companion-window-test.mjs` | 伴读独立窗口边缘吸附、迟滞解吸、拖回主窗与八向调宽纯函数单测 |
 | `encounter-test.mjs` | 「再遇见」单词与多词词组匹配、跨行内标签画线 Range、点击命中与 SQLite 仓库集成单测 |
-| `ai-terms-history-test.mjs` | AI 固定搭配提示词（`explain.v4`）、AI 词条解析与多句文章原句联动匹配、侧边查询历史栈纯函数单测 |
+| `ai-terms-history-test.mjs` | AI 精简三段式精读提示词（`explain.v6`，固定搭配融入分句拆解）、AI 词条解析与多句文章原句联动匹配、侧边查询历史栈纯函数单测 |
 | `srs-test.mjs` | FSRS 六条评分映射与队列预算 |
 | `sentence-smoke.mjs` / `selection-rects-smoke.mjs` | 选句边界 / 行盒合并纯函数回归 |
 | `build-dict.mjs` | v0.3 英汉词库构建脚本（OEWN 义项骨架 + AI 翻译中文释义） |

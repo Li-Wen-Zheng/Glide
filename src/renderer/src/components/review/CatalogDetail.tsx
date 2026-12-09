@@ -1,12 +1,12 @@
 /**
  * 卡片总览行展开后的详情卡片（释义、原句语境、发音、状态胶囊及单卡操作）。
  */
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CardCatalogCard } from '@core/types'
 import { bindingFromEvent, formatBinding, sameBinding } from '@core/shortcuts'
 import { Icon } from '../Icon'
 import SoundButton from '../SoundButton'
-import { splitContext } from '../../lib/review-context'
+import { splitContextSegments } from '../../lib/review-context'
 import { useShortcuts } from '../../lib/shortcuts-store'
 import { isInteractiveInputFocused } from '../../lib/dom-utils'
 import { useTtsSlot } from '../../lib/use-tts-slot'
@@ -51,7 +51,7 @@ export default function CatalogDetail({
     setConfirmingDelete(false)
   }, [card.id])
 
-  const parts = card.context ? splitContext(card) : null
+  const parts = card.context ? splitContextSegments(card) : null
   const sourceParts: string[] = []
   if (card.bookTitle) sourceParts.push(`《${card.bookTitle}》`)
   if (card.chapterLabel) sourceParts.push(card.chapterLabel)
@@ -109,14 +109,14 @@ export default function CatalogDetail({
       )}
       {parts ? (
         <p className="catalog__context">
-          {parts.hit === null ? (
-            parts.before
-          ) : (
-            <>
-              {parts.before}
-              <span className="catalog__hit">{parts.hit}</span>
-              {parts.after}
-            </>
+          {parts.segments.map((seg, idx) =>
+            seg.hit ? (
+              <span key={idx} className="catalog__hit">
+                {seg.text}
+              </span>
+            ) : (
+              <Fragment key={idx}>{seg.text}</Fragment>
+            )
           )}
         </p>
       ) : (
@@ -164,7 +164,7 @@ export default function CatalogDetail({
             data-catalog-jump-book
             disabled={busy}
             onClick={() => onJumpToBook(card)}
-            title="打开原书并定位高亮到这一处"
+            title="在侧边原书磁贴窗口中定位高亮这一处（仅浏览，不计入书库阅读进度）"
           >
             <Icon name="book" size={12} />
             回书中原位

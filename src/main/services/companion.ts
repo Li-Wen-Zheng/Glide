@@ -14,6 +14,8 @@
 import { BrowserWindow, screen, shell } from 'electron'
 import { join } from 'node:path'
 import {
+  BOOK_PREVIEW_DEFAULT_WIDTH,
+  BOOK_PREVIEW_MIN_EXTERNAL_WIDTH,
   COMPANION_DEFAULT_HEIGHT,
   COMPANION_DEFAULT_WIDTH,
   COMPANION_MIN_HEIGHT,
@@ -26,6 +28,7 @@ import {
   computeResizedBounds,
   detectEdgeSnap,
   isPointInsideReattachZone,
+  resolveExternalTilePlacement,
   type CompanionDockSide,
   type CompanionResizeDir,
   type ScreenRect
@@ -44,6 +47,7 @@ const COMPANION_PREF_KEY = 'companion_window_pref'
 
 interface CompanionPref {
   width: number
+  bookPreviewWidth: number
   height: number
   dockSide: CompanionDockSide
   pinnedToScreen: boolean
@@ -53,6 +57,7 @@ interface CompanionPref {
 
 const DEFAULT_PREF: CompanionPref = {
   width: COMPANION_DEFAULT_WIDTH,
+  bookPreviewWidth: BOOK_PREVIEW_DEFAULT_WIDTH,
   height: COMPANION_DEFAULT_HEIGHT,
   dockSide: 'right',
   pinnedToScreen: false,
@@ -124,6 +129,10 @@ function loadPref(): CompanionPref {
         typeof parsed.width === 'number' && Number.isFinite(parsed.width)
           ? clampCompanionWidth(parsed.width)
           : DEFAULT_PREF.width,
+      bookPreviewWidth:
+        typeof parsed.bookPreviewWidth === 'number' && Number.isFinite(parsed.bookPreviewWidth)
+          ? clampCompanionWidth(parsed.bookPreviewWidth)
+          : DEFAULT_PREF.bookPreviewWidth,
       height:
         typeof parsed.height === 'number' && Number.isFinite(parsed.height)
           ? Math.max(COMPANION_MIN_HEIGHT, Math.round(parsed.height))
@@ -144,6 +153,23 @@ function savePref(): void {
     settingsRepo.writeSetting(COMPANION_PREF_KEY, JSON.stringify(pref))
   } catch (error) {
     log.warn('save companion pref failed', error)
+  }
+}
+
+function isBookPreviewActive(): boolean {
+  return currentPayload?.kind === 'book-preview'
+}
+
+function activePreferredWidth(p: CompanionPref): number {
+  return isBookPreviewActive() ? p.bookPreviewWidth : p.width
+}
+
+function setActivePreferredWidth(p: CompanionPref, width: number): void {
+  const clamped = clampCompanionWidth(width)
+  if (isBookPreviewActive()) {
+    p.bookPreviewWidth = clamped
+  } else {
+    p.width = clamped
   }
 }
 
@@ -311,7 +337,7 @@ function ensureCompanionWindow(theme: ReaderTheme = 'light'): BrowserWindow {
   win.on('resized', () => {
     if (programmaticMove || dragSession || !companionWindow || companionWindow.isDestroyed()) return
     const b = companionWindow.getBounds()
-    pref.width = clampCompanionWidth(b.width)
+    setActivePreferredWidth(pref, b.width)
     if (!state.dockSide) {
       pref.height = Math.max(COMPANION_MIN_HEIGHT, b.height)
       pref.freeX = b.x
@@ -320,7 +346,12 @@ function ensureCompanionWindow(theme: ReaderTheme = 'light'): BrowserWindow {
     } else {
       const mainBounds = getMainVisualBounds()
       if (mainBounds) {
-        const next = computeDockedBounds(mainBounds, state.dockSide, pref.width, workAreaForRect(mainBounds))
+        const next = computeDockedBounds(
+          mainBounds,
+          state.dockSide,
+          activePreferredWidth(pref),
+          workAreaForRect(mainBounds)
+        )
         applyBounds(next)
       }
     }
@@ -359,7 +390,12 @@ function syncDockedPosition(): void {
   const mainBounds = getMainVisualBounds()
   if (!mainBounds) return
   const p = loadPref()
-  const next = computeDockedBounds(mainBounds, state.dockSide, p.width, workAreaForRect(mainBounds))
+  const next = computeDockedBounds(
+    mainBounds,
+    state.dockSide,
+    activePreferredWidth(p),
+    workAreaForRect(mainBounds)
+  )
   applyBounds(next)
 }
 
@@ -429,56 +465,125 @@ export function openCompanion(
   options?: CompanionOpenOptions
 ): CompanionWindowState {
   const p = loadPref()
+  const isBookPreview = payload.kind === 'book-preview'
+  const desiredWidth = clampCompanionWidth(
+    options?.width ?? (isBookPreview ? p.bookPreviewWidth : p.width)
+  )
+  const desiredHeight = Math.max(COMPANION_MIN_HEIGHT, Math.round(options?.height ?? p.height))
+
+  const alreadyOpen =
+    state.open && Boolean(companionWindow && !companionWindow.isDestroyed() && companionWindow.isVisible())
+
+  if (!alreadyOpen && options?.preferEmbeddedWhenTight) {
+    const mainBounds = getMainVisualBounds()
+    if (!mainBounds) {
+      return { ...getStateSnapshot(), open: false, placement: 'embedded' }
+    }
+    const workArea = workAreaForRect(mainBounds)
+    const placement = resolveExternalTilePlacement(
+      mainBounds,
+      desiredWidth,
+      workArea,
+      options.minExternalWidth ?? BOOK_PREVIEW_MIN_EXTERNAL_WIDTH
+    )
+    if (placement.mode === 'embedded') {
+      return { ...getStateSnapshot(), open: false, placement: 'embedded' }
+    }
+    currentPayload = payload
+    const win = ensureCompanionWindow(payload.theme)
+    hiddenByMain = false
+    state.pinnedToScreen = false
+    state.dockSide = placement.dockSide
+    state.open = true
+    state.reattachHint = false
+    applyBounds(placement.bounds)
+    applyAlwaysOnTop(false)
+    win.showInactive()
+    pushPayloadToCompanion()
+    broadcastState()
+    return { ...getStateSnapshot(), placement: 'external' }
+  }
+
   currentPayload = payload
   const win = ensureCompanionWindow(payload.theme)
   hiddenByMain = false
 
-  if (options?.width) p.width = clampCompanionWidth(options.width)
-  if (options?.height) p.height = Math.max(COMPANION_MIN_HEIGHT, Math.round(options.height))
+  if (options?.width) setActivePreferredWidth(p, options.width)
+  if (options?.height) p.height = desiredHeight
 
-  const alreadyOpen = state.open && win.isVisible()
   if (!alreadyOpen) {
     const mainBounds = getMainVisualBounds()
-    const targetSide =
-      options?.dockSide !== undefined ? options.dockSide : p.pinnedToScreen ? null : p.dockSide
 
-    if (p.pinnedToScreen) {
-      state.pinnedToScreen = true
-      state.dockSide = null
-      const workArea =
-        p.freeX !== null && p.freeY !== null
-          ? workAreaForPoint(p.freeX, p.freeY)
-          : mainBounds
-            ? workAreaForRect(mainBounds)
-            : screen.getPrimaryDisplay().workArea
-      const initial =
-        p.freeX !== null && p.freeY !== null
-          ? clampRectToWorkArea({ x: p.freeX, y: p.freeY, width: p.width, height: p.height }, workArea)
-          : mainBounds
-            ? computeInitialPopupBounds(mainBounds, p.width, p.height, workArea).bounds
-            : clampRectToWorkArea({ x: workArea.x + 80, y: workArea.y + 80, width: p.width, height: p.height }, workArea)
-      applyBounds(initial)
-    } else if (targetSide && mainBounds) {
+    if (isBookPreview) {
       state.pinnedToScreen = false
-      state.dockSide = targetSide
-      const docked = computeDockedBounds(mainBounds, targetSide, p.width, workAreaForRect(mainBounds))
-      applyBounds(docked)
-    } else if (mainBounds) {
-      state.pinnedToScreen = false
-      if (p.freeX !== null && p.freeY !== null && options?.dockSide === null) {
-        state.dockSide = null
-        const workArea = workAreaForPoint(p.freeX, p.freeY)
-        applyBounds(clampRectToWorkArea({ x: p.freeX, y: p.freeY, width: p.width, height: p.height }, workArea))
+      if (mainBounds) {
+        const workArea = workAreaForRect(mainBounds)
+        const smart = resolveExternalTilePlacement(
+          mainBounds,
+          desiredWidth,
+          workArea,
+          options?.minExternalWidth ?? BOOK_PREVIEW_MIN_EXTERNAL_WIDTH
+        )
+        if (smart.mode === 'external') {
+          state.dockSide = smart.dockSide
+          applyBounds(smart.bounds)
+        } else {
+          const fallback = computeInitialPopupBounds(mainBounds, desiredWidth, desiredHeight, workArea)
+          state.dockSide = fallback.dockSide
+          applyBounds(fallback.bounds)
+        }
       } else {
-        const init = computeInitialPopupBounds(mainBounds, p.width, p.height, workAreaForRect(mainBounds))
-        state.dockSide = init.dockSide
-        applyBounds(init.bounds)
+        const workArea = screen.getPrimaryDisplay().workArea
+        state.dockSide = null
+        applyBounds(
+          clampRectToWorkArea(
+            { x: workArea.x + 80, y: workArea.y + 80, width: desiredWidth, height: desiredHeight },
+            workArea
+          )
+        )
       }
     } else {
-      const workArea = screen.getPrimaryDisplay().workArea
-      state.dockSide = null
-      state.pinnedToScreen = p.pinnedToScreen
-      applyBounds(clampRectToWorkArea({ x: workArea.x + 80, y: workArea.y + 80, width: p.width, height: p.height }, workArea))
+      const targetSide =
+        options?.dockSide !== undefined ? options.dockSide : p.pinnedToScreen ? null : p.dockSide
+
+      if (p.pinnedToScreen) {
+        state.pinnedToScreen = true
+        state.dockSide = null
+        const workArea =
+          p.freeX !== null && p.freeY !== null
+            ? workAreaForPoint(p.freeX, p.freeY)
+            : mainBounds
+              ? workAreaForRect(mainBounds)
+              : screen.getPrimaryDisplay().workArea
+        const initial =
+          p.freeX !== null && p.freeY !== null
+            ? clampRectToWorkArea({ x: p.freeX, y: p.freeY, width: p.width, height: p.height }, workArea)
+            : mainBounds
+              ? computeInitialPopupBounds(mainBounds, p.width, p.height, workArea).bounds
+              : clampRectToWorkArea({ x: workArea.x + 80, y: workArea.y + 80, width: p.width, height: p.height }, workArea)
+        applyBounds(initial)
+      } else if (targetSide && mainBounds) {
+        state.pinnedToScreen = false
+        state.dockSide = targetSide
+        const docked = computeDockedBounds(mainBounds, targetSide, p.width, workAreaForRect(mainBounds))
+        applyBounds(docked)
+      } else if (mainBounds) {
+        state.pinnedToScreen = false
+        if (p.freeX !== null && p.freeY !== null && options?.dockSide === null) {
+          state.dockSide = null
+          const workArea = workAreaForPoint(p.freeX, p.freeY)
+          applyBounds(clampRectToWorkArea({ x: p.freeX, y: p.freeY, width: p.width, height: p.height }, workArea))
+        } else {
+          const init = computeInitialPopupBounds(mainBounds, p.width, p.height, workAreaForRect(mainBounds))
+          state.dockSide = init.dockSide
+          applyBounds(init.bounds)
+        }
+      } else {
+        const workArea = screen.getPrimaryDisplay().workArea
+        state.dockSide = null
+        state.pinnedToScreen = p.pinnedToScreen
+        applyBounds(clampRectToWorkArea({ x: workArea.x + 80, y: workArea.y + 80, width: p.width, height: p.height }, workArea))
+      }
     }
 
     state.open = true
@@ -489,7 +594,7 @@ export function openCompanion(
 
   pushPayloadToCompanion()
   broadcastState()
-  return getStateSnapshot()
+  return { ...getStateSnapshot(), placement: 'external' }
 }
 
 export function syncCompanionPayload(payload: CompanionPayload): void {
@@ -524,21 +629,22 @@ export function setCompanionDockSide(side: CompanionDockSide): CompanionWindowSt
   state.dockSide = side
   if (side) {
     state.pinnedToScreen = false
-    p.pinnedToScreen = false
+    if (!isBookPreviewActive()) p.pinnedToScreen = false
   }
-  p.dockSide = side
+  if (!isBookPreviewActive()) p.dockSide = side
 
   if (companionWindow && !companionWindow.isDestroyed()) {
     applyAlwaysOnTop(state.pinnedToScreen)
     const mainBounds = getMainVisualBounds()
+    const targetWidth = activePreferredWidth(p)
     if (side && mainBounds) {
-      const next = computeDockedBounds(mainBounds, side, p.width, workAreaForRect(mainBounds))
+      const next = computeDockedBounds(mainBounds, side, targetWidth, workAreaForRect(mainBounds))
       applyBounds(next)
     } else if (!side) {
       const cur = companionWindow.getBounds()
       const offsetX = cur.x < (mainBounds?.x ?? cur.x) ? -18 : 18
       const freeRect = clampRectToWorkArea(
-        { x: cur.x + offsetX, y: cur.y + 18, width: p.width, height: p.height },
+        { x: cur.x + offsetX, y: cur.y + 18, width: targetWidth, height: p.height },
         workAreaForRect(cur)
       )
       applyBounds(freeRect)
@@ -555,12 +661,12 @@ export function setCompanionDockSide(side: CompanionDockSide): CompanionWindowSt
 export function setCompanionPinnedToScreen(pinned: boolean): CompanionWindowState {
   const p = loadPref()
   state.pinnedToScreen = pinned
-  p.pinnedToScreen = pinned
+  if (!isBookPreviewActive()) p.pinnedToScreen = pinned
 
   // 固定到屏幕后不随主窗口移动（与边缘吸附互斥），但保留在当前屏幕坐标且随时可拖动
   if (pinned && state.dockSide) {
     state.dockSide = null
-    p.dockSide = null
+    if (!isBookPreviewActive()) p.dockSide = null
   }
 
   if (companionWindow && !companionWindow.isDestroyed()) {
@@ -569,7 +675,7 @@ export function setCompanionPinnedToScreen(pinned: boolean): CompanionWindowStat
     state.bounds = cur
     p.freeX = cur.x
     p.freeY = cur.y
-    p.width = clampCompanionWidth(cur.width)
+    setActivePreferredWidth(p, cur.width)
     p.height = Math.max(COMPANION_MIN_HEIGHT, cur.height)
   }
 
@@ -759,12 +865,12 @@ export function endCompanionWindowDrag(): CompanionWindowState {
   }
 
   const p = loadPref()
-  p.dockSide = session.currentSide
+  if (!isBookPreviewActive()) p.dockSide = session.currentSide
   state.dockSide = session.currentSide
   if (companionWindow && !companionWindow.isDestroyed()) {
     const cur = companionWindow.getBounds()
     state.bounds = cur
-    p.width = clampCompanionWidth(cur.width)
+    setActivePreferredWidth(p, cur.width)
     if (!session.currentSide) {
       p.height = Math.max(COMPANION_MIN_HEIGHT, cur.height)
       p.freeX = cur.x
@@ -820,7 +926,7 @@ export function endCompanionWindowResize(): CompanionWindowState {
   if (companionWindow && !companionWindow.isDestroyed()) {
     const cur = companionWindow.getBounds()
     state.bounds = cur
-    p.width = clampCompanionWidth(cur.width)
+    setActivePreferredWidth(p, cur.width)
     if (!state.dockSide) {
       p.height = Math.max(COMPANION_MIN_HEIGHT, cur.height)
       p.freeX = cur.x

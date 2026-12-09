@@ -19,7 +19,8 @@ import type {
   BookMotion,
   HighlightColor,
   HighlightStyle,
-  ReaderTheme
+  ReaderTheme,
+  ReviewAutoPlayMode
 } from '@core/types'
 import { DEFAULT_APPEARANCE, normalizeAppearance } from '@core/types'
 
@@ -122,7 +123,7 @@ async function patchAppearance(patch: Partial<AppearanceSettings>): Promise<void
     next.dictCardTilt === state.dictCardTilt &&
     next.libraryCardFloat === state.libraryCardFloat &&
     next.dictAutoPlay === state.dictAutoPlay &&
-    next.reviewAutoPlayWord === state.reviewAutoPlayWord &&
+    next.reviewAutoPlay === state.reviewAutoPlay &&
     next.pinPanels === state.pinPanels
   ) {
     return
@@ -198,9 +199,9 @@ export async function setAppearanceDictAutoPlay(enabled: boolean): Promise<void>
   await patchAppearance({ dictAutoPlay: enabled })
 }
 
-/** 复习新卡片进入时自动播放单词 / 词组音频（默认打开） */
-export async function setAppearanceReviewAutoPlayWord(enabled: boolean): Promise<void> {
-  await patchAppearance({ reviewAutoPlayWord: enabled })
+/** 复习新卡片进入时的默认自动朗读方式（默认读原句 / 读单词 / 关闭） */
+export async function setAppearanceReviewAutoPlay(mode: ReviewAutoPlayMode): Promise<void> {
+  await patchAppearance({ reviewAutoPlay: mode })
 }
 
 /**

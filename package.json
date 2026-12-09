@@ -1,6 +1,6 @@
 {
   "name": "glide",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "Glide（通阅溯源）— 本地优先的开源 Windows 英文阅读器，集成离线词典、免 Key 翻译、AI 精读、逐词朗读与 FSRS 间隔复习",
   "homepage": "https://li-wen-zheng.github.io/glide-site/",
   "repository": {

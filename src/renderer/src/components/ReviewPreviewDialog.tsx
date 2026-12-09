@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { CardKind } from '@core/types'
 import { Icon } from './Icon'
+import { splitContextSegments } from '../lib/review-context'
 import { useAnimatedHeight } from '../lib/use-animated-height'
 import { useModalClose } from '../lib/use-modal-close'
 import '../styles/review-preview.css'
@@ -41,20 +42,6 @@ interface ReviewPreviewDialogProps {
    * 返回 true 表示已经处理完（无论成功失败），对话框随之关闭；返回 false 则留在原地让用户再改。
    */
   onSubmit: (edited: { surface: string; gloss: string }) => Promise<boolean>
-}
-
-/** 把 context 按 hitStart/hitEnd 切成三段，中间那段加粗高亮——就是卡片第 2 行最终会长成的样子 */
-function splitContext(
-  context: string,
-  hitStart: number,
-  hitEnd: number
-): { before: string; hit: string; after: string } | null {
-  if (hitEnd <= hitStart || hitStart < 0 || hitEnd > context.length) return null
-  return {
-    before: context.slice(0, hitStart),
-    hit: context.slice(hitStart, hitEnd),
-    after: context.slice(hitEnd)
-  }
 }
 
 export default function ReviewPreviewDialog({
@@ -112,7 +99,16 @@ export default function ReviewPreviewDialog({
   }, [beginClose, surface, gloss, submitting])
 
   const showGloss = draft.kind !== 'sentence'
-  const parts = splitContext(draft.context, draft.hitStart, draft.hitEnd)
+  const surfaceEdited = surface.trim() !== draft.surface.trim()
+  const parts = draft.context
+    ? splitContextSegments({
+        kind: draft.kind,
+        context: draft.context,
+        surface,
+        hitStart: surfaceEdited ? 0 : draft.hitStart,
+        hitEnd: surfaceEdited ? 0 : draft.hitEnd
+      })
+    : null
   const modalRef = useRef<HTMLDivElement | null>(null)
   useAnimatedHeight(modalRef, [showGloss])
 
@@ -120,7 +116,6 @@ export default function ReviewPreviewDialog({
     <div
       className={`modal-backdrop${closing ? ' is-closing' : ''}`}
       role="presentation"
-      onClick={() => beginClose()}
     >
       <div
         ref={modalRef}
@@ -128,7 +123,6 @@ export default function ReviewPreviewDialog({
         role="dialog"
         aria-modal="true"
         aria-label="加入复习"
-        onClick={(e) => e.stopPropagation()}
       >
         <header className="modal__header">
           <h2>
@@ -186,11 +180,15 @@ export default function ReviewPreviewDialog({
             <span className="field__label">原句（卡片第 2 行，只读）</span>
             <p className="review-preview__context">
               {parts ? (
-                <>
-                  {parts.before}
-                  <mark className="review-preview__hit">{parts.hit}</mark>
-                  {parts.after}
-                </>
+                parts.segments.map((seg, idx) =>
+                  seg.hit ? (
+                    <mark key={idx} className="review-preview__hit">
+                      {seg.text}
+                    </mark>
+                  ) : (
+                    <Fragment key={idx}>{seg.text}</Fragment>
+                  )
+                )
               ) : (
                 draft.context || '（这段没有原句，只会存词条本身）'
               )}

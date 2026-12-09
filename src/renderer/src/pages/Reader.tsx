@@ -165,7 +165,7 @@ import SearchPanel from '../components/SearchPanel'
 import NotesPanel from '../components/NotesPanel'
 import TocTree from '../components/TocTree'
 import type { AiWordHit } from '../components/AiPanel'
-import type { AiReviewTermRequest } from '../components/AiMarkdownView'
+import type { AiLookupAnchor, AiReviewTermRequest } from '../components/AiMarkdownView'
 import SelectionMenu from '../components/SelectionMenu'
 import DictPanel from '../components/DictPanel'
 import HoverGloss from '../components/HoverGloss'
@@ -313,6 +313,12 @@ export default function Reader({
   const [companionKind, setCompanionKind] = useState<'dict' | 'ai' | null>(null)
   const companionKindRef = useRef<'dict' | 'ai' | null>(null)
   companionKindRef.current = companionKind
+  const dictDetached = companionDetached && companionKind === 'dict'
+  const aiDetached = companionDetached && companionKind === 'ai'
+  const dictDetachedRef = useRef(false)
+  dictDetachedRef.current = dictDetached
+  const aiDetachedRef = useRef(false)
+  aiDetachedRef.current = aiDetached
   /** 后台 occurrence 索引刷新计数器：用于同步最新出现次数到独立伴读窗 */
   const [occTick, setOccTick] = useState(0)
   /** 右侧固定分栏用户自定义宽度（px）；null 表示使用默认响应式宽度 */
@@ -980,9 +986,13 @@ export default function Reader({
         stopTtsRef.current()
         return
       }
-      // Esc 逐层往回退：先收浮层，浮层都收完了再回书库。
+      // Esc 逐层往回退：先收菜单，再收浮层（有查词小窗时先收小窗保留 AI 精读），浮层都收完了再回书库。
       // 浮层开着就直接走人，等于把"关面板"这一步吞掉了，用户会以为 Esc 失灵。
       event.preventDefault()
+      if (menuOpenRef.current) {
+        closeMenuRef.current()
+        return
+      }
       if (overlayRef.current) {
         closeOverlaysRef.current()
         return
@@ -1076,10 +1086,12 @@ export default function Reader({
    * 停靠在右侧分栏里的面板不算浮层：它不在正文页上、也不会被截进翻页快照，
    * 让它参与这个判断会把滚轮翻页和截图预取一起关掉——那正是固定分栏要解决的场景。
    */
+  const aiDockedCandidate = !aiDetached && pinEnabled && pinnedPanel === 'ai' && Boolean(aiTarget)
   const dictDockLocked =
-    !companionDetached &&
+    !dictDetached &&
     Boolean(dictTarget) &&
-    (interaction.hoverLookup || (pinEnabled && pinnedPanel === 'dict'))
+    !dictTarget?.floatingOnly &&
+    ((interaction.hoverLookup && !aiDockedCandidate) || (pinEnabled && pinnedPanel === 'dict'))
 
   useEffect(() => {
     overlayRef.current =
@@ -1088,9 +1100,9 @@ export default function Reader({
       showSettings ||
       showAiSettings ||
       (showNotes && pinnedPanel !== 'notes') ||
-      (!companionDetached && Boolean(aiTarget) && pinnedPanel !== 'ai') ||
+      (!aiDetached && Boolean(aiTarget) && pinnedPanel !== 'ai') ||
       // 查词弹窗也是浮层：开着时滚轮不该在背后翻页，顺带别把弹窗截进下一页的纸页快照
-      (!companionDetached && Boolean(dictTarget) && !dictDockLocked) ||
+      (!dictDetached && Boolean(dictTarget) && !dictDockLocked) ||
       Boolean(menu)
   }, [
     showToc,
@@ -1103,7 +1115,8 @@ export default function Reader({
     menu,
     pinnedPanel,
     dictDockLocked,
-    companionDetached
+    aiDetached,
+    dictDetached
   ])
 
   hoverLookupBlockedRef.current =
@@ -1715,7 +1728,7 @@ export default function Reader({
     dropHover()
     const doc = menuDocRef.current
     menuDocRef.current = null
-    if (!opts?.keepInk) {
+    if (!opts?.keepInk && !aiTargetRef.current && !dictTargetRef.current) {
       const inkDoc = inkDocRef.current
       inkDocRef.current = null
       clearSelectionInk(doc)
@@ -1782,29 +1795,31 @@ export default function Reader({
     (target: DictTarget, options?: { skipHistory?: boolean }): void => {
       const view = viewRef.current
       if (view) setOccurrences(getBookOccurrences(view, bookId))
-      closeMenu({ keepInk: !target.fromHover })
+      const aiOpen = Boolean(aiTargetRef.current)
+      const aiInCompanion = aiDetachedRef.current
+      const forceFloating = Boolean(target.floatingOnly || aiOpen || aiInCompanion)
+      const nextTarget: DictTarget = forceFloating ? { ...target, floatingOnly: true } : target
+      closeMenu({ keepInk: !target.fromHover || aiOpen })
       setShowToc(false)
       setShowSearch(false)
       setShowSettings(false)
-      if (interactionRef.current.hoverLookup) {
+      if (interactionRef.current.hoverLookup && !forceFloating) {
         setShowNotes(false)
-        setAiTarget(null)
-        if (pinnedPanelRef.current === 'notes' || pinnedPanelRef.current === 'ai') {
+        if (pinnedPanelRef.current === 'notes') {
           setPinnedPanel(null)
         }
         if (!dockOpenRef.current) pinReflowPendingRef.current = PIN_REFLOW_RELOCATES
       } else {
-        // 停靠中的笔记 / AI 面板是常驻参考栏：开查词卡片时不关它
+        // 停靠中的笔记 / 已打开的 AI 精读是当前阅读上下文：开查词小窗时不关它
         if (pinnedPanelRef.current !== 'notes') setShowNotes(false)
-        if (pinnedPanelRef.current !== 'ai') setAiTarget(null)
       }
-      if (companionDetachedRef.current) {
-        setAiTarget(null)
+      // 独立伴读窗正在显示 AI 精读时，查词以主窗贴词小窗弹出，不顶掉外窗 AI 精读
+      if (!aiInCompanion) {
+        setCompanionKind('dict')
       }
-      setCompanionKind('dict')
-      setDictTarget(target)
-      if (!options?.skipHistory && target.word.trim()) {
-        pushHistoryEntry({ kind: 'dict', target: { ...target, fromHistory: false } })
+      setDictTarget(nextTarget)
+      if (!options?.skipHistory && nextTarget.word.trim()) {
+        pushHistoryEntry({ kind: 'dict', target: { ...nextTarget, fromHistory: false } })
       }
     },
     [bookId, closeMenu, pushHistoryEntry]
@@ -2500,7 +2515,7 @@ export default function Reader({
             // 同一位置的重新排版不算翻页（2026-12-05 修复：原来用 2.2s 墙钟猜，太粗）
             if (!layoutOnly) {
               // 停靠或已移出到独立外窗的查词卡片是"常驻参考栏"：翻页不收起它（浮窗才按 D71 收）
-              if (!dictPinnedRef.current && !companionDetachedRef.current) setDictTarget(null)
+              if (!dictPinnedRef.current && !dictDetachedRef.current) setDictTarget(null)
               if (bookJumpRef.current) {
                 bookJumpRef.current = null
                 setJumpedOccurrence(null)
@@ -4806,25 +4821,36 @@ export default function Reader({
       // AI 弹窗里的词没有书页 Range，不可能命中书里的笔记
       annotation: null,
       hitStart: hit.hitStart,
-      hitEnd: hit.hitEnd
+      hitEnd: hit.hitEnd,
+      fromAi: true
     })
   }, [])
 
   /**
-   * 关闭 AI 精读 / 目录 / 排版三个浮层，并把它们留在书页里的墨迹与悬停高亮一起清掉。
+   * 关闭 AI 精读 / 目录 / 排版等浮层，并把它们留在书页里的墨迹与悬停高亮一起清掉。
    *
-   * 和 closeOverlays 的区别：这里不碰划词菜单——菜单自己有一套「点外面关闭」，
-   * 由 SelectionMenu 负责清原生选区和高亮；同一时刻它可能和 AI 面板一起开着。
+   * 逐层收起：当浮窗查词小窗与浮窗 AI 精读（或抽屉）同时开着时，
+   * 第一次点空白 / 按 Esc 只收起最上层的查词小窗，不把底下的 AI 精读一并关掉。
    */
   const closeReadPanels = useCallback(() => {
+    const pinned = pinnedPanelRef.current
+    const floatingDictOpen =
+      Boolean(dictTargetRef.current) && !dictPinnedRef.current && !dictDetachedRef.current
+    const floatingAiOpen =
+      Boolean(aiTargetRef.current) && pinned !== 'ai' && !aiDetachedRef.current
+    if (floatingDictOpen && floatingAiOpen) {
+      setDictTarget(null)
+      if (!bookJumpRef.current) clearOccurrenceHighlight(viewRef.current)
+      dropHover()
+      return
+    }
     setShowToc(false)
     setShowSearch(false)
     setShowSettings(false)
     // 停靠或已移出到独立外窗的面板不是窗内浮层：点空白收浮层时留着它
-    const pinned = pinnedPanelRef.current
     if (pinned !== 'notes') setShowNotes(false)
-    if (pinned !== 'ai' && !companionDetachedRef.current) setAiTarget(null)
-    if (pinned !== 'dict' && !companionDetachedRef.current) setDictTarget(null)
+    if (pinned !== 'ai' && !aiDetachedRef.current) setAiTarget(null)
+    if (pinned !== 'dict' && !dictDetachedRef.current) setDictTarget(null)
     clearSelectionInk(inkDocRef.current)
     inkDocRef.current = null
     dropHover()
@@ -4846,6 +4872,9 @@ export default function Reader({
   const togglePin = useCallback((panel: PinnedPanel) => {
     // 停靠 ↔ 浮窗会改正文宽度：紧随其后的 1–2 条 relocate 是重排，不是翻页
     pinReflowPendingRef.current = PIN_REFLOW_RELOCATES
+    if (panel === 'dict') {
+      setDictTarget((cur) => (cur?.floatingOnly ? { ...cur, floatingOnly: false } : cur))
+    }
     setPinnedPanel((current) => (current === panel ? null : panel))
   }, [])
 
@@ -4885,16 +4914,22 @@ export default function Reader({
       setShowNotes((v) => (panel === 'notes' ? !v : false))
       setShowToc((v) => (panel === 'toc' ? !v : false))
       setShowSettings((v) => (panel === 'settings' ? !v : false))
-      // 停靠的面板不跟着抽屉开关一起关：它是"常驻参考栏"
-      if (pinnedPanelRef.current !== 'ai') setAiTarget(null)
-      if (panel === 'notes' && interactionRef.current.hoverLookup) {
+      // 停靠或已移出到独立伴读窗的面板绝不跟着主窗抽屉关闭；
+      // 左侧「目录 / 搜索」不遮挡右侧 AI 精读，只有右侧「高亮 / 排版」才让浮窗 AI 让位
+      const isRightDrawer = panel === 'notes' || panel === 'settings'
+      if (isRightDrawer && pinnedPanelRef.current !== 'ai' && !aiDetachedRef.current) {
+        setAiTarget(null)
+      }
+      if (panel === 'notes' && interactionRef.current.hoverLookup && !dictDetachedRef.current) {
         setDictTarget(null)
         hoverLookupActiveKeyRef.current = null
-      } else if (!dictPinnedRef.current) {
+      } else if (!dictPinnedRef.current && !dictDetachedRef.current) {
         setDictTarget(null)
       }
-      clearSelectionInk(inkDocRef.current)
-      inkDocRef.current = null
+      if (!aiTargetRef.current || (isRightDrawer && pinnedPanelRef.current !== 'ai' && !aiDetachedRef.current)) {
+        clearSelectionInk(inkDocRef.current)
+        inkDocRef.current = null
+      }
       dropHover()
     },
     [dropHover]
@@ -4992,7 +5027,7 @@ export default function Reader({
     setOccurrences(getBookOccurrences(view, bookId))
   }, [dictTarget, ready, bookId])
 
-  /** 查本地词库：同屏只留一个面板，AI 面板让位；锚点跟着这次划词的位置走，并保留所在句语境 */
+  /** 查本地词库：保留已打开的 AI 精读，锚点跟着这次划词/点击的位置走，并保留所在句语境 */
   const lookupLocal = useCallback(() => {
     if (!menu?.word) return
     openDictPanel({
@@ -5003,7 +5038,8 @@ export default function Reader({
       cfi: menu.cfi,
       before: menu.before,
       after: menu.after,
-      position: menu.position ?? null
+      position: menu.position ?? null,
+      floatingOnly: Boolean(menu.fromAi)
     })
   }, [menu, openDictPanel])
 
@@ -5313,21 +5349,22 @@ export default function Reader({
     [bookId, resolveQuickAddGloss, silentAddCard]
   )
 
-  /** 从 AI 解释里点击「查词」：保留文章原句语境并记入侧边历史 */
+  /** 从 AI 解释里点击「查词」：以悬浮小窗口贴词弹出，不关闭 AI 精读并保留文章原句语境 */
   const lookupFromAiTerm = useCallback(
-    (word: string, sentence: string) => {
+    (word: string, sentence: string, anchor?: AiLookupAnchor) => {
       const cleaned = cleanAiTerm(word)
       if (!cleaned) return
       const currentAi = aiTargetRef.current
       const currentDict = dictTargetRef.current
       openDictPanel({
         word: cleaned,
-        x: Math.round(window.innerWidth / 2),
-        y: Math.round(window.innerHeight / 2),
+        x: anchor?.x ?? Math.round(window.innerWidth / 2),
+        y: anchor?.y ?? Math.round(window.innerHeight / 2),
         sentence: normalizeWhitespace(sentence) || currentAi?.text || currentDict?.sentence || cleaned,
         cfi: currentAi?.cfi ?? currentDict?.cfi ?? null,
         before: currentAi?.before ?? currentDict?.before,
-        after: currentAi?.after ?? currentDict?.after
+        after: currentAi?.after ?? currentDict?.after,
+        floatingOnly: true
       })
     },
     [openDictPanel]
@@ -5568,8 +5605,8 @@ export default function Reader({
     setShowSearch(false)
     setShowSettings(false)
     // 停靠或已移出到独立外窗的其他面板留着
-    if (pinnedPanelRef.current !== 'ai' && !companionDetachedRef.current) setAiTarget(null)
-    if (pinnedPanelRef.current !== 'dict' && !companionDetachedRef.current) setDictTarget(null)
+    if (pinnedPanelRef.current !== 'ai' && !aiDetachedRef.current) setAiTarget(null)
+    if (pinnedPanelRef.current !== 'dict' && !dictDetachedRef.current) setDictTarget(null)
     setNotesFocusId(focusId)
   }, [])
 
@@ -5877,6 +5914,8 @@ export default function Reader({
       bookTitle: title,
       theme: style.theme,
       fontSize: style.aiFontSize,
+      dictFontSize: style.dictFontSize,
+      dictReady,
       cfi: target.cfi,
       text: target.text,
       word: target.word,
@@ -5887,7 +5926,17 @@ export default function Reader({
       canAddToReview: reviewReady,
       history: panelHistoryNav
     }),
-    [bookId, title, style.theme, style.aiFontSize, aiHasKey, reviewReady, panelHistoryNav]
+    [
+      bookId,
+      title,
+      style.theme,
+      style.aiFontSize,
+      style.dictFontSize,
+      dictReady,
+      aiHasKey,
+      reviewReady,
+      panelHistoryNav
+    ]
   )
 
   const detachPanel = useCallback(
@@ -5979,14 +6028,18 @@ export default function Reader({
   companionActionHandlerRef.current = (action: CompanionAction) => {
     switch (action.type) {
       case 'close': {
+        const closingKind = companionKindRef.current
         setCompanionDetached(false)
+        setCompanionKind(null)
         hoverLookupDismissedKeyRef.current = hoverLookupActiveKeyRef.current
         cancelHoverLookupTimer()
-        setDictTarget(null)
-        setAiTarget(null)
+        if (closingKind !== 'ai') setDictTarget(null)
+        if (closingKind !== 'dict') setAiTarget(null)
         if (!bookJumpRef.current) clearOccurrenceHighlight(viewRef.current)
-        clearSelectionInk(inkDocRef.current)
-        inkDocRef.current = null
+        if (closingKind !== 'dict' || !aiTargetRef.current) {
+          clearSelectionInk(inkDocRef.current)
+          inkDocRef.current = null
+        }
         dropHover()
         break
       }
@@ -6137,11 +6190,12 @@ export default function Reader({
     interaction.sentenceModifier === 'Control' ? 'Ctrl' : interaction.sentenceModifier
   /** 三个面板里此刻真正停靠在右侧分栏的那一个（同时最多一个；已移出到独立外窗的不进分栏） */
   const dictPinned =
-    !companionDetached &&
+    !dictDetached &&
     Boolean(dictTarget) &&
-    (interaction.hoverLookup || (pinEnabled && pinnedPanel === 'dict'))
+    !dictTarget?.floatingOnly &&
+    ((interaction.hoverLookup && !aiDockedCandidate) || (pinEnabled && pinnedPanel === 'dict'))
   const aiPinned =
-    !companionDetached && !dictPinned && pinEnabled && pinnedPanel === 'ai' && Boolean(aiTarget)
+    !aiDetached && !dictPinned && pinEnabled && pinnedPanel === 'ai' && Boolean(aiTarget)
   const notesPinned = !dictPinned && !aiPinned && pinEnabled && pinnedPanel === 'notes' && showNotes
   const dockPanel: PinnedPanel | null = dictPinned
     ? 'dict'
@@ -6188,9 +6242,11 @@ export default function Reader({
           // 关掉面板就把临时出现高亮收掉；已经跳到某处（等"回到原处"）时留着，
           // 让用户看得见自己跳到了哪
           if (!bookJumpRef.current) clearOccurrenceHighlight(viewRef.current)
-          // 查词弹窗这才真正关闭：把开弹窗时保留的选区底色收掉
-          clearSelectionInk(inkDocRef.current)
-          inkDocRef.current = null
+          // 查词弹窗这才真正关闭：仅在没有 AI 精读仍开着时才把选区底色收掉
+          if (!aiTargetRef.current) {
+            clearSelectionInk(inkDocRef.current)
+            inkDocRef.current = null
+          }
         }}
         onAddToReview={(gloss) => openReviewFromDict(gloss)}
         onAddTermToReview={reviewReady ? openReviewFromAiTerm : undefined}
@@ -6479,7 +6535,7 @@ export default function Reader({
         {/* 停靠中或已移出到独立外窗的面板不在这里渲染 */}
         {!notesPinned && renderNotesPanel(false)}
 
-        {!companionDetached && !dictPinned && renderDictPanel(false)}
+        {!dictDetached && !dictPinned && renderDictPanel(false)}
 
         {/* 「本书出现」跳转后，面板若已收起（点了别处 / 手动关闭），仍留一个回到原处的入口 */}
         {jumpedOccurrence && !dictTarget && (
@@ -6491,7 +6547,7 @@ export default function Reader({
           </div>
         )}
 
-        {!companionDetached && !aiPinned && renderAiPanel(false)}
+        {!aiDetached && !aiPinned && renderAiPanel(false)}
 
         {menu && (
           <SelectionMenu
@@ -6509,7 +6565,7 @@ export default function Reader({
               menu.unit !== 'word' && freeTranslate.enabled ? translateFromMenu : undefined
             }
             onAskAi={sendToAi}
-            onNote={() => void saveHighlightFromMenu()}
+            onNote={menu.anchor ? () => void saveHighlightFromMenu() : undefined}
             annotation={menu.annotation}
             onEditNote={editAnnotationNote}
             onDeleteNote={() => removeAnnotation('已删除高亮')}

@@ -17,13 +17,38 @@ export interface ParsedAiTerm {
   gloss: string
 }
 
+export interface TextSpan {
+  start: number
+  end: number
+}
+
+export interface ContextSegment {
+  text: string
+  hit: boolean
+}
+
+export interface SplitContextInput {
+  context: string
+  surface: string
+  hitStart: number
+  hitEnd: number
+  kind?: 'word' | 'phrase' | 'sentence'
+}
+
+export interface SplitContextResult {
+  segments: ContextSegment[]
+  hasHit: boolean
+}
+
 export interface ResolvedTermSentence {
   /** 匹配到的文章原句（找不到时回退到查询原文首句/整句） */
   sentence: string
-  /** 词条在 sentence 中的起始下标（未命中为 0） */
+  /** 词条在 sentence 中的起始下标（未命中为 0；多段固定搭配为首个锚点起点） */
   hitStart: number
-  /** 词条在 sentence 中的结束下标（未命中为 0） */
+  /** 词条在 sentence 中的结束下标（未命中为 0；多段固定搭配为末尾锚点终点） */
   hitEnd: number
+  /** 词条在 sentence 中实际命中的高亮片段列表（连续短语为 1 段，间隔搭配为多段） */
+  spans: TextSpan[]
   /** 是否在文章原文/前后句中真正匹配到了该词条 */
   matched: boolean
 }
@@ -32,8 +57,8 @@ const CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7
 const HAS_LATIN_RE = /[A-Za-z]/
 const OUTER_QUOTES_RE = /^[\s"'`“”‘’「」『』《》（()）[\]【】]+|[\s"'`“”‘’「」『』《》（()）[\]【】]+$/g
 
-/** 固定搭配写法里常见的占位词（如 take ... for granted / turn sb down / make up one's mind） */
-const PLACEHOLDER_TOKENS = new Set([
+/** 固定搭配写法里固定视作占位的词元（如 take ... for granted / turn sb down / make up one's mind） */
+const ALWAYS_PLACEHOLDER_TOKENS = new Set([
   'sb',
   'sth',
   'somebody',
@@ -42,10 +67,27 @@ const PLACEHOLDER_TOKENS = new Set([
   'oneself',
   "one's",
   'one’s',
-  'a',
-  'an',
-  'etc'
+  'etc',
+  'v-ing',
+  'ving',
+  'v-ed',
+  'ved',
+  'adj',
+  'adv',
+  'vt',
+  'vi',
+  'np',
+  'vp',
+  'prep',
+  'clause',
+  'inf'
 ])
+
+/** 句尾单独出现 `do` 时可判为动词占位的前导词（如 fail to do / cannot help but do / rather than do） */
+const DO_SLOT_PREDECESSORS = new Set(['to', 'but', 'than', 'rather'])
+
+/** 搭配中可选冠词：原文出现则一并高亮，缺省或替换为 the/my 等时跳过 */
+const OPTIONAL_ARTICLES = new Set(['a', 'an'])
 
 /** 语法标签或无意义占位：不应被识别成待复习英文词条 */
 const GRAMMAR_ABBR_ONLY = /^(?:n|v|vt|vi|adj|adv|prep|conj|pron|det|aux|art|num|int|s|o|c|svo|svc|svoo|svoc|vp|np|pp)\.?$/i
@@ -174,7 +216,10 @@ const IRREGULAR_GROUPS: readonly (readonly string[])[] = [
   ['foot', 'feet'],
   ['tooth', 'teeth'],
   ['mouse', 'mice'],
-  ['person', 'people']
+  ['person', 'people'],
+  ["can't", 'cannot', "couldn't"],
+  ["won't", "wouldn't"],
+  ["don't", "doesn't", "didn't"]
 ]
 
 const IRREGULAR_LEMMA = new Map<string, string>()
@@ -330,41 +375,188 @@ function tokenizeSentence(sentence: string): IndexedToken[] {
   return tokens
 }
 
-/** 拆出词条里真正用来在原句里定位的英文锚点词（跳过 `...` / `sb` / `sth` / `one's` 等占位符） */
-function extractAnchorTokens(term: string): { anchors: string[]; hasWildcard: boolean } {
-  const cleaned = cleanAiTerm(term)
-  const hasEllipsis = /(?:\.{2,}|…|~|\/)/.test(cleaned)
-  const rawParts = cleaned.match(/[A-Za-z]+(?:['’][A-Za-z]+)?(?:-[A-Za-z]+)*/g) ?? []
-  const anchors: string[] = []
-  let skippedPlaceholder = false
-  for (const part of rawParts) {
-    const lower = part.toLowerCase().replace(/’/g, "'")
-    if (PLACEHOLDER_TOKENS.has(lower)) {
-      // 如果整个词条就只有这一两个词（例如单独查 "one's" 或 "someone"），先别跳过
-      if (rawParts.length > 1) {
-        skippedPlaceholder = true
-        continue
-      }
-    }
-    anchors.push(lower)
+interface AnchorTokenPlan {
+  anchors: string[]
+  /** 每个必选锚点前/后紧邻的可选词（如 `give sb. a hand` 里紧挨 `hand` 的 `a`，或 `have difficulty (in) doing` 里的 `in`） */
+  optionalBefore: Array<string | null>
+  optionalAfter: Array<string | null>
+  hasWildcard: boolean
+  /** 是否包含显式省略号或占位符（含 `...` / `sb` / `sth` / `doing` 等） */
+  hasExplicitPlaceholder: boolean
+}
+
+const WILDCARD_GAP_RE = /(?:\.{2,}|…|~|\/)/
+
+/** 判断词条某个下标位置是否位于英文圆括号 `(...)` 内 */
+function isInsideAsciiParens(text: string, pos: number): boolean {
+  let depth = 0
+  for (let i = 0; i < pos; i += 1) {
+    const ch = text[i]
+    if (ch === '(') depth += 1
+    else if (ch === ')' && depth > 0) depth -= 1
   }
+  return depth > 0
+}
+
+/** 拆出词条里真正用来在原句里定位的英文锚点词（跳过 `...` / `sb` / `sth` / `one's` / `doing` / `do` 等占位符） */
+function extractAnchorTokens(term: string): AnchorTokenPlan {
+  const cleaned = cleanAiTerm(term)
+  const hasEllipsis = WILDCARD_GAP_RE.test(cleaned)
+  const rawTokens = tokenizeSentence(cleaned)
+  if (rawTokens.length === 0) {
+    return {
+      anchors: [],
+      optionalBefore: [],
+      optionalAfter: [],
+      hasWildcard: hasEllipsis,
+      hasExplicitPlaceholder: hasEllipsis
+    }
+  }
+
+  // 单个词条（如单独查 "doing" / "someone" / "a"）不做占位词剔除
+  if (rawTokens.length === 1) {
+    return {
+      anchors: [rawTokens[0].lower],
+      optionalBefore: [null],
+      optionalAfter: [null],
+      hasWildcard: hasEllipsis,
+      hasExplicitPlaceholder: hasEllipsis
+    }
+  }
+
+  const meta = rawTokens.map((tok, i) => {
+    const prevEnd = i === 0 ? 0 : rawTokens[i - 1].end
+    const nextStart = i === rawTokens.length - 1 ? cleaned.length : rawTokens[i + 1].start
+    const gapBefore = cleaned.slice(prevEnd, tok.start)
+    const gapAfter = cleaned.slice(tok.end, nextStart)
+    const hasDot = cleaned[tok.end] === '.' && cleaned[tok.end + 1] !== '.'
+    const inParens = isInsideAsciiParens(cleaned, tok.start)
+    return {
+      lower: tok.lower,
+      hasDot,
+      inParens,
+      ellipsisBefore: WILDCARD_GAP_RE.test(gapBefore),
+      ellipsisAfter: WILDCARD_GAP_RE.test(gapAfter)
+    }
+  })
+
+  const isAlwaysPlaceholder = (i: number): boolean => {
+    const t = meta[i]
+    if (ALWAYS_PLACEHOLDER_TOKENS.has(t.lower)) return true
+    if ((t.lower === 'n' || t.lower === 'v') && t.hasDot) return true
+    return false
+  }
+
+  const isTrailingAlwaysPlaceholder = (fromIdx: number): boolean => {
+    for (let k = fromIdx; k < meta.length; k += 1) {
+      if (!isAlwaysPlaceholder(k)) return false
+    }
+    return true
+  }
+
+  const isPlaceholder = meta.map((t, i) => {
+    if (isAlwaysPlaceholder(i)) return true
+    if (i === 0) return false
+    // `keep ... from doing ...` / `stop sb. from doing sth.` / `be worth doing`
+    if (t.lower === 'doing') {
+      return t.ellipsisAfter || isTrailingAlwaysPlaceholder(i + 1)
+    }
+    // `never fail to do sth.` / `would rather do ... than do ...` / `fail to do` / `make sb. do`
+    // 同时保留 `have nothing to do with`、`make do`、`do one's best` 里的实义 `do`
+    if (t.lower === 'do') {
+      if (t.ellipsisAfter) return true
+      if (i + 1 < meta.length && isAlwaysPlaceholder(i + 1)) return true
+      if (i === meta.length - 1) {
+        return (
+          t.ellipsisBefore ||
+          isAlwaysPlaceholder(i - 1) ||
+          DO_SLOT_PREDECESSORS.has(meta[i - 1].lower)
+        )
+      }
+      return false
+    }
+    // `have sth. done` / `get ... done`（保留 `well done` / `be done with`）
+    if (t.lower === 'done') {
+      return (
+        (t.ellipsisBefore || isAlwaysPlaceholder(i - 1)) &&
+        (t.ellipsisAfter || isTrailingAlwaysPlaceholder(i + 1))
+      )
+    }
+    return false
+  })
+
+  const isOptional = meta.map((t, i) => {
+    if (isPlaceholder[i]) return false
+    if (t.inParens) return true
+    // 首词 `a`（如 `a lot of` / `a bit of`）保留为必选；词组中间的 `a`/`an`（如 `make a difference` / `give sb. a hand`）设为可选
+    if (i > 0 && OPTIONAL_ARTICLES.has(t.lower)) return true
+    return false
+  })
+
+  const anchors: string[] = []
+  const optionalBefore: Array<string | null> = []
+  const optionalAfter: Array<string | null> = []
+  let pendingOptional: string | null = null
+  let skippedPlaceholder = false
+  let skippedOptional = false
+
+  for (let i = 0; i < meta.length; i += 1) {
+    if (isPlaceholder[i]) {
+      skippedPlaceholder = true
+      pendingOptional = null
+      continue
+    }
+    if (isOptional[i]) {
+      skippedOptional = true
+      // 若该可选词紧接在上一个必选锚点后，记到上一锚点的 optionalAfter；同时也记为下一锚点的 optionalBefore
+      if (anchors.length > 0 && !isPlaceholder[i - 1] && !meta[i].ellipsisBefore) {
+        optionalAfter[anchors.length - 1] = meta[i].lower
+      }
+      pendingOptional = !meta[i].ellipsisAfter ? meta[i].lower : null
+      continue
+    }
+    anchors.push(meta[i].lower)
+    optionalBefore.push(pendingOptional)
+    optionalAfter.push(null)
+    pendingOptional = null
+  }
+
   // 兜底：如果全被过滤了，退回原始词元
   if (anchors.length === 0) {
-    for (const part of rawParts) anchors.push(part.toLowerCase().replace(/’/g, "'"))
+    return {
+      anchors: rawTokens.map((t) => t.lower),
+      optionalBefore: rawTokens.map(() => null),
+      optionalAfter: rawTokens.map(() => null),
+      hasWildcard: hasEllipsis,
+      hasExplicitPlaceholder: hasEllipsis
+    }
   }
-  return { anchors, hasWildcard: hasEllipsis || skippedPlaceholder }
+
+  return {
+    anchors,
+    optionalBefore,
+    optionalAfter,
+    hasWildcard: hasEllipsis || skippedPlaceholder || skippedOptional,
+    hasExplicitPlaceholder: hasEllipsis || skippedPlaceholder
+  }
 }
 
 /** 收集一个英文单词可能对应的词根集合（含不规则表与规则屈折还原） */
 function wordFormsSet(word: string): Set<string> {
   const lower = word.toLowerCase().replace(/’/g, "'")
   const forms = new Set<string>([lower])
-  // 去掉缩写所有格或否定尾部，如 `don't` / `king's`
-  const bare = lower.replace(/'(?:s|d|ll|re|ve|m|t)$/i, '')
-  if (bare && bare !== lower) forms.add(bare)
+  const directIrr = IRREGULAR_LEMMA.get(lower)
+  if (directIrr) forms.add(directIrr)
 
-  const irr = IRREGULAR_LEMMA.get(bare)
-  if (irr) forms.add(irr)
+  // 去掉缩写所有格或否定尾部，如 `king's`（否定缩写已在 directIrr 处理，不把 `can't` 错还原成 `can`）
+  if (!directIrr) {
+    const bare = lower.replace(/'(?:s|d|ll|re|ve|m|t)$/i, '')
+    if (bare && bare !== lower) forms.add(bare)
+    const irr = IRREGULAR_LEMMA.get(bare)
+    if (irr) forms.add(irr)
+  }
+
+  const bare = lower.replace(/'(?:s|d|ll|re|ve|m|t)$/i, '')
 
   // 常见规则屈折后缀还原（兼容 3 字母短词根如 run/sit/put/cut）
   if (/^[a-z]{3,}$/.test(bare)) {
@@ -422,54 +614,91 @@ interface SentenceMatchCandidate {
   score: number
   hitStart: number
   hitEnd: number
+  spans: TextSpan[]
+  hasWildcard: boolean
 }
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** 在单个句子中尝试定位 term，返回匹配得分与高亮区间 */
-function matchTermInSentence(term: string, sentence: string): SentenceMatchCandidate | null {
-  const cleaned = cleanAiTerm(term)
-  if (!cleaned || !sentence) return null
-
-  // 1) 字面完整边界命中（最高分）
-  if (!/(?:\.{2,}|…|~)/.test(cleaned)) {
-    const pattern = new RegExp(`(?<![A-Za-z])${escapeRegex(cleaned)}(?![A-Za-z])`, 'i')
-    const direct = pattern.exec(sentence)
-    if (direct) {
-      return {
-        score: 1000 + cleaned.length,
-        hitStart: direct.index,
-        hitEnd: direct.index + direct[0].length
+/** 把命中词元下标数组合并成高亮区间：紧邻且中间仅隔空白/连字符的词元合并为同一段，间隔搭配保留多段 */
+function buildSpansFromTokenIndices(
+  sentence: string,
+  sentTokens: readonly IndexedToken[],
+  indices: readonly number[]
+): TextSpan[] {
+  if (indices.length === 0) return []
+  const sorted = [...new Set(indices)].sort((a, b) => a - b)
+  const spans: TextSpan[] = []
+  let runStart = sorted[0]
+  let runEnd = sorted[0]
+  for (let i = 1; i < sorted.length; i += 1) {
+    const next = sorted[i]
+    if (next === runEnd + 1) {
+      const between = sentence.slice(sentTokens[runEnd].end, sentTokens[next].start)
+      if (/^[\s'-]*$/.test(between)) {
+        runEnd = next
+        continue
       }
     }
+    spans.push({ start: sentTokens[runStart].start, end: sentTokens[runEnd].end })
+    runStart = next
+    runEnd = next
+  }
+  spans.push({ start: sentTokens[runStart].start, end: sentTokens[runEnd].end })
+  return spans
+}
+
+/** 用一组锚点在已分词句子中做顺序匹配，返回最优命中 */
+function matchAnchorSequence(
+  sentence: string,
+  sentTokens: readonly IndexedToken[],
+  anchors: readonly string[],
+  optionalBefore: ReadonlyArray<string | null>,
+  optionalAfter: ReadonlyArray<string | null>,
+  hasWildcard: boolean
+): SentenceMatchCandidate | null {
+  if (anchors.length === 0 || sentTokens.length === 0) return null
+
+  const attachOptionals = (matchedIndices: number[]): number[] => {
+    const out = [...matchedIndices]
+    for (let k = 0; k < matchedIndices.length; k += 1) {
+      const idx = matchedIndices[k]
+      const prevBound = k > 0 ? matchedIndices[k - 1] : -1
+      const nextBound = k + 1 < matchedIndices.length ? matchedIndices[k + 1] : sentTokens.length
+      const optBefore = optionalBefore[k]
+      if (optBefore && idx - 1 > prevBound && sentTokens[idx - 1].lower === optBefore) {
+        out.push(idx - 1)
+      }
+      const optAfter = optionalAfter[k]
+      if (optAfter && idx + 1 < nextBound && sentTokens[idx + 1].lower === optAfter) {
+        out.push(idx + 1)
+      }
+    }
+    return out
   }
 
-  // 2) 分词序列匹配（支持动词时态/复数变形，以及 `take ... for granted` 这种间隔搭配）
-  const { anchors, hasWildcard } = extractAnchorTokens(cleaned)
-  if (anchors.length === 0) return null
-
-  const sentTokens = tokenizeSentence(sentence)
-  if (sentTokens.length === 0) return null
-
-  // 2a) 单个词：找第一个词形匹配
+  // 单个锚点词：找第一个词形匹配
   if (anchors.length === 1) {
     const anchor = anchors[0]
-    for (const tok of sentTokens) {
-      const m = tokensMatch(anchor, tok.lower)
+    for (let i = 0; i < sentTokens.length; i += 1) {
+      const m = tokensMatch(anchor, sentTokens[i].lower)
       if (m.matched) {
+        const spans = buildSpansFromTokenIndices(sentence, sentTokens, attachOptionals([i]))
         return {
           score: m.exact ? 950 : 800,
-          hitStart: tok.start,
-          hitEnd: tok.end
+          hitStart: spans[0].start,
+          hitEnd: spans[spans.length - 1].end,
+          spans,
+          hasWildcard
         }
       }
     }
     return null
   }
 
-  // 2b) 多词词组/固定搭配：顺序匹配所有锚点词，允许词间少量插入（间隔搭配放宽到 8 词，常规短语最多 4 词）
+  // 多词词组/固定搭配：顺序匹配所有锚点词，允许词间少量插入（间隔搭配放宽到 8 词，常规短语最多 4 词）
   const maxGap = hasWildcard ? 8 : 4
   let best: SentenceMatchCandidate | null = null
 
@@ -477,6 +706,7 @@ function matchTermInSentence(term: string, sentence: string): SentenceMatchCandi
     const firstMatch = tokensMatch(anchors[0], sentTokens[startIdx].lower)
     if (!firstMatch.matched) continue
 
+    const matchedIndices = [startIdx]
     let prevIdx = startIdx
     let totalGap = 0
     let exactCount = firstMatch.exact ? 1 : 0
@@ -501,10 +731,13 @@ function matchTermInSentence(term: string, sentence: string): SentenceMatchCandi
       totalGap += foundIdx - prevIdx - 1
       if (foundExact) exactCount += 1
       prevIdx = foundIdx
+      matchedIndices.push(foundIdx)
     }
 
     if (!ok) continue
 
+    const finalIndices = attachOptionals(matchedIndices)
+    const spans = buildSpansFromTokenIndices(sentence, sentTokens, finalIndices)
     // 连续无间隔 > 小间隔 > 大间隔；字面一致 > 词形还原一致
     const score =
       (totalGap === 0 ? 900 : 720 - totalGap * 20) +
@@ -513,13 +746,189 @@ function matchTermInSentence(term: string, sentence: string): SentenceMatchCandi
     if (!best || score > best.score) {
       best = {
         score,
-        hitStart: sentTokens[startIdx].start,
-        hitEnd: sentTokens[prevIdx].end
+        hitStart: spans[0].start,
+        hitEnd: spans[spans.length - 1].end,
+        spans,
+        hasWildcard
       }
     }
   }
 
   return best
+}
+
+/** 在单个句子中尝试定位 term，返回匹配得分与高亮区间列表 */
+function matchTermInSentence(term: string, sentence: string): SentenceMatchCandidate | null {
+  const cleaned = cleanAiTerm(term)
+  if (!cleaned || !sentence) return null
+
+  const plan = extractAnchorTokens(cleaned)
+
+  // 1) 字面完整边界命中（最高分；含显式占位/省略号的固定搭配走锚点匹配，避免把 `doing` 等占位词标亮）
+  if (!plan.hasExplicitPlaceholder) {
+    const pattern = new RegExp(`(?<![A-Za-z])${escapeRegex(cleaned)}(?![A-Za-z])`, 'i')
+    const direct = pattern.exec(sentence)
+    if (direct) {
+      const span = { start: direct.index, end: direct.index + direct[0].length }
+      return {
+        score: 1000 + cleaned.length,
+        hitStart: span.start,
+        hitEnd: span.end,
+        spans: [span],
+        hasWildcard: plan.hasWildcard
+      }
+    }
+  }
+
+  // 2) 分词序列匹配（支持动词时态/复数变形，以及 `keep ... from doing ...` / `take ... for granted` 等间隔搭配）
+  if (plan.anchors.length === 0) return null
+
+  const sentTokens = tokenizeSentence(sentence)
+  if (sentTokens.length === 0) return null
+
+  const primary = matchAnchorSequence(
+    sentence,
+    sentTokens,
+    plan.anchors,
+    plan.optionalBefore,
+    plan.optionalAfter,
+    plan.hasWildcard
+  )
+  if (primary) return primary
+
+  // 3) 兜底：`be ...` 固定搭配在原文里缩写或作后置定语省略了 be（如 `It's worth reading` / `a book worth reading` 匹配 `be worth doing`）
+  if (plan.anchors[0] === 'be' && plan.anchors.length >= 2) {
+    const withoutBe = matchAnchorSequence(
+      sentence,
+      sentTokens,
+      plan.anchors.slice(1),
+      plan.optionalBefore.slice(1),
+      plan.optionalAfter.slice(1),
+      true
+    )
+    if (withoutBe) {
+      return { ...withoutBe, score: withoutBe.score - 60 }
+    }
+  }
+
+  return null
+}
+
+/** 在单个句子里定位词条/固定搭配的高亮区间列表（连续词组返回 1 段，间隔固定搭配返回多段） */
+export function findTermSpansInSentence(
+  term: string,
+  sentence: string,
+  hintRange?: TextSpan
+): TextSpan[] {
+  if (!term?.trim() || !sentence) return []
+  if (
+    hintRange &&
+    Number.isInteger(hintRange.start) &&
+    Number.isInteger(hintRange.end) &&
+    hintRange.start >= 0 &&
+    hintRange.end > hintRange.start &&
+    hintRange.end <= sentence.length
+  ) {
+    const sub = matchTermInSentence(term, sentence.slice(hintRange.start, hintRange.end))
+    if (sub && sub.spans.length > 0) {
+      return sub.spans.map((s) => ({
+        start: s.start + hintRange.start,
+        end: s.end + hintRange.start
+      }))
+    }
+  }
+  const full = matchTermInSentence(term, sentence)
+  return full ? full.spans : []
+}
+
+function segmentsFromSpans(context: string, spans: readonly TextSpan[]): SplitContextResult {
+  if (!context) return { segments: [], hasHit: false }
+  const valid = spans
+    .filter((s) => Number.isInteger(s.start) && Number.isInteger(s.end) && s.start >= 0 && s.end > s.start && s.end <= context.length)
+    .sort((a, b) => a.start - b.start)
+  if (valid.length === 0) {
+    return { segments: [{ text: context, hit: false }], hasHit: false }
+  }
+  const segments: ContextSegment[] = []
+  let cursor = 0
+  for (const span of valid) {
+    if (span.start < cursor) continue
+    if (span.start > cursor) {
+      segments.push({ text: context.slice(cursor, span.start), hit: false })
+    }
+    segments.push({ text: context.slice(span.start, span.end), hit: true })
+    cursor = span.end
+  }
+  if (cursor < context.length) {
+    segments.push({ text: context.slice(cursor), hit: false })
+  }
+  return { segments, hasHit: true }
+}
+
+/**
+ * 把原句切分为普通文本与高亮目标片段序列（支持单个词、连续短语，以及 `keep ... from doing ...` 这类间隔固定搭配多段标亮）。
+ *
+ * 复习卡、「全部卡片」总览、分组专练与「加入复习」预览弹窗共用这一套逻辑：
+ *   - 句子卡保持原句字面定位；
+ *   - 单词/词组卡有合法 hitStart/hitEnd 时：若词条为间隔固定搭配或含占位符，自动在范围内细分出真正属于搭配的固定词（如只标 `keep` 与 `from`，不标中间插入词和 `doing`），否则直接信任已存区间；
+ *   - 旧卡或导入卡没有偏移（0/0）时：自动按词形还原与固定搭配规则在原句里定位，仍找不到时回退字面匹配；绝不因为定位失败少显示字。
+ */
+export function splitContextSegments(input: SplitContextInput): SplitContextResult {
+  const context = input.context ?? ''
+  if (!context) return { segments: [], hasHit: false }
+
+  const start = input.hitStart
+  const end = input.hitEnd
+  const validRange =
+    Number.isInteger(start) && Number.isInteger(end) && start >= 0 && end > start && end <= context.length
+  const surface = (input.surface ?? '').trim()
+
+  if (input.kind === 'sentence') {
+    if (validRange) return segmentsFromSpans(context, [{ start, end }])
+    if (surface) {
+      const idx = context.toLowerCase().indexOf(surface.toLowerCase())
+      if (idx >= 0) {
+        return segmentsFromSpans(context, [{ start: idx, end: idx + surface.length }])
+      }
+    }
+    return { segments: [{ text: context, hit: false }], hasHit: false }
+  }
+
+  if (validRange) {
+    if (surface) {
+      const slice = context.slice(start, end)
+      const sub = matchTermInSentence(surface, slice)
+      if (sub && sub.spans.length > 0 && (sub.spans.length > 1 || sub.hasWildcard)) {
+        return segmentsFromSpans(
+          context,
+          sub.spans.map((s) => ({ start: s.start + start, end: s.end + start }))
+        )
+      }
+      if (!sub) {
+        const plan = extractAnchorTokens(cleanAiTerm(surface))
+        if (plan.hasWildcard) {
+          const full = matchTermInSentence(surface, context)
+          if (full && full.spans.length > 0 && full.hitStart <= end && full.hitEnd >= start) {
+            return segmentsFromSpans(context, full.spans)
+          }
+        }
+      }
+    }
+    return segmentsFromSpans(context, [{ start, end }])
+  }
+
+  if (surface) {
+    const matched = matchTermInSentence(surface, context)
+    if (matched && matched.spans.length > 0) {
+      return segmentsFromSpans(context, matched.spans)
+    }
+    const index = context.toLowerCase().indexOf(surface.toLowerCase())
+    if (index >= 0) {
+      return segmentsFromSpans(context, [{ start: index, end: index + surface.length }])
+    }
+  }
+
+  return { segments: [{ text: context, hit: false }], hasHit: false }
 }
 
 /**
@@ -547,6 +956,7 @@ export function resolveSourceSentenceForTerm(
       sentence: best.sentence,
       hitStart: best.candidate.hitStart,
       hitEnd: best.candidate.hitEnd,
+      spans: best.candidate.spans,
       matched: true
     }
   }
@@ -566,6 +976,7 @@ export function resolveSourceSentenceForTerm(
       sentence: best.sentence,
       hitStart: best.candidate.hitStart,
       hitEnd: best.candidate.hitEnd,
+      spans: best.candidate.spans,
       matched: true
     }
   }
@@ -576,6 +987,7 @@ export function resolveSourceSentenceForTerm(
     sentence: fallbackSentence,
     hitStart: 0,
     hitEnd: 0,
+    spans: [],
     matched: false
   }
 }

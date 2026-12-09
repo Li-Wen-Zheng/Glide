@@ -2,11 +2,11 @@
  * 设置页 · 朗读（TTS）标签页。
  */
 import { useEffect, useRef, useState } from 'react'
-import type { TtsCacheInfo, TtsConfig, TtsTestResult } from '@core/types'
+import type { ReviewAutoPlayMode, TtsCacheInfo, TtsConfig, TtsTestResult } from '@core/types'
 import { DEFAULT_TTS_CACHE_MAX_MB, TTS_CACHE_LIMIT_OPTIONS_MB } from '@core/types'
 import {
   setAppearanceDictAutoPlay,
-  setAppearanceReviewAutoPlayWord,
+  setAppearanceReviewAutoPlay,
   useAppearance
 } from '../../lib/appearance'
 import { createManagedAudioSource, disposeAudioElement } from '../../lib/tts-audio'
@@ -172,10 +172,10 @@ export default function SettingsTtsTab({
     }
   }
 
-  const changeReviewAutoPlayWord = async (enabled: boolean): Promise<void> => {
+  const changeReviewAutoPlay = async (mode: ReviewAutoPlayMode): Promise<void> => {
     setTtsAutoError(null)
     try {
-      await setAppearanceReviewAutoPlayWord(enabled)
+      await setAppearanceReviewAutoPlay(mode)
     } catch {
       setTtsAutoError('没能保存复习自动发音设置，已恢复上一个选择。')
     }
@@ -356,7 +356,7 @@ export default function SettingsTtsTab({
           自动发音
         </h3>
         <p className="settings-hint">
-          默认同时开启「查完词自动读」和「进入新复习卡自动读单词 / 词组」；关闭后仅按键或点喇叭按钮时再播放，选中后立即保存。
+          默认开启「查完词自动读」以及「进入新复习卡默认读原句」；复习卡读音支持在原句、单词、关闭三档间切换，选中后立即保存。
         </p>
 
         <div className="field" data-setting="dictAutoPlay">
@@ -380,24 +380,30 @@ export default function SettingsTtsTab({
           </span>
         </div>
 
-        <div className="field" data-setting="reviewAutoPlayWord">
-          <span className="field__label">进入新复习卡自动读单词 / 词组</span>
-          <div className="settings-modifiers" role="group" aria-label="进入新复习卡自动读单词或词组">
-            {[true, false].map((enabled) => (
+        <div className="field" data-setting="reviewAutoPlay">
+          <span className="field__label">进入新复习卡默认读音</span>
+          <div className="settings-modifiers" role="group" aria-label="进入新复习卡默认读音">
+            {(
+              [
+                { value: 'sentence', label: '读原句（默认）' },
+                { value: 'word', label: '读单词' },
+                { value: 'off', label: '关闭' }
+              ] as const
+            ).map((opt) => (
               <button
-                key={String(enabled)}
+                key={opt.value}
                 type="button"
-                className={`btn btn--small${appearance.reviewAutoPlayWord === enabled ? ' is-active' : ''}`}
-                data-review-auto-play-word={String(enabled)}
-                aria-pressed={appearance.reviewAutoPlayWord === enabled}
-                onClick={() => void changeReviewAutoPlayWord(enabled)}
+                className={`btn btn--small${appearance.reviewAutoPlay === opt.value ? ' is-active' : ''}`}
+                data-review-auto-play={opt.value}
+                aria-pressed={appearance.reviewAutoPlay === opt.value}
+                onClick={() => void changeReviewAutoPlay(opt.value)}
               >
-                {enabled ? '开' : '关'}
+                {opt.label}
               </button>
             ))}
           </div>
           <span className="field__hint">
-            复习或分组练习切换到新一张单词 / 词组卡时自动播放读音；句子卡仍需手动按键或点击朗读。
+            读原句（默认）：进入新卡时自动朗读原句，纯裸词卡回落朗读单词；读单词：自动朗读单词 / 词组；关闭：仅按键或点喇叭时朗读。复习页顶栏也可随时切换。
           </span>
         </div>
 

@@ -21,9 +21,11 @@ import {
 import { normalizeAiConfig } from '../src/core/types.ts'
 import {
   cleanAiTerm,
+  findTermSpansInSentence,
   isAddableEnglishTerm,
   parseAiListTerm,
-  resolveSourceSentenceForTerm
+  resolveSourceSentenceForTerm,
+  splitContextSegments
 } from '../src/core/ai/terms.ts'
 import { formatAiHttpError, probeAiConnection } from '../src/core/ai/stream.ts'
 import { splitSentences } from '../src/core/text/sentence.ts'
@@ -54,19 +56,23 @@ console.log('ai-terms-history-test:')
 
 // ---- 1. AI 提示词：固定搭配与版本号 ----
 
-check('AI 整句精读模板升至 explain.v4 且包含固定搭配小节', () => {
-  assert.equal(EXPLAIN_TEMPLATE_ID, 'explain.v4')
-  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('固定搭配与常用表达'))
+check('AI 整句精读模板升至 explain.v6（精简三段式，固定搭配融入分句逐层拆解）', () => {
+  assert.equal(EXPLAIN_TEMPLATE_ID, 'explain.v6')
+  assert.ok(!EXPLAIN_SYSTEM_PROMPT.includes('## 2. 固定搭配与常用表达'))
   assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('**翻译**'))
-  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('分句逐层拆解'))
-  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('整体结构'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('## 2. 分句逐层拆解（含逐词/短语解析）'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('固定搭配'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('常用表达'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('dark cloud'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.includes('## 3. 整体结构'))
+  assert.ok(EXPLAIN_SYSTEM_PROMPT.length <= 500, `提示词过长：${EXPLAIN_SYSTEM_PROMPT.length} 字符`)
 
   const first = buildMessagesFor({
     bookId: 'b1',
     cfi: null,
     text: 'She took his kindness for granted.'
   })
-  assert.equal(first.templateId, 'explain.v4')
+  assert.equal(first.templateId, 'explain.v6')
 
   const follow = buildMessagesFor({
     bookId: 'b1',
@@ -77,7 +83,7 @@ check('AI 整句精读模板升至 explain.v4 且包含固定搭配小节', () =
       question: '这里 for granted 可以省略吗？'
     }
   })
-  assert.equal(follow.templateId, 'explain.v4.followup')
+  assert.equal(follow.templateId, 'explain.v6.followup')
 })
 
 check('自定义 AI 精读提示词归一化与 buildMessagesFor 生效逻辑', () => {
@@ -189,6 +195,18 @@ check('parseAiListTerm 正确识别英文单词与固定搭配并提炼简明中
     term: 'in terms of',
     gloss: '就……而言，在……方面'
   })
+
+  const darkCloudsSub = parseAiListTerm('dark clouds（原型：dark cloud）：名词短语，"乌云"，形容词 dark 修饰 clouds')
+  assert.deepEqual(darkCloudsSub, {
+    term: 'dark clouds',
+    gloss: '乌云'
+  })
+
+  const darkCloudCollocation = parseAiListTerm('dark cloud（原文：dark clouds）："乌云"，常用修饰搭配')
+  assert.deepEqual(darkCloudCollocation, {
+    term: 'dark cloud',
+    gloss: '乌云'
+  })
 })
 
 check('parseAiListTerm 过滤纯中文标题、语法缩写与无固定搭配提示', () => {
@@ -257,10 +275,264 @@ check('resolveSourceSentenceForTerm 从多句文章里自动匹配单词、动�
   assert.equal(r6.sentence, 'She was reluctant to speak.')
   assert.equal(r6.sentence.slice(r6.hitStart, r6.hitEnd), 'reluctant')
 
+  // 6b) 常用名词搭配原型 dark cloud -> 命中原句复数 dark clouds
+  const r6b = resolveSourceSentenceForTerm(
+    'dark cloud',
+    'I straightened up and looked out of the window at the dark clouds hanging over the North Sea.'
+  )
+  assert.equal(r6b.matched, true)
+  assert.equal(r6b.sentence.slice(r6b.hitStart, r6b.hitEnd), 'dark clouds')
+
   // 7) 扩展补充词未在文章出现 -> 兜底锚定到查询原文首句（绝不为空）
   const r7 = resolveSourceSentenceForTerm('ubiquitous', passage)
   assert.equal(r7.matched, false)
   assert.equal(r7.sentence, 'The storm broke out just before midnight.')
+})
+
+check('固定搭配含 doing/do/done/sb/sth 占位符时只标注实际固定搭配词，不标占位词与中间插入词', () => {
+  const hitsOf = (input) =>
+    splitContextSegments(input)
+      .segments.filter((s) => s.hit)
+      .map((s) => s.text)
+  const joinedOf = (input) =>
+    splitContextSegments(input)
+      .segments.map((s) => s.text)
+      .join('')
+
+  // 1) 用户实测例：keep ... from doing ...（旧卡 hitStart/hitEnd 为 0/0 与新卡存外接范围都只标 keep 和 from）
+  const skullSentence =
+    'I bent forward, my face in my hands to keep my skull from splitting open.'
+  const rKeep = resolveSourceSentenceForTerm('keep ... from doing ...', skullSentence)
+  assert.equal(rKeep.matched, true)
+  assert.deepEqual(
+    rKeep.spans.map((s) => skullSentence.slice(s.start, s.end)),
+    ['keep', 'from']
+  )
+  assert.deepEqual(
+    hitsOf({ kind: 'phrase', surface: 'keep ... from doing ...', context: skullSentence, hitStart: 0, hitEnd: 0 }),
+    ['keep', 'from']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'keep ... from doing ...',
+      context: skullSentence,
+      hitStart: rKeep.hitStart,
+      hitEnd: rKeep.hitEnd
+    }),
+    ['keep', 'from']
+  )
+  assert.equal(
+    joinedOf({ kind: 'phrase', surface: 'keep ... from doing ...', context: skullSentence, hitStart: 0, hitEnd: 0 }),
+    skullSentence
+  )
+
+  // 2) 原句恰好包含 doing 时，占位词 doing 同样不标亮，只标 keep 和 from
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'keep ... from doing ...',
+      context: 'Nothing can keep him from doing it.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['keep', 'from']
+  )
+
+  // 3) never fail to do sth. -> 只标 never fails to，跳过 do 与 sth.
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'never fail to do sth.',
+      context: 'That tune never fails to make me dizzy.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['never fails to']
+  )
+
+  // 4) take ... for granted 已存外接区间时细分出 taken 与 for granted，不标中间 the calm weather
+  const grantedSentence = 'Everyone had taken the calm weather for granted.'
+  const rGranted = resolveSourceSentenceForTerm('take ... for granted', grantedSentence)
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'take ... for granted',
+      context: grantedSentence,
+      hitStart: rGranted.hitStart,
+      hitEnd: rGranted.hitEnd
+    }),
+    ['taken', 'for granted']
+  )
+
+  // 5) turn sb down / make up one's mind -> 只标固定词
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'turn sb down',
+      context: 'They turned him down without hesitation.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['turned', 'down']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: "make up one's mind",
+      context: 'She finally made up her mind to leave.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['made up', 'mind']
+  )
+
+  // 6) 含可选冠词与括号可选介词：give sb. a hand / make a difference / have difficulty (in) doing sth.
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'give sb. a hand',
+      context: 'He gave me a hand with the luggage.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['gave', 'a hand']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'make a difference',
+      context: 'One small act made a difference.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['made a difference']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'make a difference',
+      context: 'Her speech made the difference.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['made', 'difference']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'have difficulty (in) doing sth.',
+      context: 'I had difficulty in finding the exit.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['had difficulty in']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'have difficulty (in) doing sth.',
+      context: 'I had difficulty finding the exit.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['had difficulty']
+  )
+
+  // 7) 实义 do / done 不被误当占位符：have nothing to do with / make do / do one's best / well done
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'have nothing to do with',
+      context: 'It had nothing to do with money.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['had nothing to do with']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'make do',
+      context: 'We made do with whatever was left.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['made do']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: "do one's best",
+      context: 'She did her best to stay calm.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['did', 'best']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'have sth. done',
+      context: 'I had my watch repaired yesterday.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['had']
+  )
+
+  // 8) 否定缩写与省略 be 的常见搭配：can't help doing sth. / be worth doing
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: "can't help doing sth.",
+      context: "I couldn't help smiling at the memory.",
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ["couldn't help"]
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'be worth doing',
+      context: "It's worth trying once.",
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['worth']
+  )
+
+  // 9) 常规词形变化、句子卡与已有精确偏移不回退
+  assert.deepEqual(
+    hitsOf({ kind: 'word', surface: 'split', context: skullSentence, hitStart: 0, hitEnd: 0 }),
+    ['splitting']
+  )
+  assert.deepEqual(
+    hitsOf({ kind: 'phrase', surface: 'bend forward', context: skullSentence, hitStart: 0, hitEnd: 0 }),
+    ['bent forward']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'word',
+      surface: 'quayside',
+      context: 'The quayside was empty at dawn.',
+      hitStart: 4,
+      hitEnd: 10
+    }),
+    ['quaysi']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'sentence',
+      surface: 'The ferry was late.',
+      context: 'The ferry was late. It usually was.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['The ferry was late.']
+  )
+  assert.equal(findTermSpansInSentence('keep ... from doing ...', skullSentence).length, 2)
 })
 
 // ---- 3. 侧边吸附/固定面板的前后历史栈 ----

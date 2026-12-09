@@ -78,7 +78,7 @@ export default function ReviewExportModal({
   )
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const { closing, beginClose } = useModalClose(onClose, busy)
+  const { closing, beginClose, backdropProps } = useModalClose(onClose, busy)
   const modalRef = useRef<HTMLDivElement | null>(null)
 
   useAnimatedHeight(modalRef, [error])
@@ -141,9 +141,7 @@ export default function ReviewExportModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) beginClose()
-      }}
+      {...backdropProps}
     >
       <div ref={modalRef} className="modal review-export-modal" data-review-export-modal>
         <header className="modal__header">

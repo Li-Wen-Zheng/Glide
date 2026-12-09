@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
+import { createPortal } from 'react-dom'
 import type {
   DictEntry,
   DictLookupResult,
@@ -8,11 +9,12 @@ import type {
   PanelHistoryNavInfo
 } from '@core/types'
 import { DEFAULT_READER_STYLE, DICT_FONT_SIZE_MAX, DICT_FONT_SIZE_MIN } from '@core/types'
+import { cleanAiTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
 import { clamp } from '@core/utils'
 import { formatBinding } from '@core/shortcuts'
 import { Icon } from './Icon'
 import SoundButton from './SoundButton'
-import type { AiReviewTermRequest } from './AiMarkdownView'
+import type { AiLookupAnchor, AiReviewTermRequest } from './AiMarkdownView'
 import DictInlineAiSection from './dict/DictInlineAiSection'
 import DictOccurrencesSection from './dict/DictOccurrencesSection'
 import { resolveWordPackAudio, useTtsSlot, type WordPackResolution } from '../lib/use-tts-slot'
@@ -106,7 +108,9 @@ interface DictPanelProps {
   /** 内嵌 AI 解释中的词/词组加入复习（自动联动文章原句） */
   onAddTermToReview?: (req: AiReviewTermRequest) => void
   /** 内嵌 AI 解释中点击查词 */
-  onLookupTerm?: (word: string, sentence: string) => void
+  onLookupTerm?: (word: string, sentence: string, anchor?: AiLookupAnchor) => void
+  /** 是否作为叠加在 AI 精读 / 伴读窗 / 内嵌 AI 之上的轻量查词小窗 */
+  overlay?: boolean
   /** 固定在侧边分栏或伴读独立窗时的前后查询历史切换 */
   historyNav?: PanelHistoryNavInfo & {
     onBack: () => void
@@ -188,6 +192,16 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
 
   const pinned = Boolean(props.pinned)
   const detached = Boolean(props.detached)
+  const overlay = Boolean(props.overlay)
+  /** 在当前查词卡的「问 AI（此处意思）」里继续查生词时，弹出独立子查词小窗，不顶掉原词与 AI 解释 */
+  const [subLookup, setSubLookup] = useState<{
+    word: string
+    sentence: string
+    x: number
+    y: number
+  } | null>(null)
+  const subLookupRef = useRef(subLookup)
+  subLookupRef.current = subLookup
   const { dictCardTilt, dictAutoPlay } = useAppearance()
   const shortcuts = useShortcuts()
   const wordKeyLabel = shortcuts.reviewSpeakWord ? formatBinding(shortcuts.reviewSpeakWord) : null
@@ -210,9 +224,9 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
     y,
     pinned,
     disabled: detached,
-    minWidth: 280,
-    storageKey: 'glide.panel.dict.size',
-    canDragOut: Boolean(props.detachable && props.onDragOutStart),
+    minWidth: overlay ? 240 : 280,
+    storageKey: overlay ? undefined : 'glide.panel.dict.size',
+    canDragOut: Boolean(!overlay && props.detachable && props.onDragOutStart),
     onDragOutStart: props.onDragOutStart,
     onDragOutMove: props.onDragOutMove,
     onDragOutEnd: props.onDragOutEnd
@@ -224,11 +238,32 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
     disabled: interacting || pinned || detached || !dictCardTilt
   })
 
-  // 换一个词就收起临时改查的词根与复制反馈；出现列表展开态由 DictOccurrencesSection key={word} 自动重置
+  // 换一个词就收起临时改查的词根、子查词小窗与复制反馈；出现列表展开态由 DictOccurrencesSection key={word} 自动重置
   useEffect(() => {
     setAiCopied(false)
     setOverride(null)
+    setSubLookup(null)
   }, [word])
+
+  // 子查词小窗打开时，点小窗外面只关掉子小窗，不动外层查词卡与内嵌 AI 回答
+  useEffect(() => {
+    if (!subLookup) return
+    const onPointerDown = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Element) {
+        if (target.closest('[data-dict-overlay="true"], .ai-selection-bar, .modal-backdrop')) {
+          return
+        }
+      }
+      setSubLookup(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('mousedown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('mousedown', onPointerDown, true)
+    }
+  }, [subLookup])
 
   useEffect(() => {
     const revoke = packAudio?.preloaded?.revoke
@@ -279,6 +314,8 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
+        // 子查词小窗开着时，让子小窗先消费 Esc（避免按一次把外层查词卡一起关掉）
+        if (subLookupRef.current) return
         e.stopPropagation()
         // 点开同源词根后，Esc 先回到刚才查的词（再按一次才关面板）
         if (override) {
@@ -520,10 +557,29 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
       </p>
     ) : null
 
+  const handleInlineLookup = useCallback(
+    (term: string, sentence: string, anchor?: AiLookupAnchor): void => {
+      const cleaned = cleanAiTerm(term)
+      if (!cleaned) return
+      if (overlay) {
+        props.onLookupTerm?.(cleaned, sentence, anchor)
+        return
+      }
+      const rect = panelRef.current?.getBoundingClientRect()
+      setSubLookup({
+        word: cleaned,
+        sentence: sentence.trim() || props.sentence?.trim() || cleaned,
+        x: anchor?.x ?? Math.round(rect ? rect.left + rect.width / 2 : window.innerWidth / 2),
+        y: anchor?.y ?? Math.round(rect ? rect.top + rect.height / 2 : window.innerHeight / 2)
+      })
+    },
+    [overlay, props.onLookupTerm, props.sentence]
+  )
+
   const headerPointerDown = detached ? props.onCompanionHeaderPointerDown : onHeaderPointerDown
   const headerPointerMove = detached ? props.onCompanionHeaderPointerMove : onDragPointerMove
   const headerPointerUp = detached ? props.onCompanionHeaderPointerUp : onDragPointerUp
-  const showHistoryNav = Boolean((pinned || detached) && props.historyNav)
+  const showHistoryNav = Boolean(!overlay && (pinned || detached) && props.historyNav)
 
   const handlePanelMouseUp = (event: React.MouseEvent<HTMLElement>): void => {
     if (!showHistoryNav || !props.historyNav) return
@@ -537,15 +593,17 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
   }
 
   return (
-    <div
-      ref={sceneRef}
-      className={`dict-panel-scene${interacting ? ' is-interacting' : ''}${
-        pinned ? ' dict-panel-scene--pinned' : ''
-      }${detached ? ' dict-panel-scene--detached' : ''}${
-        draggingOut ? ' is-dragging-out' : ''
-      }`}
-      data-pinned={pinned ? 'true' : 'false'}
-      data-detached={detached ? 'true' : 'false'}
+    <>
+      <div
+        ref={sceneRef}
+        className={`dict-panel-scene${interacting ? ' is-interacting' : ''}${
+          pinned ? ' dict-panel-scene--pinned' : ''
+        }${detached ? ' dict-panel-scene--detached' : ''}${
+          overlay ? ' dict-panel-scene--overlay' : ''
+        }${draggingOut ? ' is-dragging-out' : ''}`}
+        data-pinned={pinned ? 'true' : 'false'}
+        data-detached={detached ? 'true' : 'false'}
+        data-dict-overlay={overlay ? 'true' : undefined}
       style={
         pinned || detached
           ? // 停靠态由 dock 负责布局，独立窗由伴读窗负责铺满
@@ -638,7 +696,7 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
           <div className="dict-panel__right">
             {detached && props.companionHeaderControls}
             {/* 弹出为桌面独立悬浮小窗（可吸附主窗边缘或置顶屏幕） */}
-            {!detached && props.detachable && props.onDetach && (
+            {!overlay && !detached && props.detachable && props.onDetach && (
               <button
                 type="button"
                 className="dict-panel__tool-btn"
@@ -651,7 +709,7 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
               </button>
             )}
             {/* 宽屏固定分栏：把这张卡片停靠到正文右侧（同一时间只停靠一个面板） */}
-            {!detached && props.pinnable && props.onTogglePin && (
+            {!overlay && !detached && props.pinnable && props.onTogglePin && (
               <button
                 type="button"
                 className={`dict-panel__pin${pinned ? ' is-active' : ''}`}
@@ -830,7 +888,7 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
               contextBefore={props.contextBefore}
               contextAfter={props.contextAfter}
               onAddTermToReview={props.onAddTermToReview}
-              onLookupTerm={props.onLookupTerm}
+              onLookupTerm={props.onLookupTerm ? handleInlineLookup : undefined}
               onStop={ai.stop}
               onRetry={() => setAiNonce((n) => n + 1)}
               onCopy={() => void copyAi()}
@@ -874,6 +932,63 @@ export default function DictPanel(props: DictPanelProps): React.JSX.Element {
             onPointerCancel={onDragPointerUp}
           />
         ))}
-    </div>
+      </div>
+      {!overlay &&
+        subLookup &&
+        createPortal(
+          <DictPanel
+            word={subLookup.word}
+            x={subLookup.x}
+            y={subLookup.y}
+            bookId={props.bookId}
+            bookTitle={props.bookTitle}
+            sentence={subLookup.sentence}
+            cfi={props.cfi}
+            contextBefore={props.contextBefore}
+            contextAfter={props.contextAfter}
+            fontSize={fontSize}
+            onFontSize={props.onFontSize}
+            onOpenSettings={props.onOpenSettings}
+            onClose={() => setSubLookup(null)}
+            onAddToReview={
+              props.onAddTermToReview
+                ? (gloss) => {
+                    const resolved = resolveSourceSentenceForTerm(
+                      subLookup.word,
+                      subLookup.sentence || props.sentence || subLookup.word,
+                      {
+                        contextBefore: props.contextBefore,
+                        contextAfter: props.contextAfter
+                      }
+                    )
+                    props.onAddTermToReview?.({
+                      term: subLookup.word,
+                      gloss,
+                      sentence: resolved.sentence,
+                      hitStart: resolved.hitStart,
+                      hitEnd: resolved.hitEnd,
+                      cfi: props.cfi ?? null,
+                      contextBefore: props.contextBefore,
+                      contextAfter: props.contextAfter
+                    })
+                  }
+                : undefined
+            }
+            onAddTermToReview={props.onAddTermToReview}
+            onLookupTerm={(nextWord, nextSentence, nextAnchor) => {
+              const cleaned = cleanAiTerm(nextWord)
+              if (!cleaned) return
+              setSubLookup((cur) => ({
+                word: cleaned,
+                sentence: nextSentence.trim() || cur?.sentence || props.sentence || cleaned,
+                x: nextAnchor?.x ?? cur?.x ?? Math.round(window.innerWidth / 2),
+                y: nextAnchor?.y ?? cur?.y ?? Math.round(window.innerHeight / 2)
+              }))
+            }}
+            overlay
+          />,
+          document.body
+        )}
+    </>
   )
 }

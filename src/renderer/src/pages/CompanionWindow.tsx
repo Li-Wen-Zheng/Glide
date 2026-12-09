@@ -9,16 +9,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent } from 'react'
-import type {
-  CompanionDockSide,
-  CompanionOccurrencesSnapshot,
-  CompanionPayload,
-  CompanionResizeDir,
-  CompanionWindowState
+import {
+  DEFAULT_READER_STYLE,
+  type CompanionDockSide,
+  type CompanionOccurrencesSnapshot,
+  type CompanionPayload,
+  type CompanionResizeDir,
+  type CompanionWindowState
 } from '@core/types'
+import { cleanAiTerm, resolveSourceSentenceForTerm } from '@core/ai/terms'
 import DictPanel from '../components/DictPanel'
 import AiPanel, { type AiWordHit } from '../components/AiPanel'
-import type { AiReviewTermRequest } from '../components/AiMarkdownView'
+import BookPreviewPane from '../components/BookPreviewPane'
+import type { AiLookupAnchor, AiReviewTermRequest } from '../components/AiMarkdownView'
 import { Icon } from '../components/Icon'
 import { isInteractiveInputFocused } from '../lib/dom-utils'
 import type { BookOccurrences, DictOccurrence } from '../lib/dict-occurrences'
@@ -51,6 +54,15 @@ export default function CompanionWindow(): React.JSX.Element {
     reattachHint: false
   })
   const [interacting, setInteracting] = useState(false)
+  /** 独立伴读窗展示 AI 精读时，在内部查词弹出的贴词小窗（不关闭也不替换底下的 AI 精读） */
+  const [popupDict, setPopupDict] = useState<{
+    word: string
+    sentence: string
+    x: number
+    y: number
+  } | null>(null)
+  const popupDictRef = useRef(popupDict)
+  popupDictRef.current = popupDict
 
   const dragPointerRef = useRef<number | null>(null)
   const resizePointerRef = useRef<number | null>(null)
@@ -83,9 +95,44 @@ export default function CompanionWindow(): React.JSX.Element {
     document.documentElement.dataset.theme = theme
   }, [theme])
 
+  // 切到另一张 AI 卡片或切出 AI 模式时，自动收起上一张卡片的查词小窗
+  const aiCardSignature =
+    payload?.kind === 'ai'
+      ? `${payload.bookId ?? ''}\u0000${payload.cfi ?? ''}\u0000${payload.mode}\u0000${payload.text}`
+      : null
+  useEffect(() => {
+    setPopupDict(null)
+  }, [aiCardSignature])
+
+  // 伴读窗内查词小窗打开时，点击小窗外的 AI 精读区只关小窗，不关伴读窗
+  useEffect(() => {
+    if (!popupDict) return
+    const onPointerDown = (event: Event): void => {
+      const target = event.target
+      if (target instanceof Element) {
+        if (
+          target.closest(
+            '[data-dict-overlay="true"], .ai-selection-bar, .ai-local-menu, .modal-backdrop'
+          )
+        ) {
+          return
+        }
+      }
+      setPopupDict(null)
+    }
+    window.addEventListener('pointerdown', onPointerDown, true)
+    window.addEventListener('mousedown', onPointerDown, true)
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true)
+      window.removeEventListener('mousedown', onPointerDown, true)
+    }
+  }, [popupDict])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
+        // 先让小窗自身消费 Esc，不直接把整个 AI 伴读窗关掉
+        if (popupDictRef.current) return
         event.preventDefault()
         window.api.companion.dispatchAction({ type: 'close' })
         return
@@ -233,13 +280,26 @@ export default function CompanionWindow(): React.JSX.Element {
     window.api.companion.dispatchAction({ type: 'jump-occurrence', occurrence })
   }, [])
 
-  const handleAiWordMenu = useCallback((hit: AiWordHit) => {
-    window.api.companion.dispatchAction({
-      type: 'lookup-word',
-      word: hit.word,
-      sentence: hit.sentence
-    })
-  }, [])
+  const handleAiLookupPopup = useCallback(
+    (word: string, sentence: string, anchor?: AiLookupAnchor) => {
+      const cleaned = cleanAiTerm(word)
+      if (!cleaned) return
+      setPopupDict({
+        word: cleaned,
+        sentence: sentence.trim() || cleaned,
+        x: anchor?.x ?? Math.round(window.innerWidth / 2),
+        y: anchor?.y ?? Math.round(window.innerHeight / 2)
+      })
+    },
+    []
+  )
+
+  const handleAiWordMenu = useCallback(
+    (hit: AiWordHit) => {
+      handleAiLookupPopup(hit.word, hit.sentence, { x: hit.x, y: hit.y })
+    },
+    [handleAiLookupPopup]
+  )
 
   const handleLookupTerm = useCallback((word: string, sentence: string) => {
     window.api.companion.dispatchAction({
@@ -256,17 +316,23 @@ export default function CompanionWindow(): React.JSX.Element {
     })
   }, [])
 
+  const historyInfo =
+    payload && (payload.kind === 'dict' || payload.kind === 'ai') ? payload.history : undefined
   const historyNav = useMemo(() => {
-    const info = payload?.history
-    if (!info) return undefined
+    if (!historyInfo) return undefined
     return {
-      ...info,
+      ...historyInfo,
       onBack: () => window.api.companion.dispatchAction({ type: 'history-nav', delta: -1 }),
       onForward: () => window.api.companion.dispatchAction({ type: 'history-nav', delta: 1 })
     }
-  }, [payload?.history])
+  }, [historyInfo])
 
-  const toolBtnClass = payload?.kind === 'dict' ? 'dict-panel__tool-btn' : 'ai-panel__tool-btn'
+  const toolBtnClass =
+    payload?.kind === 'dict'
+      ? 'dict-panel__tool-btn'
+      : payload?.kind === 'book-preview'
+        ? 'book-preview__tool-btn'
+        : 'ai-panel__tool-btn'
 
   const headerControls = (
     <div
@@ -403,11 +469,22 @@ export default function CompanionWindow(): React.JSX.Element {
             }}
             onWordMenu={handleAiWordMenu}
             onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
-            onLookupTerm={handleLookupTerm}
+            onLookupTerm={payload.dictReady !== false ? handleAiLookupPopup : undefined}
             historyNav={historyNav}
             onClose={closePanel}
             onOpenSettings={() => window.api.companion.dispatchAction({ type: 'open-settings' })}
             detached
+            companionHeaderControls={headerControls}
+            onCompanionHeaderPointerDown={onHeaderPointerDown}
+            onCompanionHeaderPointerMove={onHeaderPointerMove}
+            onCompanionHeaderPointerUp={onHeaderPointerUp}
+          />
+        ) : payload?.kind === 'book-preview' ? (
+          <BookPreviewPane
+            target={payload.target}
+            theme={theme}
+            detached
+            onClose={closePanel}
             companionHeaderControls={headerControls}
             onCompanionHeaderPointerDown={onHeaderPointerDown}
             onCompanionHeaderPointerMove={onHeaderPointerMove}
@@ -428,6 +505,59 @@ export default function CompanionWindow(): React.JSX.Element {
           </div>
         )}
       </div>
+
+      {/* 独立伴读窗 AI 精读内查词：弹出贴词小窗，不关闭也不替换底层 AI 精读 */}
+      {payload?.kind === 'ai' && popupDict && (
+        <DictPanel
+          word={popupDict.word}
+          x={popupDict.x}
+          y={popupDict.y}
+          bookId={payload.bookId}
+          bookTitle={payload.bookTitle}
+          sentence={popupDict.sentence}
+          cfi={payload.cfi}
+          contextBefore={payload.contextBefore}
+          contextAfter={payload.contextAfter}
+          fontSize={payload.dictFontSize ?? DEFAULT_READER_STYLE.dictFontSize}
+          onFontSize={(next) => {
+            setPayload((cur) => (cur && cur.kind === 'ai' ? { ...cur, dictFontSize: next } : cur))
+            window.api.companion.dispatchAction({
+              type: 'font-size',
+              target: 'dict',
+              fontSize: next
+            })
+          }}
+          onOpenSettings={() => window.api.companion.dispatchAction({ type: 'open-settings' })}
+          onClose={() => setPopupDict(null)}
+          onAddToReview={
+            payload.canAddToReview
+              ? (gloss) => {
+                  const resolved = resolveSourceSentenceForTerm(
+                    popupDict.word,
+                    popupDict.sentence || payload.text,
+                    {
+                      contextBefore: payload.contextBefore,
+                      contextAfter: payload.contextAfter
+                    }
+                  )
+                  handleAddTermToReview({
+                    term: popupDict.word,
+                    gloss,
+                    sentence: resolved.sentence,
+                    hitStart: resolved.hitStart,
+                    hitEnd: resolved.hitEnd,
+                    cfi: payload.cfi,
+                    contextBefore: payload.contextBefore,
+                    contextAfter: payload.contextAfter
+                  })
+                }
+              : undefined
+          }
+          onAddTermToReview={payload.canAddToReview ? handleAddTermToReview : undefined}
+          onLookupTerm={payload.dictReady !== false ? handleAiLookupPopup : undefined}
+          overlay
+        />
+      )}
 
       {/* 拖入主窗口内部热区时的柔和视觉反馈 */}
       {winState.reattachHint && (

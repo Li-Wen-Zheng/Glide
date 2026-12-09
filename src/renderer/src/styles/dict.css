@@ -6,7 +6,8 @@
 
 .dict-panel-scene {
   position: fixed;
-  z-index: 8;
+  /* 高于 AI 精读浮层（8）与朗读条（9），低于划词菜单（24）和弹窗（60），确保 AI 精读内查词小窗始终浮在上方 */
+  z-index: 11;
   width: 360px;
   max-width: min(360px, calc(100vw - 24px));
   /* 兜底：还没来得及量（首帧隐藏）或舞台上没有 .reader__stage 时也不会超出窗口 */
@@ -16,6 +17,11 @@
   perspective: 1100px;
   /* 结束帧写 transform: none：浮窗靠窗口坐标定位，祖先的 transform 别留着 */
   animation: dict-panel-in 200ms var(--ease-out) both;
+}
+
+/* 叠在独立伴读窗或查词内嵌 AI 之上的轻量查词小窗：层级更高，不压坏底层上下文 */
+.dict-panel-scene--overlay {
+  z-index: 13;
 }
 
 .dict-panel-scene.is-interacting {

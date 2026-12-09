@@ -12,6 +12,7 @@ import type {
   CardQueue,
   ReviewCard
 } from '@core/types'
+import { findTermSpansInSentence } from '@core/ai/terms'
 import { initialSrs } from '@core/srs/schedule'
 import { classifyMainCardKind } from '@core/text/cardKind'
 import { getDb } from '../../connection'
@@ -250,10 +251,20 @@ export function updateCardContent(cardId: string, patch: CardContentPatch): void
   }
 }
 
-/** 根据 surface 在 context 中的位置重新定位 hit_start / hit_end */
-function locateHit(context: string, surface: string): { hitStart: number; hitEnd: number } {
+/** 根据 surface 在 context 中的位置重新定位 hit_start / hit_end（词/词组支持变形与间隔固定搭配） */
+function locateHit(
+  context: string,
+  surface: string,
+  kind: 'word' | 'phrase' | 'sentence'
+): { hitStart: number; hitEnd: number } {
   const target = surface.trim()
   if (!context || !target) return { hitStart: 0, hitEnd: 0 }
+  if (kind !== 'sentence') {
+    const spans = findTermSpansInSentence(target, context)
+    if (spans.length > 0) {
+      return { hitStart: spans[0].start, hitEnd: spans[spans.length - 1].end }
+    }
+  }
   const index = context.toLowerCase().indexOf(target.toLowerCase())
   if (index < 0) return { hitStart: 0, hitEnd: 0 }
   return { hitStart: index, hitEnd: index + target.length }
@@ -313,7 +324,7 @@ export function editCard(cardId: string, patch: CardEditInput): CardEditResult {
 
   const hitChanged = nextContext !== prev.context || nextSurface !== prev.surface
   const hit = hitChanged
-    ? locateHit(nextContext, nextSurface)
+    ? locateHit(nextContext, nextSurface, nextKind)
     : { hitStart: prev.hitStart, hitEnd: prev.hitEnd }
 
   const now = Date.now()

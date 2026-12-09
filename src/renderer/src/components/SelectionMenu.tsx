@@ -32,8 +32,8 @@ interface SelectionMenuProps {
   /** 免 Key 免费翻译句子（仅句子/选区/段落传入，单词菜单不展示） */
   onTranslate?: () => void
   onAskAi: () => void
-  /** 把当前选区存成高亮（划线 + 可写内容，原「笔记」功能） */
-  onNote: () => void
+  /** 把当前选区存成高亮（划线 + 可写内容，原「笔记」功能）；无书页锚点（如 AI 面板内）时不传则隐藏 */
+  onNote?: () => void
   onCopy: () => void
   onSpeak: () => void
   /** 朗读按钮右侧展示的全局发音快捷键提示 */
@@ -108,14 +108,18 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
       if (!ref.current.contains(event.target as Node)) onClose()
     }
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        onClose()
+      }
     }
-    // 捕获阶段监听：避免被书页里的单击先吞掉
+    // 捕获阶段监听：避免被书页里的单击先吞掉，同时让 Esc 先收菜单而不是把底下的 AI 面板一并关掉
     window.addEventListener('mousedown', onPointerDown, true)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
     return () => {
       window.removeEventListener('mousedown', onPointerDown, true)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKey, true)
     }
   }, [onClose])
 
@@ -236,12 +240,14 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
         </button>
       )}
       {/* 高亮 = 划线 + 可写内容（原「笔记」功能改名；独立纯高亮入口已移除） */}
-      <button className="sel-menu__item" onClick={props.onNote}>
-        <span className="sel-menu__icon">
-          <Icon name="note" size={14} />
-        </span>
-        高亮
-      </button>
+      {props.onNote && (
+        <button className="sel-menu__item" onClick={props.onNote}>
+          <span className="sel-menu__icon">
+            <Icon name="note" size={14} />
+          </span>
+          高亮
+        </button>
+      )}
 
       {/* 点中的位置已有笔记 / 高亮：多一个子菜单，就地做修改（触屏点击、桌面悬浮都能展开） */}
       {annotation && (

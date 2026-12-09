@@ -3,7 +3,7 @@
  */
 import type { RefObject } from 'react'
 import { Icon } from '../Icon'
-import AiMarkdownView, { type AiReviewTermRequest } from '../AiMarkdownView'
+import AiMarkdownView, { type AiLookupAnchor, type AiReviewTermRequest } from '../AiMarkdownView'
 import type { useAiExplain } from '../../lib/use-ai-explain'
 
 interface DictInlineAiSectionProps {
@@ -15,7 +15,7 @@ interface DictInlineAiSectionProps {
   contextBefore?: string
   contextAfter?: string
   onAddTermToReview?: (req: AiReviewTermRequest) => void
-  onLookupTerm?: (word: string, sentence: string) => void
+  onLookupTerm?: (word: string, sentence: string, anchor?: AiLookupAnchor) => void
   onStop: () => void
   onRetry: () => void
   onCopy: () => void

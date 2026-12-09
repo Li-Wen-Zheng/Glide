@@ -20,6 +20,7 @@ import type { IconName } from './Icon'
 import { SlidingThumb } from './SlidingThumb'
 import { useSlidingThumb } from '../lib/use-sliding-thumb'
 import { useReducedMotion } from '../lib/reduced-motion'
+import { useBackdropDismiss } from '../lib/use-modal-close'
 import { withTimeout } from './settings/SettingsShared'
 import SettingsAppearanceTab from './settings/SettingsAppearanceTab'
 import SettingsDictionaryTab from './settings/SettingsDictionaryTab'
@@ -525,15 +526,16 @@ export default function SettingsDialog({
     focusTab(tabs[next].id)
   }
 
+  const backdropProps = useBackdropDismiss(() => requestClose(), closing)
+
   return (
     <div
       className={`modal-backdrop${closing ? ' is-closing' : ''}`}
-      onClick={() => requestClose()}
+      {...backdropProps}
       role="presentation"
     >
       <div
         className="modal modal--settings"
-        onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-title"

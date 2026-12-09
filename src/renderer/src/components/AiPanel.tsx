@@ -21,7 +21,7 @@ import {
   type DragOutAnchor
 } from '../lib/use-floating-panel'
 import { Icon } from './Icon'
-import AiMarkdownView, { type AiReviewTermRequest } from './AiMarkdownView'
+import AiMarkdownView, { type AiLookupAnchor, type AiReviewTermRequest } from './AiMarkdownView'
 
 /** 弹窗里右键一个单词或选中词组时抛给阅读器的内容：坐标 + 词/词组 + 自动匹配到的文章原句 */
 export interface AiWordHit {
@@ -64,8 +64,8 @@ interface AiPanelProps {
   onWordMenu?: (hit: AiWordHit) => void
   /** 在 AI 解释里点击词/固定搭配的「+ 复习」或拖选词组加入复习 */
   onAddTermToReview?: (req: AiReviewTermRequest) => void
-  /** 在 AI 解释里点击「查词」跳转查本地词库 */
-  onLookupTerm?: (word: string, sentence: string) => void
+  /** 在 AI 解释里点击「查词」弹出贴词查词小窗 */
+  onLookupTerm?: (word: string, sentence: string, anchor?: AiLookupAnchor) => void
   /** 固定在侧边分栏或伴读独立窗时的前后查询历史切换 */
   historyNav?: PanelHistoryControls
   speechRef?: MutableRefObject<{ speakWord: () => void; speakSentence: () => void } | null>
@@ -218,7 +218,16 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
 
   const sceneRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLElement | null>(null)
+  const quoteWrapRef = useRef<HTMLDivElement | null>(null)
   const quoteSelectionRef = useRef<HTMLDivElement | null>(null)
+  const [quotePill, setQuotePill] = useState<{
+    term: string
+    left: number
+    top: number
+    below: boolean
+    clientX: number
+    clientY: number
+  } | null>(null)
   const [quoteMaxHeight, setQuoteMaxHeight] = useState<number | null>(readStoredQuoteHeight)
   const quoteMaxHeightRef = useRef<number | null>(quoteMaxHeight)
   quoteMaxHeightRef.current = quoteMaxHeight
@@ -322,6 +331,8 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
   const [localMenu, setLocalMenu] = useState<{
     x: number
     y: number
+    clientX: number
+    clientY: number
     term: string
     sentence: string
     hitStart: number
@@ -493,9 +504,78 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
     setBackboneKey(null)
     setFollowUpDraft('')
     setLocalMenu(null)
+    setQuotePill(null)
     followUp.reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset 只读写 ref，不必进依赖
   }, [bookId, cfi, text, word, mode, contextBefore, contextAfter, bookTitle])
+
+  useEffect(() => {
+    if (!quotePill) return
+    const dismiss = (): void => setQuotePill(null)
+    const onSelectionChange = (): void => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed) setQuotePill(null)
+    }
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        window.getSelection()?.removeAllRanges()
+        setQuotePill(null)
+      }
+    }
+    document.addEventListener('selectionchange', onSelectionChange)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('scroll', dismiss, true)
+    return () => {
+      document.removeEventListener('selectionchange', onSelectionChange)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('scroll', dismiss, true)
+    }
+  }, [quotePill])
+
+  const handleQuoteMouseUp = (): void => {
+    if (!onAddTermToReview && !onLookupTerm) {
+      setQuotePill(null)
+      return
+    }
+    const wrap = quoteWrapRef.current
+    const selBox = quoteSelectionRef.current
+    const sel = window.getSelection()
+    if (!wrap || !selBox || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setQuotePill(null)
+      return
+    }
+    const range = sel.getRangeAt(0)
+    if (!selBox.contains(range.commonAncestorContainer)) {
+      setQuotePill(null)
+      return
+    }
+    const rawText = sel.toString()
+    if (!isAddableEnglishTerm(rawText)) {
+      setQuotePill(null)
+      return
+    }
+    const term = cleanAiTerm(rawText)
+    const rect = range.getBoundingClientRect()
+    const wrapRect = wrap.getBoundingClientRect()
+    if (!rect.width && !rect.height) {
+      setQuotePill(null)
+      return
+    }
+    const centerX = rect.left - wrapRect.left + rect.width / 2
+    const topY = rect.top - wrapRect.top
+    const below = topY < 32
+    const clampedLeft = Math.max(72, Math.min(Math.max(72, wrapRect.width - 72), centerX))
+    setQuotePill({
+      term,
+      left: Math.round(clampedLeft),
+      top: Math.round(below ? rect.bottom - wrapRect.top : topY),
+      below,
+      clientX: Math.round(rect.left + rect.width / 2),
+      clientY: Math.round(rect.bottom)
+    })
+  }
 
   useEffect(() => {
     if (!localMenu) return
@@ -618,6 +698,8 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
       setLocalMenu({
         x: Math.max(8, Math.min(maxX, Math.round(relX))),
         y: Math.max(8, Math.min(maxY, Math.round(relY))),
+        clientX: Math.round(event.clientX),
+        clientY: Math.round(event.clientY),
         term: picked.term,
         sentence: resolved.sentence,
         hitStart: resolved.hitStart,
@@ -824,16 +906,83 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
       </header>
 
       {/* 顶部固定区：答案里不再复述原文，原文只在这里展示一次；底部手柄支持上下调节高度 */}
-      <div className="ai-panel__quote">
+      <div className="ai-panel__quote" ref={quoteWrapRef}>
         <span className="ai-panel__quote-label">原文</span>
         <div
           ref={quoteSelectionRef}
           className="ai-panel__selection"
           style={quoteMaxHeight !== null ? { maxHeight: `${quoteMaxHeight}px` } : undefined}
           title={text}
+          onMouseUp={handleQuoteMouseUp}
         >
           {text}
         </div>
+        {quotePill && (
+          <div
+            className={`ai-selection-bar${quotePill.below ? ' ai-selection-bar--below' : ''}`}
+            role="toolbar"
+            aria-label="选中原文词条操作"
+            style={{
+              left: `${quotePill.left}px`,
+              top: `${quotePill.top}px`
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+            }}
+          >
+            {onAddTermToReview && (
+              <button
+                type="button"
+                className="ai-selection-bar__btn ai-selection-bar__btn--primary"
+                onClick={() => {
+                  const resolved = resolveSourceSentenceForTerm(quotePill.term, text, {
+                    contextBefore,
+                    contextAfter
+                  })
+                  onAddTermToReview({
+                    term: quotePill.term,
+                    gloss: '',
+                    sentence: resolved.sentence,
+                    hitStart: resolved.hitStart,
+                    hitEnd: resolved.hitEnd,
+                    cfi,
+                    contextBefore,
+                    contextAfter
+                  })
+                  window.getSelection()?.removeAllRanges()
+                  setQuotePill(null)
+                }}
+                title={`将「${quotePill.term}」加入复习（自动联动文章原句）`}
+              >
+                <Icon name="plus" size={11} />
+                加入复习
+              </button>
+            )}
+            {onLookupTerm && (
+              <button
+                type="button"
+                className="ai-selection-bar__btn"
+                onClick={() => {
+                  const resolved = resolveSourceSentenceForTerm(quotePill.term, text, {
+                    contextBefore,
+                    contextAfter
+                  })
+                  onLookupTerm(quotePill.term, resolved.sentence, {
+                    x: quotePill.clientX,
+                    y: quotePill.clientY
+                  })
+                  window.getSelection()?.removeAllRanges()
+                  setQuotePill(null)
+                }}
+                title={`查词：${quotePill.term}`}
+              >
+                <Icon name="dict" size={11} />
+                查词
+              </button>
+            )}
+          </div>
+        )}
         <div
           className={`ai-panel__quote-resizer${quoteResizing ? ' is-dragging' : ''}`}
           role="separator"
@@ -1143,7 +1292,10 @@ export default function AiPanel(props: AiPanelProps): React.JSX.Element {
               className="ai-local-menu__item"
               role="menuitem"
               onClick={() => {
-                onLookupTerm(localMenu.term, localMenu.sentence)
+                onLookupTerm(localMenu.term, localMenu.sentence, {
+                  x: localMenu.clientX,
+                  y: localMenu.clientY
+                })
                 setLocalMenu(null)
               }}
             >
