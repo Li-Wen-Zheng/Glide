@@ -1,6 +1,12 @@
 import { ipcMain } from 'electron'
-import { HIGHLIGHT_COLORS } from '@core/types'
-import type { Bookmark, BookmarkColor, BookmarkInput, BookmarkPatch } from '@core/types'
+import { HIGHLIGHT_COLORS, isBookmarkScope } from '@core/types'
+import type {
+  Bookmark,
+  BookmarkColor,
+  BookmarkInput,
+  BookmarkPatch,
+  BookmarkScope
+} from '@core/types'
 import * as booksRepo from '../db/repositories/books'
 import * as bookmarksRepo from '../db/repositories/bookmarks'
 import log from '../logger'
@@ -36,6 +42,10 @@ function cleanColor(value: unknown): BookmarkColor {
   return COLORS.includes(value as BookmarkColor) ? (value as BookmarkColor) : 'amber'
 }
 
+function cleanScope(value: unknown): BookmarkScope {
+  return isBookmarkScope(value) ? value : 'page'
+}
+
 function cleanInput(input: unknown): BookmarkInput {
   const raw = (input ?? {}) as Partial<BookmarkInput>
   const bookId = typeof raw.bookId === 'string' ? raw.bookId : ''
@@ -48,7 +58,8 @@ function cleanInput(input: unknown): BookmarkInput {
     chapterLabel: cleanText(raw.chapterLabel, 200),
     excerpt: cleanText(raw.excerpt, 300),
     note: cleanText(raw.note, 20000),
-    color: raw.color === undefined ? 'amber' : cleanColor(raw.color)
+    color: raw.color === undefined ? 'amber' : cleanColor(raw.color),
+    scope: raw.scope === undefined ? 'page' : cleanScope(raw.scope)
   }
 }
 
@@ -57,6 +68,7 @@ function cleanPatch(input: unknown): BookmarkPatch {
   const patch: BookmarkPatch = {}
   if (raw.note !== undefined) patch.note = cleanText(raw.note, 20000)
   if (raw.color !== undefined) patch.color = cleanColor(raw.color)
+  if (raw.scope !== undefined) patch.scope = cleanScope(raw.scope)
   if (raw.cfi !== undefined) patch.cfi = cleanCfi(raw.cfi)
   if (raw.fraction !== undefined) patch.fraction = cleanFraction(raw.fraction)
   if (raw.chapterIndex !== undefined) patch.chapterIndex = cleanIndex(raw.chapterIndex)

@@ -4,6 +4,7 @@
  * 从 Reader.tsx 拆出以保持页面主文件聚焦编排与状态联结。
  */
 import type {
+  Bookmark,
   CardCreateInput,
   Highlight,
   PageTurnMode,
@@ -77,6 +78,16 @@ export interface MenuState {
     chapterLabel: string
   } | null
   annotation: Highlight | null
+  /** 精确到句末的书签锚点（来自正文划词/右键；AI 面板内为 null） */
+  bookmarkAnchor?: {
+    cfi: string
+    excerpt: string
+    chapterIndex: number
+    chapterLabel: string
+    fraction: number
+  } | null
+  /** 该句末已存在的书签（有则菜单展示「取消此句书签」） */
+  sentenceBookmark?: Bookmark | null
   position?: OccurrencePosition | null
   /** 预先定位好的词条区间（如来自 AI 解释里的变形词/间隔固定搭配） */
   hitStart?: number
@@ -256,6 +267,7 @@ export interface TtsSourceRange {
 
 export interface HoverPoint {
   doc: Document
+  sectionIndex: number
   block: HTMLElement
   x: number
   y: number

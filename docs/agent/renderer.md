@@ -42,7 +42,7 @@
 | `HoverGloss.tsx` | Alt 悬停单行释义气泡（查到生词本屈折变形时标注原形 `→ lemma`） |
 | `AiPanel.tsx` | AI 解释 / 免费句子翻译面板（浮窗/右侧分栏/独立伴读窗）：流式 Markdown、精简顶栏（字号收进 `Aa` 浮层、模型名移至底部状态栏、原文朗读按钮及快捷键提示置于原文区同行右侧）、原文区与正文拖选英文词/词组浮条（查词弹出小窗不关 AI 精读）、固定搭配与词条联动原句加入复习、追问、国内免费句译与转 AI 精读、侧边历史前后切换、顶栏拖拽/八向调宽与拖出独立窗 |
 | `AiMarkdownView.tsx` | AI 解释 Markdown 共享渲染视图（`AiPanel` 与 `DictInlineAiSection` 共用）：列表英文词/固定搭配行内「+ 复习」按钮与正文拖选英文词/词组浮条，自动联动匹配文章原句 |
-| `SelectionMenu.tsx` | 划词上下文菜单（查词/复习/高亮/复制/朗读/翻译句子/问 AI） |
+| `SelectionMenu.tsx` | 划词上下文菜单（查词/复习/高亮/在此句末加书签与取消/复制/朗读/翻译句子/问 AI） |
 | `NotesPanel.tsx` | 高亮与笔记列表、编辑、导出、删除撤销 |
 | `TocTree.tsx` | 目录树 + 书签挂载、章节跳转 |
 | `SearchPanel.tsx` | 书内全文搜索面板 |
@@ -72,7 +72,7 @@
 | `close-guard.ts` | 渲染层未保存编辑/导入进行中的关闭保护汇总注册表（同步主进程 `app:set-close-guard`） |
 | `shortcuts-store.ts` | 快捷键表的渲染层单一来源 |
 | `foliate.ts` | foliate-js 接入点：所有第三方渲染内核依赖收敛于此 |
-| `selection.ts` | iframe 内取词、偏移↔Range、高亮、行矩形合并 |
+| `selection.ts` | iframe 内取词、整句快捷键词间空隙命中（`sentenceOffsetAtPoint` / `resolveSentenceHitOffset`）、偏移↔Range、高亮、行矩形合并 |
 | `page-turn.ts` | 翻页覆盖层：截图旧页（GLBM 字节对齐解包并直接在离屏 Canvas 上去按钮）→ 翻新页 → 撤层（直接 / 平滑） |
 | `page-curl.ts` | 仿真书页卷曲（WebGL + 2D Canvas 保底） |
 | `page-raster.ts` | 把活 DOM 半页离屏光栅化，供翻页背面纹理（支持 `<g transform>` 继承、常见 SVG 几何与折半估测行距二分） |
@@ -81,7 +81,7 @@
 | `book-corpus.ts` | 统一书内正文提取、会话共享与 IndexedDB（`glide_corpus_v1`）持久化缓存，以及 `search-worker.ts` 调度 |
 | `search-core.ts` / `search-worker.ts` | 书内全文检索（MiniSearch + ICU 中文分词）与出现次数四元组扫描，运行在独立 Web Worker |
 | `book-search.ts` | 书内全文搜索对外入口，复用 `book-corpus.ts` 与 `search-worker.ts` 建索引 |
-| `bookmarks.ts` | 书签摘要、挂目录树、当前页书签判定 |
+| `bookmarks.ts` | 书签摘要、挂目录树、当前页书签判定、句末折叠 CFI 锚点计算与书页内同色 `/` 标记绘制（覆盖分页与滚动模式） |
 | `highlights.ts` | 高亮/笔记锚点：CFI + quote + 前后文校验与模糊找回 |
 | `cover-cache.ts` | 书架封面 blob URL 懒加载缓存 |
 | `dict-occurrences.ts` | 「本书出现 N 次」索引，复用 `book-corpus.ts` + Worker 产出紧凑 `Int32Array` 并在分片内二分定位 |

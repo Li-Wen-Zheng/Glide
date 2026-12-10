@@ -1817,7 +1817,7 @@ try {
     { hovered: strictOnWord, expected: spot.word }
   )
 
-  // 7e-2. 指针在词间空格上：不亮，且点击不弹菜单
+  // 7e-2. 指针在词间空格上：不亮，且点击不弹菜单；但按整句快捷键（Shift）应立刻选上整句
   await evaluate(dispatchAt('mousemove', spot.gap.x, spot.gap.y))
   await sleep(350)
   const strictOnGap = await evaluate(readHover('word'))
@@ -1831,6 +1831,30 @@ try {
     strictOnGap === null && strictGapMenu === false,
     { hovered: strictOnGap, menu: strictGapMenu, point: spot.gap }
   )
+  // 鼠标停在词间空格不动，直接按下 Shift 也能立刻选中整句
+  await evaluate(dispatchAt('mousemove', spot.gap.x, spot.gap.y))
+  await sleep(200)
+  await evaluate(keyInFrame('keydown', 'Shift'))
+  await sleep(350)
+  const strictShiftKeyOnGap = await evaluate(readHover('range'))
+  await evaluate(keyInFrame('keyup', 'Shift'))
+  await sleep(250)
+  record(
+    '精准模式：鼠标停在词间空隙直接按 Shift 立刻高亮整句',
+    typeof strictShiftKeyOnGap === 'string' && strictShiftKeyOnGap.includes(spot.word),
+    { head: strictShiftKeyOnGap?.slice(0, 60) ?? null, point: spot.gap }
+  )
+  // 按住 Shift 移到词间空格同样高亮整句
+  await evaluate(dispatchAt('mousemove', spot.gap.x, spot.gap.y, ', shiftKey: true'))
+  await sleep(350)
+  const strictShiftMoveGap = await evaluate(readHover('range'))
+  record(
+    '精准模式：按住 Shift 悬停词间空隙也能高亮整句',
+    typeof strictShiftMoveGap === 'string' && strictShiftMoveGap.includes(spot.word),
+    { head: strictShiftMoveGap?.slice(0, 60) ?? null, point: spot.gap }
+  )
+  await evaluate(dispatchAt('mousemove', blank.x, blank.y))
+  await sleep(250)
 
   // 7e-3. 找一个紧跟着逗号/句号的单词，验证在精准模式下悬停/点击标点都不选词也不弹菜单
   const punctProbe = await evaluate(`(() => {

@@ -246,6 +246,18 @@ function storedHighlightCss(p: Palette): string {
 }
 
 /**
+ * 句末书签行内 `/` 标记的六色样式：沿用 HIGHLIGHT_TINTS 的三档主题墨色，
+ * 亮纸/米黄足够清晰、夜间自动提亮，且不插正文文本节点、不挤动排版。
+ */
+function bookmarkMarkColorCss(p: Palette): string {
+  const theme = p.theme
+  return HIGHLIGHT_COLORS.map(
+    (color) =>
+      `    .glide-bookmark-mark--${color} { --glide-bm-color: ${HIGHLIGHT_TINTS[color].decoration[theme]}; }`
+  ).join('\n')
+}
+
+/**
  * 悬停单词「字体加粗变色」的三套主题配色（暖琥珀 / 高对比强调色 / 朱红批注）。
  *
  * 通过 ::highlight() 的 color + 微距无模糊 text-shadow 视觉加粗：
@@ -650,6 +662,66 @@ ${storedHighlightCss(p)}
       }
     }
 
+    /*
+     * 句末书签的行内正斜杠（/）标记：零尺寸覆盖层，纯 CSS 伪元素绘斜线，
+     * 紧贴句末标点右侧，不插文本节点、不参与列布局、不改变分页与 CFI。
+     */
+    .glide-bookmark-marks {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      overflow: visible;
+      z-index: 2147483645;
+      pointer-events: none;
+    }
+
+    .glide-bookmark-mark {
+      position: absolute;
+      display: block;
+      width: 0;
+      pointer-events: none;
+    }
+
+    .glide-bookmark-mark::before {
+      content: '';
+      position: absolute;
+      left: 0.16em;
+      top: 12%;
+      width: max(1.8px, 0.1em);
+      height: 76%;
+      border-radius: 999px;
+      background: var(--glide-bm-color, ${HIGHLIGHT_TINTS.amber.decoration[p.theme]});
+      transform: rotate(20deg);
+      transform-origin: center center;
+      opacity: 0.92;
+    }
+
+${bookmarkMarkColorCss(p)}
+
+    .glide-bookmark-mark--pulse::before {
+      animation: glide-bookmark-slash-pop 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    }
+
+    @keyframes glide-bookmark-slash-pop {
+      0% {
+        opacity: 0;
+        transform: rotate(20deg) scaleY(0.35);
+        box-shadow: 0 0 0 0 transparent;
+      }
+      50% {
+        opacity: 1;
+        transform: rotate(20deg) scaleY(1.22);
+        box-shadow: 0 0 8px 1px var(--glide-bm-color, ${HIGHLIGHT_TINTS.amber.decoration[p.theme]});
+      }
+      100% {
+        opacity: 0.92;
+        transform: rotate(20deg) scaleY(1);
+        box-shadow: 0 0 0 0 transparent;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .glide-ink span {
         animation: none;
@@ -657,6 +729,9 @@ ${storedHighlightCss(p)}
       }
       .glide-ink span::after {
         display: none;
+      }
+      .glide-bookmark-mark--pulse::before {
+        animation: none;
       }
     }
   `

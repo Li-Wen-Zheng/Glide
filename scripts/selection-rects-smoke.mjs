@@ -13,7 +13,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mergeLineRects } from '../src/renderer/src/lib/selection.ts'
+import { mergeLineRects, resolveSentenceHitOffset } from '../src/renderer/src/lib/selection.ts'
 
 let passed = 0
 /** @type {Array<{ name: string, error: unknown }>} */
@@ -192,6 +192,92 @@ check('输入乱序也按视觉行输出（top 小的在前）', () => {
   assert.deepEqual(
     lines.map((line) => line.top),
     [0, 60]
+  )
+})
+
+// ---------------------------------------------------------------- 整句快捷键空隙命中（resolveSentenceHitOffset）
+check('整句空隙：两端对齐拉宽的词间空格（无单空格矩形）仍能命中', () => {
+  // 模拟 "start   joining"：'t' 在 [90, 100]，'j' 在 [120, 128]，中间 20px 空隙无空格 rect
+  const left = { offset: 4, rect: rect(90, 200, 10, 22) }
+  const right = { offset: 6, rect: rect(120, 200, 8, 22) }
+  // 偏左靠 't'
+  assert.equal(resolveSentenceHitOffset({ x: 106, y: 211, adjacent: [left], left, right }), 4)
+  // 偏右靠 'j'
+  assert.equal(resolveSentenceHitOffset({ x: 114, y: 211, adjacent: [right], left, right }), 6)
+})
+
+check('整句空隙：词间空隙略微上下偏离（行间轻度空隙）仍能命中', () => {
+  const left = { offset: 4, rect: rect(90, 200, 10, 22) }
+  const right = { offset: 6, rect: rect(116, 200, 8, 22) }
+  // padY = max(4, 22 * 0.4) = 8.8；y=194 距 top=200 为 6px <= 8.8
+  assert.equal(resolveSentenceHitOffset({ x: 108, y: 194, adjacent: [], left, right }), 4)
+  // y=228 距 bottom=222 为 6px <= 8.8
+  assert.equal(resolveSentenceHitOffset({ x: 109, y: 228, adjacent: [], left, right }), 6)
+})
+
+check('整句空隙：caret 贴边偏一格时通过 nextRight / prevLeft 仍能命中词间空隙', () => {
+  const prev = { offset: 4, rect: rect(100, 200, 4, 22) }
+  const curr = { offset: 6, rect: rect(112, 200, 5, 22) }
+  const next = { offset: 8, rect: rect(130, 200, 8, 22) }
+  assert.equal(
+    resolveSentenceHitOffset({
+      x: 123,
+      y: 211,
+      adjacent: [curr],
+      left: prev,
+      right: curr,
+      nextRight: next
+    }),
+    6
+  )
+  assert.equal(
+    resolveSentenceHitOffset({
+      x: 108,
+      y: 211,
+      adjacent: [curr],
+      left: curr,
+      right: next,
+      prevLeft: prev
+    }),
+    4
+  )
+})
+
+check('整句空隙：段落右侧大块留白不误选', () => {
+  const left = { offset: 40, rect: rect(190, 236, 10, 22) }
+  assert.equal(
+    resolveSentenceHitOffset({ x: 260, y: 247, adjacent: [left], left, right: null }),
+    null
+  )
+})
+
+check('整句空隙：不同视觉行的两个字符不跨行桥接右侧留白', () => {
+  const endOfLine1 = { offset: 20, rect: rect(190, 200, 10, 22) }
+  const startOfLine2 = { offset: 22, rect: rect(50, 236, 10, 22) }
+  assert.equal(
+    resolveSentenceHitOffset({
+      x: 260,
+      y: 211,
+      adjacent: [endOfLine1],
+      left: endOfLine1,
+      right: startOfLine2
+    }),
+    null
+  )
+})
+
+check('整句空隙：退化单行超大间距（跨栏中缝）不跨栏误连', () => {
+  const leftCol = { offset: 20, rect: rect(190, 200, 10, 22) }
+  const rightCol = { offset: 22, rect: rect(400, 200, 10, 22) }
+  assert.equal(
+    resolveSentenceHitOffset({
+      x: 300,
+      y: 211,
+      adjacent: [],
+      left: leftCol,
+      right: rightCol
+    }),
+    null
   )
 })
 

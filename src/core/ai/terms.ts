@@ -55,15 +55,61 @@ export interface ResolvedTermSentence {
 
 const CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/
 const HAS_LATIN_RE = /[A-Za-z]/
-const OUTER_QUOTES_RE = /^[\s"'`“”‘’「」『』《》（()）[\]【】]+|[\s"'`“”‘’「」『』《》（()）[\]【】]+$/g
+const OUTER_NON_BRACKET_QUOTES_RE = /^[\s"'`“”‘’「」『』《》]+|[\s"'`“”‘’「」『』《》]+$/g
 
-/** 固定搭配写法里固定视作占位的词元（如 take ... for granted / turn sb down / make up one's mind） */
+const PAIRED_BRACKETS: ReadonlyArray<readonly [string, string]> = [
+  ['(', ')'],
+  ['（', '）'],
+  ['[', ']'],
+  ['【', '】']
+]
+
+/** 仅当整串被同一对首尾括号完整包裹时剥离外层括号（保留 `slip into (somewhere)` 这种内部括号） */
+function stripBalancedOuterBrackets(input: string): string {
+  let text = input
+  let changed = true
+  while (changed && text.length >= 2) {
+    changed = false
+    for (const [open, close] of PAIRED_BRACKETS) {
+      if (text[0] !== open || text[text.length - 1] !== close) continue
+      let depth = 0
+      let wrapsAll = true
+      for (let i = 0; i < text.length; i += 1) {
+        if (text[i] === open) depth += 1
+        else if (text[i] === close) depth -= 1
+        if (depth === 0 && i < text.length - 1) {
+          wrapsAll = false
+          break
+        }
+      }
+      if (wrapsAll && depth === 0) {
+        text = text.slice(1, -1).trim()
+        changed = true
+        break
+      }
+    }
+  }
+  return text
+}
+
+/** 固定搭配写法里固定视作占位的词元（如 take ... for granted / turn sb down / make up one's mind / catch someone's eye） */
 const ALWAYS_PLACEHOLDER_TOKENS = new Set([
   'sb',
   'sth',
+  'swh',
   'somebody',
   'something',
   'someone',
+  "someone's",
+  'someone’s',
+  "somebody's",
+  'somebody’s',
+  "something's",
+  'something’s',
+  "sb's",
+  'sb’s',
+  "sth's",
+  'sth’s',
   'oneself',
   "one's",
   'one’s',
@@ -72,6 +118,10 @@ const ALWAYS_PLACEHOLDER_TOKENS = new Set([
   'ving',
   'v-ed',
   'ved',
+  'v-inf',
+  'to-inf',
+  'wh-clause',
+  'that-clause',
   'adj',
   'adv',
   'vt',
@@ -79,9 +129,13 @@ const ALWAYS_PLACEHOLDER_TOKENS = new Set([
   'np',
   'vp',
   'prep',
+  'pron',
   'clause',
   'inf'
 ])
+
+/** 既可能作搭配地点占位、也可能在实义短语（如 get somewhere）中实际出现的词：作非首词时按可选槽位处理 */
+const OPTIONAL_PLACEHOLDER_TOKENS = new Set(['somewhere', 'someplace'])
 
 /** 句尾单独出现 `do` 时可判为动词占位的前导词（如 fail to do / cannot help but do / rather than do） */
 const DO_SLOT_PREDECESSORS = new Set(['to', 'but', 'than', 'rather'])
@@ -238,7 +292,8 @@ export function cleanAiTerm(raw: string): string {
   text = text.replace(/\s*[（(][^()（）]*[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff][^()（）]*[）)]/g, '')
   // 去掉 Markdown 粗体/行内代码/列表符号
   text = text.replace(/^[•·\-*]+\s*/, '').replace(/[`*_~]/g, '')
-  text = text.replace(OUTER_QUOTES_RE, '')
+  text = stripBalancedOuterBrackets(text.replace(OUTER_NON_BRACKET_QUOTES_RE, '').trim())
+  text = text.replace(OUTER_NON_BRACKET_QUOTES_RE, '')
   // 去掉末尾误带上的冒号/分号/逗号（保留 sb. / sth. 这种缩写点）
   text = text.replace(/[,;:：；，]+$/, '').trim()
   return normalizeWhitespace(text)
@@ -387,13 +442,13 @@ interface AnchorTokenPlan {
 
 const WILDCARD_GAP_RE = /(?:\.{2,}|…|~|\/)/
 
-/** 判断词条某个下标位置是否位于英文圆括号 `(...)` 内 */
-function isInsideAsciiParens(text: string, pos: number): boolean {
+/** 判断词条某个下标位置是否位于成对英文括号内（如 `(...)` / `[...]` / `<...>`） */
+function isInsideDelimited(text: string, pos: number, open: string, close: string): boolean {
   let depth = 0
   for (let i = 0; i < pos; i += 1) {
     const ch = text[i]
-    if (ch === '(') depth += 1
-    else if (ch === ')' && depth > 0) depth -= 1
+    if (ch === open) depth += 1
+    else if (ch === close && depth > 0) depth -= 1
   }
   return depth > 0
 }
@@ -430,20 +485,39 @@ function extractAnchorTokens(term: string): AnchorTokenPlan {
     const gapBefore = cleaned.slice(prevEnd, tok.start)
     const gapAfter = cleaned.slice(tok.end, nextStart)
     const hasDot = cleaned[tok.end] === '.' && cleaned[tok.end + 1] !== '.'
-    const inParens = isInsideAsciiParens(cleaned, tok.start)
+    const inParens =
+      isInsideDelimited(cleaned, tok.start, '(', ')') ||
+      isInsideDelimited(cleaned, tok.start, '[', ']')
+    const inAngleBrackets = isInsideDelimited(cleaned, tok.start, '<', '>')
     return {
+      raw: tok.raw,
       lower: tok.lower,
+      gapBefore,
       hasDot,
       inParens,
+      inAngleBrackets,
       ellipsisBefore: WILDCARD_GAP_RE.test(gapBefore),
       ellipsisAfter: WILDCARD_GAP_RE.test(gapAfter)
     }
   })
 
+  // 成对大写变量占位（如 `tell A from B` / `compare A with B` / `turn X into Y`），避免误伤 `Plan B`
+  const hasABPair = meta.some((t) => t.raw === 'A') && meta.some((t) => t.raw === 'B')
+  const hasXYPair = meta.some((t) => t.raw === 'X') && meta.some((t) => t.raw === 'Y')
+
   const isAlwaysPlaceholder = (i: number): boolean => {
     const t = meta[i]
     if (ALWAYS_PLACEHOLDER_TOKENS.has(t.lower)) return true
-    if ((t.lower === 'n' || t.lower === 'v') && t.hasDot) return true
+    if (t.inAngleBrackets) return true
+    if ((t.lower === 'n' || t.lower === 'v' || t.lower === 'sw' || t.lower === 'sp') && t.hasDot) {
+      return true
+    }
+    if (hasABPair && (t.raw === 'A' || t.raw === 'B')) return true
+    if (hasXYPair && (t.raw === 'X' || t.raw === 'Y')) return true
+    // 兼容 `sb.'s` / `sth.'s`：分词时会拆成 `sb` + `.'` + `s`
+    if (t.lower === 's' && i > 0 && /^[\s.]*['’]$/.test(t.gapBefore) && isAlwaysPlaceholder(i - 1)) {
+      return true
+    }
     return false
   }
 
@@ -488,6 +562,8 @@ function extractAnchorTokens(term: string): AnchorTokenPlan {
   const isOptional = meta.map((t, i) => {
     if (isPlaceholder[i]) return false
     if (t.inParens) return true
+    // 搭配末尾/中间的地点占位词（如 `slip into somewhere`）：原句无 `somewhere` 时仍能命中 `slipped into`，原句有 `get somewhere` 时一并标亮
+    if (i > 0 && OPTIONAL_PLACEHOLDER_TOKENS.has(t.lower)) return true
     // 首词 `a`（如 `a lot of` / `a bit of`）保留为必选；词组中间的 `a`/`an`（如 `make a difference` / `give sb. a hand`）设为可选
     if (i > 0 && OPTIONAL_ARTICLES.has(t.lower)) return true
     return false
@@ -572,12 +648,15 @@ function wordFormsSet(word: string): Set<string> {
       const stem = bare.slice(0, -2)
       forms.add(stem)
       forms.add(`${stem}e`)
+      if (bare.endsWith('cked') && bare.length > 5) forms.add(bare.slice(0, -3))
       if (/([bcdfghjklmnpqrstvwxyz])\1$/.test(stem)) forms.add(stem.slice(0, -1))
     }
     if (bare.endsWith('ing') && bare.length > 4) {
       const stem = bare.slice(0, -3)
       forms.add(stem)
       forms.add(`${stem}e`)
+      if (bare.endsWith('ying') && bare.length >= 5) forms.add(`${bare.slice(0, -4)}ie`)
+      if (bare.endsWith('cking') && bare.length > 6) forms.add(bare.slice(0, -4))
       if (/([bcdfghjklmnpqrstvwxyz])\1$/.test(stem)) forms.add(stem.slice(0, -1))
     }
     if (bare.endsWith('er') && bare.length > 4) {

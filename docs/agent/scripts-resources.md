@@ -25,6 +25,7 @@
 | `desktop-conventions-test.mjs` | 阅读跳转历史栈、外部打开/Jump List 参数解析、SemVer 版本比较与自动备份/外观配置归一化纯函数单测 |
 | `encounter-test.mjs` | 「再遇见」单词与多词词组匹配、跨行内标签画线 Range、点击命中与 SQLite 仓库集成单测 |
 | `ai-terms-history-test.mjs` | AI 精简三段式精读提示词（`explain.v6`，固定搭配融入分句拆解）、AI 词条解析与多句文章原句联动匹配、侧边查询历史栈纯函数单测 |
+| `bookmark-sentence-test.mjs` | 句末书签 V15→V16 迁移与仓库读写、三主题六色 `/` CSS、句末折叠 CFI 与书页内精确坐标绘制回归单测 |
 | `srs-test.mjs` | FSRS 六条评分映射与队列预算 |
 | `sentence-smoke.mjs` / `selection-rects-smoke.mjs` | 选句边界 / 行盒合并纯函数回归 |
 | `build-dict.mjs` | v0.3 英汉词库构建脚本（OEWN 义项骨架 + AI 翻译中文释义） |

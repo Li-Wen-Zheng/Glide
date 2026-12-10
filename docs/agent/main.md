@@ -24,13 +24,13 @@
 |---|---|
 | `db/connection.ts` | `node:sqlite` 单例；WAL / foreign_keys / synchronous=NORMAL / busy_timeout；按 `user_version` 跑迁移 |
 | `db/tx.ts` | 可嵌套事务包装 `withTx`（最外层 `BEGIN/COMMIT`，内层 `SAVEPOINT`） |
-| `db/schema.ts` | 建表与迁移 V1–V15（`SCHEMA_VERSION = 15`）。**已发布迁移不可改，只能追加新版本** |
+| `db/schema.ts` | 建表与迁移 V1–V16（`SCHEMA_VERSION = 16`，V16 为 `bookmarks` 新增 `scope` 区分整页与句末书签）。**已发布迁移不可改，只能追加新版本** |
 | `db/repositories/books.ts` | 书、封面路径、排序、分组、删除、最近打开 |
 | `db/repositories/progress.ts` | 阅读进度 UPSERT（渲染层负责节流） |
 | `db/repositories/settings.ts` | settings 键值表读写删 |
 | `db/repositories/bookStyles.ts` | 每本书独立的排版 JSON |
 | `db/repositories/highlights.ts` | 高亮/笔记锚点（CFI + quote + 前后文）与去重 |
-| `db/repositories/bookmarks.ts` | 书签 CRUD 与颜色校验 |
+| `db/repositories/bookmarks.ts` | 书签 CRUD、粒度（`page`/`sentence`）去重与颜色校验 |
 | `db/repositories/cards.ts` | 复习四张表对外 barrel 入口，拆分为 `cards/shared.ts`、`cards/crud.ts`、`cards/srs.ts`、`cards/catalog.ts` |
 | `db/repositories/wordKnowledge.ts` | 查词时读个人释义、词根掌握情况（带显式失效版本号缓存，只读） |
 | `db/repositories/readingTime.ts` | 阅读分段幂等写入；跨零点归属 |

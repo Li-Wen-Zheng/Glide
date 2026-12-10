@@ -1470,14 +1470,25 @@ export interface HighlightExportResult {
 
 // ---------------------------------------------------------------- 书签
 
-/** 书签只有备注和颜色可以改，颜色沿用高亮那四档（书签点也画成同样的色点） */
+/** 书签只有备注和颜色可以改，颜色沿用高亮那六档（书签点与句末斜杠也画成同样的色） */
 export type BookmarkColor = HighlightColor
+
+/**
+ * 书签粒度：
+ * - page：整页书签（页右上角丝带，旧数据默认值）
+ * - sentence：句末书签（CFI 锚定在句末标点后，除右上角丝带外在正文句末画同色 `/`）
+ */
+export type BookmarkScope = 'page' | 'sentence'
+
+export function isBookmarkScope(value: unknown): value is BookmarkScope {
+  return value === 'page' || value === 'sentence'
+}
 
 export interface Bookmark {
   id: string
   bookId: string
   /**
-   * 位置 CFI：和阅读进度存的是同一个东西（`relocate` 事件里的 `cfi`），
+   * 位置 CFI：整页书签存 `relocate` 里的页 CFI，句末书签存句末位置的折叠 point CFI；
    * 跳转走 `view.goTo`，重排后由 foliate 自己按 CFI 重新算页。
    */
   cfi: string
@@ -1485,10 +1496,12 @@ export interface Bookmark {
   fraction: number
   chapterIndex: number
   chapterLabel: string
-  /** 建书签时从那一页开头抓的一小段正文，没有备注时列表里当摘要用 */
+  /** 建书签时抓的一小段正文（整页取页首段落、句末取所在原句），没有备注时列表里当摘要用 */
   excerpt: string
   note: string
   color: BookmarkColor
+  /** 书签粒度：page（整页）或 sentence（精确到句末） */
+  scope: BookmarkScope
   createdAt: number
   updatedAt: number
 }
@@ -1502,11 +1515,13 @@ export interface BookmarkInput {
   excerpt?: string
   note?: string
   color?: BookmarkColor
+  scope?: BookmarkScope
 }
 
 export interface BookmarkPatch {
   note?: string
   color?: BookmarkColor
+  scope?: BookmarkScope
   cfi?: string
   fraction?: number
   chapterIndex?: number

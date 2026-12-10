@@ -301,7 +301,10 @@ function downloadTextFile(fileName: string, content: string): number {
 // ---------------------------------------------------------------- 书签
 
 function allBookmarks(): Bookmark[] {
-  return readJson<Bookmark[]>(LS.bookmarks, [])
+  return readJson<Array<Bookmark & { scope?: unknown }>>(LS.bookmarks, []).map((item) => ({
+    ...item,
+    scope: item.scope === 'sentence' ? 'sentence' : 'page'
+  }))
 }
 
 function saveBookmarks(list: Bookmark[]): void {
@@ -489,14 +492,14 @@ async function seedDemo(): Promise<void> {
 export function createWebApi(): AppApi {
   return {
     app: {
-      getVersion: async () => '0.6.0 · 浏览器预览',
+      getVersion: async () => '0.6.1 · 浏览器预览',
       getDataDir: async () => '浏览器预览：书存在 IndexedDB，书单与设置存在 localStorage',
       // 浏览器没有系统窗口按钮，标题栏由浏览器自己画
       setTitleBarTone: async () => {},
       // 浏览器没有主进程落盘，诊断日志仍走内存里的 debug-log
       logError: () => {},
       getInfo: async () => ({
-        version: '0.6.0 · 浏览器预览',
+        version: '0.6.1 · 浏览器预览',
         electron: '',
         chromium: '',
         node: '',
@@ -569,7 +572,7 @@ export function createWebApi(): AppApi {
       }),
       checkUpdate: async () => ({
         ok: false,
-        currentVersion: '0.6.0',
+        currentVersion: '0.6.1',
         error: '检查更新只在桌面版可用'
       }),
       exportDiagnostics: async () => ({
@@ -1101,8 +1104,9 @@ export function createWebApi(): AppApi {
       list: async (bookId) => sortBookmarks(allBookmarks().filter((item) => item.bookId === bookId)),
       create: async (input: BookmarkInput) => {
         const list = allBookmarks()
+        const scope = input.scope === 'sentence' ? 'sentence' : 'page'
         const existing = list.find(
-          (item) => item.bookId === input.bookId && item.cfi === input.cfi
+          (item) => item.bookId === input.bookId && item.cfi === input.cfi && item.scope === scope
         )
         if (existing) return existing
         const now = Date.now()
@@ -1117,6 +1121,7 @@ export function createWebApi(): AppApi {
           excerpt: input.excerpt ?? '',
           note: input.note ?? '',
           color: input.color ?? 'amber',
+          scope,
           createdAt: now,
           updatedAt: now
         }
@@ -1133,6 +1138,7 @@ export function createWebApi(): AppApi {
           ...current,
           note: patch.note ?? current.note,
           color: patch.color ?? current.color,
+          scope: patch.scope ?? current.scope,
           cfi: patch.cfi ?? current.cfi,
           fraction: patch.fraction ?? current.fraction,
           chapterIndex: patch.chapterIndex ?? current.chapterIndex,

@@ -9,7 +9,7 @@ import { classifyMainCardKind } from '@core/text/cardKind'
  * 否则老用户的库不会被更新（他们的 user_version 已经越过了那一版）。
  */
 
-export const SCHEMA_VERSION = 15
+export const SCHEMA_VERSION = 16
 
 /** v1：书、进度、设置 */
 const V1 = `
@@ -422,6 +422,11 @@ ALTER TABLE books ADD COLUMN group_id TEXT REFERENCES book_groups(id) ON DELETE 
 CREATE INDEX IF NOT EXISTS idx_books_group ON books(group_id);
 `
 
+/** v16：书签粒度（page 整页 / sentence 精确到句末；已有书签默认 page） */
+const V16 = `
+ALTER TABLE bookmarks ADD COLUMN scope TEXT NOT NULL DEFAULT 'page';
+`
+
 export const MIGRATIONS: Migration[] = [
   { version: 1, sql: V1 },
   { version: 2, sql: V2 },
@@ -437,5 +442,6 @@ export const MIGRATIONS: Migration[] = [
   { version: 12, run: migrateCardKindsV12 },
   { version: 13, sql: V13 },
   { version: 14, sql: V14 },
-  { version: 15, sql: V15 }
+  { version: 15, sql: V15 },
+  { version: 16, sql: V16 }
 ]

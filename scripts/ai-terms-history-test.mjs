@@ -533,6 +533,138 @@ check('固定搭配含 doing/do/done/sb/sth 占位符时只标注实际固定搭
     ['The ferry was late.']
   )
   assert.equal(findTermSpansInSentence('keep ... from doing ...', skullSentence).length, 2)
+
+  // 10) 常见搭配地点占位（somewhere / someplace / swh. / sw. / <place> / (somewhere)）与所有格/成对变量占位
+  const windSentence =
+    'A puff of wind swept across the meadow and through her hair before it slipped into the woods to rustle branches and send back snatches of distant barking - a hazy sound that seemed to reach us from the doorway to another world.'
+  const rSlip = resolveSourceSentenceForTerm('slip into somewhere', windSentence)
+  assert.equal(rSlip.matched, true)
+  assert.equal(windSentence.slice(rSlip.hitStart, rSlip.hitEnd), 'slipped into')
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'slip into somewhere',
+      context: windSentence,
+      hitStart: rSlip.hitStart,
+      hitEnd: rSlip.hitEnd
+    }),
+    ['slipped into']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'slip into somewhere',
+      context: windSentence,
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['slipped into']
+  )
+  // 原句实际包含 somewhere 时（如 get somewhere / somewhere between）保留完整高亮
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'get somewhere',
+      context: 'We finally got somewhere with the project.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['got somewhere']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'somewhere between',
+      context: 'The price was somewhere between ten and twenty dollars.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['somewhere between']
+  )
+  // 其他地点占位写法：someplace / swh. / sw. / <place> / (somewhere) / [somewhere]
+  assert.equal(cleanAiTerm('slip into (somewhere)'), 'slip into (somewhere)')
+  assert.equal(cleanAiTerm('(ephemeral)'), 'ephemeral')
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'slip into (somewhere)',
+      context: windSentence,
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['slipped into']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'slip into <place>',
+      context: windSentence,
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['slipped into']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'arrive at swh.',
+      context: 'They arrived at the station before noon.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['arrived at']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'go to sw.',
+      context: 'She went to the library after class.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['went to']
+  )
+  // 所有格占位（someone's / somebody's / sb.'s）与成对变量占位（A ... B，不误伤 Plan B）
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: "catch someone's eye",
+      context: 'A bright red scarf caught his eye immediately.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['caught', 'eye']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: "catch sb.'s eye",
+      context: 'A bright red scarf caught his eye immediately.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['caught', 'eye']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'tell A from B',
+      context: "I couldn't tell the twins from each other.",
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['tell', 'from']
+  )
+  assert.deepEqual(
+    hitsOf({
+      kind: 'phrase',
+      surface: 'Plan B',
+      context: 'We had to switch to Plan B at the last minute.',
+      hitStart: 0,
+      hitEnd: 0
+    }),
+    ['Plan B']
+  )
 })
 
 // ---- 3. 侧边吸附/固定面板的前后历史栈 ----

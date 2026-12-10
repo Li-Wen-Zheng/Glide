@@ -262,18 +262,18 @@ function charRectAt(doc: Document, block: HTMLElement, index: number): DOMRect |
 }
 
 /** 点在矩形内（pad 为向外放宽的容差） */
-function insideRect(rect: DOMRect, x: number, y: number, pad: number): boolean {
+function insideRect(rect: RectLike, x: number, y: number, pad: number): boolean {
   return x >= rect.left - pad && x <= rect.right + pad && y >= rect.top - pad && y <= rect.bottom + pad
 }
 
 /** 两个字符盒子是否在视觉上的同一行（容差半行高，斜体/超链接的 1px 抖动也算同行） */
-function sameLine(a: DOMRect, b: DOMRect): boolean {
+function sameLine(a: RectLike, b: RectLike): boolean {
   const tolerance = Math.max(2, Math.min(a.height, b.height) * 0.5)
   return Math.abs(a.top - b.top) < tolerance
 }
 
 /** 点到矩形的距离（在内部时为 0）：两个候选都擦边时挑更近的那个 */
-function distanceToRect(rect: DOMRect, x: number, y: number): number {
+function distanceToRect(rect: RectLike, x: number, y: number): number {
   const dx = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0
   const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0
   return Math.hypot(dx, dy)
@@ -440,6 +440,140 @@ export function wordAtPoint(
     return { offset: hit.offset, word: null, onText: false, kind: 'blank', char }
   }
   return { offset: hit.offset, word: null, onText: true, kind: 'punct', char }
+}
+
+/** 字符偏移与它的视觉矩形（DOMRect 或测试用普通矩形对象） */
+export interface CharBox {
+  offset: number
+  rect: RectLike
+}
+
+/** 扫描光标两侧可见字符的最大字符步数（跳过折叠换行、连续空格、零宽字符） */
+const SENTENCE_GAP_SCAN_LIMIT = 32
+/** 同行词间空隙的最大合理宽度：允许两端对齐拉宽的空格，同时防退化单行跨栏误连 */
+const SENTENCE_GAP_MAX_PX = 120
+const SENTENCE_GAP_MAX_RATIO = 6
+
+/**
+ * 整句快捷键模式的命中判定（纯几何逻辑，供 `sentenceOffsetAtPoint` 与单测共用）。
+ *
+ * 按住整句修饰键时用户选的是「整句话」而非单个词：光标落在词间空格、
+ * 两端对齐拉宽的缝隙、HTML 折叠空白或行间轻度空隙上都应该稳定选中该句；
+ * 只有落在段落右侧大块留白或行外空白时才返回 null。
+ */
+export function resolveSentenceHitOffset(params: {
+  x: number
+  y: number
+  adjacent: CharBox[]
+  left: CharBox | null
+  right: CharBox | null
+  /** `x > right.rect.right` 时向右再探一个可见字符，防 caret 贴边偏一格 */
+  nextRight?: CharBox | null
+  /** `x < left.rect.left` 时向左再探一个可见字符，防 caret 贴边偏一格 */
+  prevLeft?: CharBox | null
+}): number | null {
+  const { x, y, adjacent, left, right, nextRight = null, prevLeft = null } = params
+
+  // 1. 直接落在相邻字符（含可见空格）矩形内：优先命中
+  const exact = adjacent.find((item) => insideRect(item.rect, x, y, 0))
+  if (exact) return exact.offset
+
+  // 2. 落在同一视觉行相邻两可见字符之间的空隙（词间空格、两端对齐拉宽空隙、折叠空白、行内轻度上下偏离）
+  const tryGap = (a: CharBox | null, b: CharBox | null): number | null => {
+    if (!a || !b) return null
+    if (!sameLine(a.rect, b.rect)) return null
+    const minLeft = Math.min(a.rect.left, b.rect.left)
+    const maxRight = Math.max(a.rect.right, b.rect.right)
+    const lineHeight = Math.max(a.rect.height, b.rect.height)
+    const innerGap = Math.max(0, Math.max(b.rect.left - a.rect.right, a.rect.left - b.rect.right))
+    if (innerGap > Math.max(SENTENCE_GAP_MAX_PX, lineHeight * SENTENCE_GAP_MAX_RATIO)) {
+      return null
+    }
+    const padY = Math.max(HIT_PAD_MIN, lineHeight * HIT_PAD_RATIO)
+    const minTop = Math.min(a.rect.top, b.rect.top)
+    const maxBottom = Math.max(a.rect.bottom, b.rect.bottom)
+    if (x < minLeft || x > maxRight) return null
+    if (y < minTop - padY || y > maxBottom + padY) return null
+    return distanceToRect(a.rect, x, y) <= distanceToRect(b.rect, x, y) ? a.offset : b.offset
+  }
+
+  const gapHit =
+    tryGap(left, right) ??
+    (right && nextRight ? tryGap(right, nextRight) : null) ??
+    (prevLeft && left ? tryGap(prevLeft, left) : null)
+  if (gapHit !== null) return gapHit
+
+  // 3. 退回字符周边热区容差（行首/行尾标点边缘、词上下轻度空隙）；段落右侧大块留白仍返回 null
+  const seen = new Set<number>()
+  const pool: CharBox[] = []
+  for (const item of [...adjacent, left, right, prevLeft, nextRight]) {
+    if (!item || seen.has(item.offset)) continue
+    seen.add(item.offset)
+    pool.push(item)
+  }
+  if (!pool.length) return null
+
+  const height = Math.max(...pool.map((item) => item.rect.height))
+  const pad = Math.max(HIT_PAD_MIN, height * HIT_PAD_RATIO)
+  const near = pool
+    .filter((item) => insideRect(item.rect, x, y, pad))
+    .sort((a, b) => distanceToRect(a.rect, x, y) - distanceToRect(b.rect, x, y))[0]
+  return near ? near.offset : null
+}
+
+function findNearestVisibleChar(
+  doc: Document,
+  block: HTMLElement,
+  text: string,
+  from: number,
+  step: -1 | 1
+): CharBox | null {
+  for (
+    let steps = 0, i = from;
+    steps < SENTENCE_GAP_SCAN_LIMIT && i >= 0 && i < text.length;
+    steps += 1, i += step
+  ) {
+    if (/\s/.test(text[i])) continue
+    const rect = charRectAt(doc, block, i)
+    if (rect) return { offset: i, rect }
+  }
+  return null
+}
+
+/**
+ * 整句快捷键模式下的落点偏移解析：
+ * 允许光标落在词间空格、两端对齐拉宽的缝隙、EPUB 折叠空白或行间轻度空隙里，
+ * 而不受「精准取词」零容差或单空格矩形宽度不足的影响；段落右侧留白仍返回 null。
+ */
+export function sentenceOffsetAtPoint(
+  doc: Document,
+  block: HTMLElement,
+  x: number,
+  y: number
+): number | null {
+  const text = block.textContent ?? ''
+  if (!text.trim()) return null
+
+  const base = offsetAtPoint(doc, block, x, y)
+  const adjacent: CharBox[] = []
+  for (const offset of [base - 1, base]) {
+    if (offset < 0 || offset >= text.length) continue
+    const rect = charRectAt(doc, block, offset)
+    if (rect) adjacent.push({ offset, rect })
+  }
+
+  const left = findNearestVisibleChar(doc, block, text, Math.min(base - 1, text.length - 1), -1)
+  const right = findNearestVisibleChar(doc, block, text, Math.max(base, 0), 1)
+  const nextRight =
+    right && x > right.rect.right
+      ? findNearestVisibleChar(doc, block, text, right.offset + 1, 1)
+      : null
+  const prevLeft =
+    left && x < left.rect.left
+      ? findNearestVisibleChar(doc, block, text, left.offset - 1, -1)
+      : null
+
+  return resolveSentenceHitOffset({ x, y, adjacent, left, right, nextRight, prevLeft })
 }
 
 /** 用户自己拖出来的一段选区（可能跨段、可能是中文），菜单里统一叫"选区" */

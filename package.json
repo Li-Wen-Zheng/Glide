@@ -1,6 +1,6 @@
 {
   "name": "glide",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Glide（通阅溯源）— 本地优先的开源 Windows 英文阅读器，集成离线词典、免 Key 翻译、AI 精读、逐词朗读与 FSRS 间隔复习",
   "homepage": "https://li-wen-zheng.github.io/glide-site/",
   "repository": {
@@ -52,7 +52,7 @@
     "smoke:review": "node scripts/review-smoke.mjs",
     "smoke:opt": "node --experimental-strip-types scripts/opt-features-smoke.mjs",
     "test:srs": "node --experimental-strip-types scripts/srs-test.mjs",
-    "test:unit": "node --experimental-strip-types scripts/srs-test.mjs && node --experimental-strip-types scripts/reading-time-export-test.mjs && node --experimental-strip-types scripts/opt-v2-test.mjs && node --experimental-strip-types scripts/layout-spread-test.mjs && node --experimental-strip-types scripts/scroll-boundary-test.mjs && node --experimental-strip-types scripts/sentence-smoke.mjs && node --experimental-strip-types scripts/selection-rects-smoke.mjs && node --experimental-strip-types scripts/translate-lookup-test.mjs && node --experimental-strip-types scripts/companion-window-test.mjs && node --experimental-strip-types scripts/window-state-test.mjs && node --experimental-strip-types scripts/desktop-conventions-test.mjs && node --experimental-strip-types scripts/encounter-test.mjs && node --experimental-strip-types scripts/ai-terms-history-test.mjs"
+    "test:unit": "node --experimental-strip-types scripts/srs-test.mjs && node --experimental-strip-types scripts/reading-time-export-test.mjs && node --experimental-strip-types scripts/opt-v2-test.mjs && node --experimental-strip-types scripts/layout-spread-test.mjs && node --experimental-strip-types scripts/scroll-boundary-test.mjs && node --experimental-strip-types scripts/sentence-smoke.mjs && node --experimental-strip-types scripts/selection-rects-smoke.mjs && node --experimental-strip-types scripts/translate-lookup-test.mjs && node --experimental-strip-types scripts/companion-window-test.mjs && node --experimental-strip-types scripts/window-state-test.mjs && node --experimental-strip-types scripts/desktop-conventions-test.mjs && node --experimental-strip-types scripts/encounter-test.mjs && node --experimental-strip-types scripts/ai-terms-history-test.mjs && node --experimental-strip-types scripts/bookmark-sentence-test.mjs"
   },
   "dependencies": {
     "@floating-ui/dom": "1.8.0",

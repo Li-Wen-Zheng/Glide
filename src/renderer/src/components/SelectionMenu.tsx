@@ -8,7 +8,7 @@ import {
   type VirtualElement
 } from '@floating-ui/dom'
 import { HIGHLIGHT_COLORS, HIGHLIGHT_STYLES } from '@core/types'
-import type { Highlight, HighlightColor, HighlightStyle, SelectionUnit } from '@core/types'
+import type { Bookmark, Highlight, HighlightColor, HighlightStyle, SelectionUnit } from '@core/types'
 import { Icon } from './Icon'
 
 interface SelectionMenuProps {
@@ -34,6 +34,12 @@ interface SelectionMenuProps {
   onAskAi: () => void
   /** 把当前选区存成高亮（划线 + 可写内容，原「笔记」功能）；无书页锚点（如 AI 面板内）时不传则隐藏 */
   onNote?: () => void
+  /** 该句末已有的书签；非空时菜单文案切换为「取消此句书签」 */
+  sentenceBookmark?: Bookmark | null
+  /** 在所在句末添加 / 取消书签；无书页锚点（如 AI 面板内）时不传则隐藏 */
+  onToggleSentenceBookmark?: () => void
+  /** 书签快捷键提示（悬停正文按此键也可在句末切换书签） */
+  bookmarkShortcut?: string | null
   onCopy: () => void
   onSpeak: () => void
   /** 朗读按钮右侧展示的全局发音快捷键提示 */
@@ -246,6 +252,20 @@ export default function SelectionMenu(props: SelectionMenuProps): React.JSX.Elem
             <Icon name="note" size={14} />
           </span>
           高亮
+        </button>
+      )}
+      {/* 句末书签：在当前句末标点后添加/取消同色 `/` 书签 */}
+      {props.onToggleSentenceBookmark && (
+        <button className="sel-menu__item" onClick={props.onToggleSentenceBookmark}>
+          <span className="sel-menu__icon">
+            <Icon name="bookmark" size={14} />
+          </span>
+          {props.sentenceBookmark ? '取消此句书签' : '在此句末加书签'}
+          {props.bookmarkShortcut && (
+            <kbd className="sel-menu__key" aria-hidden="true">
+              {props.bookmarkShortcut}
+            </kbd>
+          )}
         </button>
       )}
 

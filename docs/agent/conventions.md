@@ -9,8 +9,8 @@
 1. **`core/` 保持平台无关**：不引 Electron、不引 Node 内置模块。
 2. **渲染层只通过 `window.api`**：新增能力要同时改 `core/types.ts`（`AppApi`）、`preload/index.ts`、
    `main/ipc/*` 与 `renderer/src/platform/web-api.ts`（浏览器兜底）。
-3. **数据库迁移只追加不改旧版**：新增表/列 → 在 `schema.ts` 追加 `V16` + `SCHEMA_VERSION++`，
-   再写 repository；不要修改 V1–V15，否则老用户库不会升级。
+3. **数据库迁移只追加不改旧版**：新增表/列 → 在 `schema.ts` 追加 `V17` + `SCHEMA_VERSION++`，
+   再写 repository；不要修改 V1–V16，否则老用户库不会升级。
 4. **数据库只存相对路径**，绝对路径一律经 `paths.ts` 派生。
 5. **密钥只走 `safeStorage`**：不写数据库、不写日志、不进备份；界面只暴露「有没有配」。
 6. **`resources/dict*` 只读**：词库/词包是随包静态文件，查词服务以 `readOnly` 打开，永不写入。

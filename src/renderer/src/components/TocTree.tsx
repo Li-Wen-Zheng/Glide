@@ -223,7 +223,11 @@ export default function TocTree(props: TocTreeProps): React.JSX.Element {
                 onJumpBookmark(item)
               }}
               onDoubleClick={() => beginEdit(item)}
-              title="跳到书签位置（双击改名 / 写备注）"
+              title={
+                item.scope === 'sentence'
+                  ? '跳到句末书签（双击改名 / 写备注）'
+                  : '跳到书签位置（双击改名 / 写备注）'
+              }
             >
               <span
                 className={`toc__mark-dot toc__mark-dot--${item.color}`}
@@ -311,11 +315,11 @@ export default function TocTree(props: TocTreeProps): React.JSX.Element {
 
       {bookmarks.length === 0 && (
         <p className="toc__hint">
-          还没有书签：翻到想记住的一页，点上面「书签」或按书签键（默认 <b>M</b>，可在设置里改）。
+          还没有书签：右键正文可在该句末加书签，悬停正文按书签键（默认 <b>M</b>，可在设置里改）也可直接标到句末；
           <br />
-          加好的书签会挂在对应章节下面，点它跳回去；在有书签的一页再按一次 = 取消。
+          未悬停正文时按 <b>M</b> 或点底栏书签按钮则按当前页加 / 取消书签。
           <br />
-          点书签行的铅笔或双击文字可以改名 / 写备注。
+          加好的书签会挂在对应章节下面，点它跳回原位；点铅笔或双击文字可以改名 / 写备注 / 换色。
         </p>
       )}
     </div>

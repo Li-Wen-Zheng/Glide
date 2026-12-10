@@ -53,7 +53,7 @@ Windows PowerShell 受限时用 `npm.cmd`；若存在 `ELECTRON_RUN_AS_NODE=1` �
 
 1. **`core/` 保持平台无关**：不引 Electron、不引 Node 内置模块。
 2. **渲染层只通过 `window.api`**：新增能力要同步改 `core/types.ts`、`preload/index.ts`、`main/ipc/*`、`platform/web-api.ts`。
-3. **数据库迁移只追加**：在 `schema.ts` 加新版本并 `SCHEMA_VERSION++`，不要修改已发布的 V1–V15。
+3. **数据库迁移只追加**：在 `schema.ts` 加新版本并 `SCHEMA_VERSION++`，不要修改已发布的 V1–V16。
 
 其余约束（密钥、只读词库、显式路径、主题/动效、依赖版本）见
 [conventions.md](docs/agent/conventions.md)。改架构前先按 `D<n>` 标题检索 `docs/11`（不要整本全文读入）。

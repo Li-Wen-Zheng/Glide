@@ -49,7 +49,13 @@ import {
   paintEncounterMatches as paintEncounterMatchesInDocument,
   type EncounterPaintedMatch
 } from '../lib/encounter'
-import { excerptAtCfi, marksOnPage } from '../lib/bookmarks'
+import {
+  excerptAtCfi,
+  marksOnPage,
+  paintSentenceBookmarksForView,
+  sentenceEndAnchorForSelection,
+  sentenceEndAnchorFromRange
+} from '../lib/bookmarks'
 import {
   bindingFromEvent,
   formatBinding,
@@ -79,6 +85,7 @@ import {
   paintHoverInk,
   paintSelectionInk,
   rangeFromOffsets,
+  sentenceOffsetAtPoint,
   setNamedHighlight,
   snapshotSelection,
   stripEntryDecorations,
@@ -272,7 +279,7 @@ export default function Reader({
     fraction: number
   }>({ cfi: null, chapterIndex: 0, chapterLabel: '', fraction: 0 })
   /** 给稳定的键盘监听用的"书签切换"入口：有书签=取消，没有=加 */
-  const toggleBookmarkRef = useRef<() => void>(() => {})
+  const toggleBookmarkRef = useRef<(fromShortcut?: boolean) => void>(() => {})
   /** 给稳定的键盘监听用的「一键收入复习」入口（菜单 / Alt 气泡两种取词来源） */
   const quickAddRef = useRef<() => void>(() => {})
   /** 全局快捷键表：与设置页、复习页、查词页实时同步 */
@@ -301,6 +308,8 @@ export default function Reader({
   const pageRangeRef = useRef<{ index: number; doc: Document; range: Range } | null>(null)
   const bookmarksRef = useRef<Bookmark[]>([])
   const refreshPageMarksRef = useRef<() => void>(() => {})
+  const pulseBookmarkIdRef = useRef<string | null>(null)
+  const pulseBookmarkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   /** 新建笔记后要直接进入编辑态的那一条 */
   const [notesFocusId, setNotesFocusId] = useState<string | null>(null)
   /** 当前章节在 spine 里的下标（高亮只画当前章） */
@@ -1098,8 +1107,8 @@ export default function Reader({
         togglePanelRef.current('search')
         break
       case 'bookmark':
-        // 有书签 = 取消，没有 = 加（书签键是切换键）
-        toggleBookmarkRef.current()
+        // 悬停在正文上时切换该句末书签；否则按当前页切换（书签键是切换键）
+        toggleBookmarkRef.current(true)
         break
       case 'reviewQuickAdd':
         // 静默收词：菜单 / Alt 气泡里取当前词或句；都没有就什么都不做
@@ -1265,6 +1274,18 @@ export default function Reader({
    */
   const hoverRef = useRef<HoverPoint | null>(null)
   /**
+   * 指针最后停留在正文块内的位置（与 hoverRef 分离）：
+   * 精准取词模式下停在词间空隙/标点时，hoverRef 会因不亮词被清掉，
+   * 但按下整句/整段快捷键时仍应立刻按此处坐标扩选，不需要再挪动鼠标。
+   */
+  const lastPointerRef = useRef<{
+    doc: Document
+    sectionIndex: number
+    block: HTMLElement
+    x: number
+    y: number
+  } | null>(null)
+  /**
    * 这一处现在是否真的画着一层 live 高亮（值为对应那层的 HoverPoint）。
    *
    * 悬停开关关掉、或者 paintHoverInk 没画出来（文档还没排好）时是 null；
@@ -1285,6 +1306,7 @@ export default function Reader({
   const dropHover = useCallback(() => {
     const hover = hoverRef.current
     hoverRef.current = null
+    lastPointerRef.current = null
     hoverPaintedRef.current = null
     if (hover) clearHoverInk(hover.doc)
   }, [])
@@ -1526,6 +1548,7 @@ export default function Reader({
   const updateHover = useCallback(
     (
       doc: Document,
+      sectionIndex: number,
       target: EventTarget | null,
       x: number,
       y: number,
@@ -1546,19 +1569,28 @@ export default function Reader({
       const point = wordAtPoint(doc, block, x, y, hitMode)
       const word = point.word
       const wordRange = word ? rangeFromOffsets(doc, block, word.start, word.end) : null
-      const span = findSentenceAt(raw, point.offset)
+      // 快捷键选整句时，词间空隙 / 两端对齐拉宽的缝隙 / 行间轻度空隙也应稳定选上整句
+      const sentenceOffset =
+        sentence && !point.onText
+          ? sentenceOffsetAtPoint(doc, block, x, y)
+          : point.onText
+            ? point.offset
+            : null
+      const effectiveOffset = sentenceOffset ?? point.offset
+      const span = findSentenceAt(raw, effectiveOffset)
       const sentenceRange = rangeFromOffsets(doc, block, span.start, span.end)
       const sentenceText = normalizeWhitespace(raw.slice(span.start, span.end))
-      // 扩选的原点：词优先；命中标点/段内留白/中文单字取不到词时退化成当前字符的 Range
+      // 扩选的原点：词优先；命中标点/词间空隙/段内留白/中文单字取不到词时退化成当前字符的 Range
       const originRange =
         wordRange ??
-        rangeFromOffsets(doc, block, point.offset, Math.min(point.offset + 1, raw.length))
+        rangeFromOffsets(doc, block, effectiveOffset, Math.min(effectiveOffset + 1, raw.length))
 
       // 整段手势：只要落在这一段上就亮整段（包括段末标点、段内留白）
       if (paragraph) {
         const blockRange = blockTextRange(doc, block)
         const next: HoverPoint = {
           doc,
+          sectionIndex,
           block,
           x,
           y,
@@ -1594,7 +1626,7 @@ export default function Reader({
         return
       }
 
-      if (!point.onText) {
+      if (sentenceOffset === null) {
         clearHover()
         return
       }
@@ -1606,6 +1638,7 @@ export default function Reader({
 
       const next: HoverPoint = {
         doc,
+        sectionIndex,
         block,
         x,
         y,
@@ -1677,7 +1710,11 @@ export default function Reader({
   const refreshHoverTone = useCallback(
     (force = false) => {
       const hover = hoverRef.current
-      if (!hover) return
+      const pointer = lastPointerRef.current
+      const source =
+        hover ??
+        (pointer && pointer.doc.isConnected && pointer.block.isConnected ? pointer : null)
+      if (!source) return
       if (menuOpenRef.current || inkDocRef.current) return
       const modifier = interactionRef.current.sentenceModifier
       const held =
@@ -1692,10 +1729,19 @@ export default function Reader({
         modifierDownRef.current.control &&
         modifierDownRef.current.shift
       // 当前这一处没有 live 层（开关关着 / 上次没画出来）时强制补画，别被"同一处不重画"挡住
-      updateHover(hover.doc, hover.block, hover.x, hover.y, held, paragraph, force || !hoverPaintedRef.current)
+      updateHover(
+        source.doc,
+        source.sectionIndex,
+        source.block,
+        source.x,
+        source.y,
+        held,
+        paragraph,
+        force || !hoverPaintedRef.current
+      )
       // 只按键不动鼠标：Alt 按住时同样把微型释义排上，松开立刻收（和 D55 扩选同一条路径）
       if (modifierDownRef.current.alt && !held) {
-        trackHoverGloss(hover.doc, hover.block, hover.x, hover.y)
+        trackHoverGloss(source.doc, source.block, source.x, source.y)
       } else if (hoverGlossKeyRef.current) {
         dismissHoverGloss()
       }
@@ -2219,8 +2265,42 @@ export default function Reader({
     }
   }, [bookId])
 
+  const paintSentenceMarks = useCallback((): void => {
+    const view = viewRef.current
+    if (!view) return
+    paintSentenceBookmarksForView(
+      view,
+      bookmarksRef.current,
+      locationRef.current.chapterIndex,
+      pulseBookmarkIdRef.current
+    )
+  }, [])
+
+  const triggerBookmarkPulse = useCallback((id: string | null): void => {
+    if (pulseBookmarkTimerRef.current) {
+      clearTimeout(pulseBookmarkTimerRef.current)
+      pulseBookmarkTimerRef.current = null
+    }
+    pulseBookmarkIdRef.current = id
+    if (!id) return
+    pulseBookmarkTimerRef.current = setTimeout(() => {
+      pulseBookmarkTimerRef.current = null
+      pulseBookmarkIdRef.current = null
+    }, 700)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (pulseBookmarkTimerRef.current) {
+        clearTimeout(pulseBookmarkTimerRef.current)
+        pulseBookmarkTimerRef.current = null
+      }
+    },
+    []
+  )
+
   /**
-   * 重算"当前这一页上有哪些书签"。
+   * 重算"当前这一页上有哪些书签"，并同步重绘书页正文里的句末 `/` 书签标记。
    *
    * 用当前页 Range 做包含判断（`marksOnPage`），换字号/换字体后页变了也能跟上；
    * 固定版式书（FXL）和"刚打开还没拿到页 Range"时没有 pageRange，退化成
@@ -2240,12 +2320,21 @@ export default function Reader({
               : []
           })()
     setPageMarks((prev) => {
-      if (prev.length === next.length && prev.every((mark, i) => mark.id === next[i].id)) {
+      if (
+        prev.length === next.length &&
+        prev.every(
+          (mark, i) =>
+            mark.id === next[i].id &&
+            mark.color === next[i].color &&
+            mark.scope === next[i].scope
+        )
+      ) {
         return prev
       }
       return next
     })
-  }, [])
+    paintSentenceMarks()
+  }, [paintSentenceMarks])
   refreshPageMarksRef.current = refreshPageMarks
 
   /** 当前页（这一屏）上的书签：书签键的切换、面板按钮文案都读它 */
@@ -2260,11 +2349,17 @@ export default function Reader({
     return loc.cfi ? bookmarksRef.current.filter((item) => item.cfi === loc.cfi) : []
   }, [])
 
-  // 书签增删改之后立刻重算一次：在"当前页加的/删的"要马上反映到丝带标识上
+  // 书签增删改之后立刻重算一次：在"当前页加的/删的"要马上反映到丝带标识与句末 `/` 上
   useEffect(() => {
     bookmarksRef.current = bookmarks
     refreshPageMarksRef.current()
   }, [bookmarks])
+
+  // 章节加载、排版样式或分栏几何变更后重绘句末 `/` 标记，确保坐标与正文严格对齐
+  useEffect(() => {
+    if (!ready || leaving) return
+    paintSentenceMarks()
+  }, [ready, leaving, bookmarks, locationIndex, highlightTick, style, spread, paintSentenceMarks])
 
   /**
    * 把高亮画到当前章节。
@@ -2657,13 +2752,21 @@ export default function Reader({
             return { unit: 'paragraph', text, word: null, sentence: text, range, block }
           }
 
-          // 先做字格命中判定：点在段右侧留白/行间空隙时直接返回 null，不当成"选了下一句"
+          // 先做字格命中判定：普通点词时点在段右侧留白/空隙直接返回 null；
+          // 快捷键整句模式下允许词间空格、对齐缝隙与行间轻度空隙也选上该句。
           const hitMode = interactionRef.current.wordHitMode
+          const sentenceMode = isSentenceMode(event)
           const point = wordAtPoint(doc, block, event.clientX, event.clientY, hitMode)
-          if (!point.onText) return null
-          const offset = point.offset
+          const offset = sentenceMode
+            ? point.onText
+              ? point.offset
+              : sentenceOffsetAtPoint(doc, block, event.clientX, event.clientY)
+            : point.onText
+              ? point.offset
+              : null
+          if (offset === null) return null
 
-          if (!isSentenceMode(event)) {
+          if (!sentenceMode) {
             const word = point.word
             // 标点上取到的 word 是"左边那个词"（宽松模式悬停时亮它）；点击标点仍然应该给整句菜单，
             // 只有真点在词/词间空隙上才按单词处理。
@@ -2852,6 +2955,32 @@ export default function Reader({
           ttsSourceRef.current = { doc, range: resolved.range.cloneRange() }
           // 这次点 / 选中的位置落在已有笔记或高亮上吗？在的话菜单里多一个子菜单
           const annotation = findAnnotationByRange(annotationRangesRef.current, resolved.range)
+          // 精确到句末的书签锚点：右键任意词/句/选区/段落都能在其所在句末切换书签
+          let bookmarkAnchor: MenuState['bookmarkAnchor'] = null
+          let sentenceBookmark: Bookmark | null = null
+          if (currentView) {
+            const rawAnchor = sentenceEndAnchorForSelection(
+              currentView,
+              doc,
+              index,
+              resolved.block,
+              resolved.range,
+              resolved.unit
+            )
+            if (rawAnchor) {
+              bookmarkAnchor = {
+                cfi: rawAnchor.cfi,
+                excerpt: rawAnchor.excerpt,
+                chapterIndex: rawAnchor.chapterIndex,
+                chapterLabel: chapterLabelRef.current,
+                fraction: locationRef.current.fraction
+              }
+              sentenceBookmark =
+                bookmarksRef.current.find(
+                  (item) => item.scope === 'sentence' && item.cfi === rawAnchor.cfi
+                ) ?? null
+            }
+          }
           const position = resolveOccurrencePosition(doc, index, resolved.range, resolved.block)
           setMenu({
             x: point.x,
@@ -2865,6 +2994,8 @@ export default function Reader({
             after: target.after,
             anchor,
             annotation,
+            bookmarkAnchor,
+            sentenceBookmark,
             position
           })
           // 菜单一弹出就预取：用户从菜单移到「朗读」再点下去通常要 300~600ms，
@@ -2983,17 +3114,21 @@ export default function Reader({
               modifierDownRef.current.control = mouse.ctrlKey
               const sentenceActive = isSentenceMode(mouse)
               const paragraphActive = isParagraphMode(mouse)
+              const block = (mouse.target as Element | null)?.closest(BLOCK_SELECTOR) as
+                | HTMLElement
+                | null
+              lastPointerRef.current = block
+                ? { doc, sectionIndex: index, block, x: mouse.clientX, y: mouse.clientY }
+                : null
               updateHover(
                 doc,
+                index,
                 mouse.target,
                 mouse.clientX,
                 mouse.clientY,
                 sentenceActive,
                 paragraphActive
               )
-              const block = (mouse.target as Element | null)?.closest(BLOCK_SELECTOR) as
-                | HTMLElement
-                | null
               // Alt 悬停微型释义：换词先收起旧气泡，同一个词停满 240ms 才出（可优化项 1）
               if (mouse.altKey && !sentenceActive && !paragraphActive) {
                 cancelHoverLookupTimer()
@@ -3010,6 +3145,7 @@ export default function Reader({
           })
 
           doc.addEventListener('mouseleave', () => {
+            lastPointerRef.current = null
             clearHover()
             dismissHoverGloss()
             cancelHoverLookupTimer()
@@ -5595,6 +5731,7 @@ export default function Reader({
           hit = { start: fuzzy.hitStart, end: fuzzy.hitEnd }
         }
       }
+      const surfaceEdited = edited.surface.trim() !== base.surface.trim()
       const nextKind = base.kind === 'sentence' ? 'sentence' : classifyMainCardKind(edited.surface)
       const finalInput: CardCreateInput = {
         ...base,
@@ -5602,8 +5739,8 @@ export default function Reader({
         surface: edited.surface,
         lemma: nextKind === 'sentence' ? null : edited.surface.toLowerCase(),
         gloss: nextKind === 'sentence' ? undefined : edited.gloss,
-        hitStart: hit?.start ?? base.hitStart ?? 0,
-        hitEnd: hit?.end ?? base.hitEnd ?? 0
+        hitStart: hit ? hit.start : surfaceEdited ? 0 : (base.hitStart ?? 0),
+        hitEnd: hit ? hit.end : surfaceEdited ? 0 : (base.hitEnd ?? 0)
       }
       const ok = await submitReviewCard(finalInput)
       if (ok) setReviewDraftInput(null)
@@ -5854,58 +5991,148 @@ export default function Reader({
 
   // ---- 书签动作 ----
 
-  /**
-   * 书签键（默认 M）是**切换**：这一页还没有书签就加一条，已经有了就把这一页的全删。
-   *
-   * "这一页"用 `currentPageBookmarks` 判：拿当前页 Range 做包含判断，所以换字号后
-   * 页变了也认得出来；一页上有好几条（旧数据 / 换排版后重复加的）就一起清掉，
-   * 用户直觉是"这一页现在没有书签了"。
-   */
-  const toggleBookmark = useCallback((): void => {
-    const view = viewRef.current
-    const loc = locationRef.current
-    if (!view || !loc.cfi) {
-      showToast('书页还没定位好，稍等一下再试', 'bad')
-      return
-    }
-    const onPage = currentPageMarks()
-    if (onPage.length) {
-      const ids = onPage.map((item) => item.id)
+  /** 在指定句末切换书签：已有则取消，没有则新建（scope='sentence'） */
+  const toggleSentenceBookmarkAt = useCallback(
+    (anchor: {
+      cfi: string
+      excerpt: string
+      chapterIndex: number
+      chapterLabel: string
+      fraction: number
+    }): void => {
+      const existing = bookmarksRef.current.find(
+        (item) => item.scope === 'sentence' && item.cfi === anchor.cfi
+      )
+      if (existing) {
+        void (async () => {
+          try {
+            await window.api.bookmarks.remove(existing.id)
+            setBookmarks((list) => list.filter((item) => item.id !== existing.id))
+            setLastAddedBookmarkId((prev) => (prev === existing.id ? null : prev))
+            showToast('已取消此句书签', 'ok')
+          } catch (error) {
+            showToast(`取消书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+          }
+        })()
+        return
+      }
+
       void (async () => {
         try {
-          await Promise.all(ids.map((id) => window.api.bookmarks.remove(id)))
-          setBookmarks((list) => list.filter((item) => !ids.includes(item.id)))
-          setLastAddedBookmarkId(null)
-          showToast(ids.length > 1 ? `已取消这一页的 ${ids.length} 条书签` : '已取消这一页的书签', 'ok')
+          const created = await window.api.bookmarks.create({
+            bookId,
+            cfi: anchor.cfi,
+            fraction: anchor.fraction,
+            chapterIndex: anchor.chapterIndex,
+            chapterLabel: anchor.chapterLabel,
+            excerpt: anchor.excerpt,
+            scope: 'sentence'
+          })
+          triggerBookmarkPulse(created.id)
+          setBookmarks((list) =>
+            list.some((item) => item.id === created.id) ? list : [...list, created]
+          )
+          setLastAddedBookmarkId(created.id)
+          showToast('已在句末加书签；可在「目录」双击改名 / 换色', 'ok')
         } catch (error) {
-          showToast(`取消书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+          showToast(`加书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
         }
       })()
+    },
+    [bookId, showToast, triggerBookmarkPulse]
+  )
+
+  /** 划词 / 右键菜单里的「在此句末加书签 / 取消此句书签」 */
+  const toggleSentenceBookmarkFromMenu = useCallback((): void => {
+    const anchor = menu?.bookmarkAnchor
+    if (!anchor) {
+      showToast('没有取到可标记的句末位置，换个地方再试', 'bad')
       return
     }
+    closeMenu()
+    toggleSentenceBookmarkAt(anchor)
+  }, [closeMenu, menu, showToast, toggleSentenceBookmarkAt])
 
-    const cfi = loc.cfi
-    const excerpt = excerptAtCfi(view, cfi)
-    void (async () => {
-      try {
-        const created = await window.api.bookmarks.create({
-          bookId,
-          cfi,
-          fraction: loc.fraction,
-          chapterIndex: loc.chapterIndex,
-          chapterLabel: loc.chapterLabel,
-          excerpt
-        })
-        setBookmarks((list) =>
-          list.some((item) => item.id === created.id) ? list : [...list, created]
-        )
-        setLastAddedBookmarkId(created.id)
-        showToast('已加书签；可在「目录」双击书签改名 / 写备注', 'ok')
-      } catch (error) {
-        showToast(`加书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+  /**
+   * 书签切换：
+   * - 快捷键（默认 M，fromShortcut=true）且鼠标正悬停在正文某句上 → 直接在该句末切换书签；
+   * - 未悬停正文按 M，或点击底栏 / 目录面板里的书签按钮 → 沿用整页书签切换：
+   *   这一页还没有书签就加一条整页书签，已经有了就把这一页的全部书签清掉。
+   */
+  const toggleBookmark = useCallback(
+    (fromShortcut = false): void => {
+      const view = viewRef.current
+      const loc = locationRef.current
+      if (!view || !loc.cfi) {
+        showToast('书页还没定位好，稍等一下再试', 'bad')
+        return
       }
-    })()
-  }, [bookId, currentPageMarks, showToast])
+
+      if (fromShortcut) {
+        const hover = hoverRef.current
+        if (hover && hover.doc.isConnected && hover.sentenceRange) {
+          const anchor = sentenceEndAnchorFromRange(
+            view,
+            hover.doc,
+            hover.sectionIndex,
+            hover.sentenceRange,
+            hover.sentenceText
+          )
+          if (anchor) {
+            toggleSentenceBookmarkAt({
+              cfi: anchor.cfi,
+              excerpt: anchor.excerpt,
+              chapterIndex: anchor.chapterIndex,
+              chapterLabel:
+                hover.sectionIndex === loc.chapterIndex ? loc.chapterLabel : chapterLabelRef.current,
+              fraction: loc.fraction
+            })
+            return
+          }
+        }
+      }
+
+      const onPage = currentPageMarks()
+      if (onPage.length) {
+        const ids = onPage.map((item) => item.id)
+        void (async () => {
+          try {
+            await Promise.all(ids.map((id) => window.api.bookmarks.remove(id)))
+            setBookmarks((list) => list.filter((item) => !ids.includes(item.id)))
+            setLastAddedBookmarkId(null)
+            showToast(ids.length > 1 ? `已取消这一页的 ${ids.length} 条书签` : '已取消这一页的书签', 'ok')
+          } catch (error) {
+            showToast(`取消书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+          }
+        })()
+        return
+      }
+
+      const cfi = loc.cfi
+      const excerpt = excerptAtCfi(view, cfi)
+      void (async () => {
+        try {
+          const created = await window.api.bookmarks.create({
+            bookId,
+            cfi,
+            fraction: loc.fraction,
+            chapterIndex: loc.chapterIndex,
+            chapterLabel: loc.chapterLabel,
+            excerpt,
+            scope: 'page'
+          })
+          setBookmarks((list) =>
+            list.some((item) => item.id === created.id) ? list : [...list, created]
+          )
+          setLastAddedBookmarkId(created.id)
+          showToast('已加书签；可在「目录」双击书签改名 / 写备注', 'ok')
+        } catch (error) {
+          showToast(`加书签失败：${error instanceof Error ? error.message : String(error)}`, 'bad')
+        }
+      })()
+    },
+    [bookId, currentPageMarks, showToast, toggleSentenceBookmarkAt]
+  )
   toggleBookmarkRef.current = toggleBookmark
 
   const updateBookmarkItem = useCallback(
@@ -5932,14 +6159,16 @@ export default function Reader({
       markJumpDeparture()
       // 主动跳转：作废停靠切换的重排保护
       pinReflowPendingRef.current = 0
+      if (item.scope === 'sentence') triggerBookmarkPulse(item.id)
       try {
         await view.goTo(item.cfi)
+        if (item.scope === 'sentence') paintSentenceMarks()
         playSettle()
       } catch {
         showToast('这条书签的位置已经在书里找不到了', 'bad')
       }
     },
-    [markJumpDeparture, playSettle, showToast]
+    [markJumpDeparture, paintSentenceMarks, playSettle, showToast, triggerBookmarkPulse]
   )
 
   /** 划词菜单里点「高亮」：把菜单里的精确锚点存库（kind 固定 note），再画到书上。
@@ -6712,7 +6941,7 @@ export default function Reader({
               <span className="toc__head-actions">
                 <button
                   className={`btn btn--ghost btn--small${pageMarks.length ? ' is-active' : ''}`}
-                  onClick={toggleBookmark}
+                  onClick={() => toggleBookmark(false)}
                   disabled={!ready}
                   title={
                     !ready
@@ -6797,6 +7026,11 @@ export default function Reader({
             }
             onAskAi={sendToAi}
             onNote={menu.anchor ? () => void saveHighlightFromMenu() : undefined}
+            sentenceBookmark={menu.sentenceBookmark}
+            onToggleSentenceBookmark={
+              menu.bookmarkAnchor ? toggleSentenceBookmarkFromMenu : undefined
+            }
+            bookmarkShortcut={shortcuts.bookmark ? formatBinding(shortcuts.bookmark) : null}
             annotation={menu.annotation}
             onEditNote={editAnnotationNote}
             onDeleteNote={() => removeAnnotation('已删除高亮')}
@@ -6879,7 +7113,7 @@ export default function Reader({
         onStep={step}
         onJumpTo={jumpTo}
         onToggleToc={() => toggleReaderPanel('toc')}
-        onToggleBookmark={toggleBookmark}
+        onToggleBookmark={() => toggleBookmark(false)}
       />
     </div>
   )

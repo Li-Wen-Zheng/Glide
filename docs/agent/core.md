@@ -8,7 +8,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `types.ts` | 全局类型契约与默认值：`AppApi`、Book、ReaderStyle、Highlight、Card、AI/TTS/免费翻译/交互/复习自动读音三档（`ReviewAutoPlayMode`）/伴读与原书浏览磁贴窗配置（含 `CompanionCommand` 快捷指令）、`PersonalGloss`（含命中的生词本词形 `lemma`）、IPC 入参出参等 |
+| `types.ts` | 全局类型契约与默认值：`AppApi`、Book、ReaderStyle、Highlight、Bookmark（含 `BookmarkScope` 区分整页/句末）、Card、AI/TTS/免费翻译/交互/复习自动读音三档（`ReviewAutoPlayMode`）/伴读与原书浏览磁贴窗配置（含 `CompanionCommand` 快捷指令）、`PersonalGloss`（含命中的生词本词形 `lemma`）、IPC 入参出参等 |
 | `companion.ts` | 伴读与原书浏览磁贴窗口纯几何逻辑：主窗口左右边缘磁吸/解吸、空间自适应落位（`resolveExternalTilePlacement`：右外缘→左外缘→主窗内嵌）、工作区裁剪、拖回主窗热区判定、八向缩放与吸附态调宽 |
 | `windowState.ts` | 主窗口尺寸、位置与最大化状态的纯清洗与还原逻辑：默认尺寸、Windows 透明边框容差、多屏匹配与拔屏/分辨率缩小回落主屏居中 |
 | `readingHistory.ts` | 阅读器正文非顺序跳转位置历史栈（目录/搜索/书签/高亮/脚注跳转后支持 Alt+←/→、鼠标侧键与顶栏前进后退） |
@@ -20,10 +20,10 @@
 | `reading-time.ts` | 阅读时长聚合、跨零点归属（算开始那天）、日历热力图分桶 |
 | `translate.ts` | 免 Key 免费句子翻译纯逻辑：语种自动判向、分块切分、微软必应/网易有道中国站回包解析 |
 | `ai/prompt.ts` | 划词解释提示词模板、自定义提示词覆盖归一化与消息组装（`explain.v6` 精简三段式，固定搭配与常用表达融入分句逐层拆解、短语内核心词组单列、主干拆解、词模式与追问） |
-| `ai/terms.ts` | AI 解释列表里的英文词/固定搭配提取与简明释义清洗、原句自动匹配与多段高亮切分 `splitContextSegments`（跳过 `doing`/`do`/`done`/`sb`/`sth` 等占位词，间隔固定搭配只标亮文章中对应的固定词） |
+| `ai/terms.ts` | AI 解释列表里的英文词/固定搭配提取与简明释义清洗、原句自动匹配与多段高亮切分 `splitContextSegments`（跳过 `doing`/`do`/`done`/`sb`/`sth`/`somewhere`/`someone's`/`A…B`/`<...>` 等占位词，间隔固定搭配只标亮文章中对应的固定词） |
 | `ai/stream.ts` | OpenAI 兼容协议的 SSE 流式/非流式对话、HTTP 错误中文格式化 `formatAiHttpError` 与真实推理连通测试 `probeAiConnection`（主进程与浏览器共用，只用 fetch/TextDecoder/AbortSignal） |
 | `epub/metadata.ts` | 把 foliate 解析出的 title/author 多种形态拍平成可入库元数据 |
-| `epub/style.ts` | 由 `ReaderStyle` 生成注入书页 iframe 的 CSS（字号/行高/主题/字体/排版微调）与文档语言补全 `resolveDocumentLang` |
+| `epub/style.ts` | 由 `ReaderStyle` 生成注入书页 iframe 的 CSS（字号/行高/主题/字体/排版微调、存储高亮、悬停墨迹与句末书签行内同色 `/` 标记样式）与文档语言补全 `resolveDocumentLang` |
 | `export/markdown.ts` | 书籍 Markdown 导出：笔记/高亮、阅读时长、每日明细可独立勾选 |
 | `export/reviewCards.ts` | 复习卡片导出：CSV / TSV（Anki 友好）/ Markdown |
 | `srs/schedule.ts` | FSRS 封装（锁 `ts-fsrs@5.x`，不要升 6：engines 要求 Node >= 24） |

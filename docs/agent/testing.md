@@ -47,6 +47,7 @@ node --experimental-strip-types scripts/window-state-test.mjs
 node --experimental-strip-types scripts/desktop-conventions-test.mjs
 node --experimental-strip-types scripts/encounter-test.mjs
 node --experimental-strip-types scripts/ai-terms-history-test.mjs
+node --experimental-strip-types scripts/bookmark-sentence-test.mjs
 ```
 
 ## 注意
